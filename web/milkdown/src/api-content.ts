@@ -19,6 +19,7 @@ import {
   getBlockTypeAtPos,
   getManagedBlockIds,
   isBlockType,
+  pointPluginStateAtLiveIds,
   replaceTopLevelIds,
   resetBlockIdState,
   SYNC_DIAG_DETAIL,
@@ -2436,6 +2437,11 @@ export function syncBlockIds(orderedIds: string[], zoomMode: boolean, expected?:
   setBlockIdZoomMode(zoomMode); // Set zoom mode based on caller context
   setBlockIdsForTopLevel(orderedIds, view.state.doc, expected);
   resetAndSnapshot(view.state.doc);
+  // `data-block-id` is painted from the plugin state of the state on screen. After a checkpoint swap (`performStructuralSwap`, whose
+  // `view.updateState(savedState)` brings back that state's own plugin state) it still names the ids map the state had when it was
+  // saved, so the repaint below would show the pre-operation ids while the live map holds these. Point it at the live map first
+  // (t-79d7c9ea); for any other state it already is the live map, so this changes nothing.
+  pointPluginStateAtLiveIds(view.state);
   redecorateBlockIds(view);
 }
 
