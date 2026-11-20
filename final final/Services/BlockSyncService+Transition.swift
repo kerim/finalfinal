@@ -261,7 +261,7 @@ extension BlockSyncService {
         Task { @MainActor [weak self] in
             defer { ticket.settleIfOpen(.noBatch) }
             await self?.applyFetchedBatch(
-                ticket: ticket, changes: changes, stamp: stamp, webView: webView, database: database, projectId: projectId)
+                ticket: ticket, changes: changes, stamp: stamp, webView: webView, database: database, projectId: projectId, force: false)
         }
     }
 }

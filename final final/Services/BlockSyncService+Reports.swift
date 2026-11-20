@@ -85,7 +85,7 @@ extension BlockSyncService: ReportApplierSink {
         // this around its fetch-to-apply window; Phase 5 B4 moved it here with the poll's removal.
         await SystemWriteScope.$heldEditorSeq.withValue(ticket.seq) {
             await applyFetchedBatch(
-                ticket: ticket, changes: changes, stamp: stamp, webView: webView, database: database, projectId: projectId,
+                ticket: ticket, changes: changes, stamp: stamp, webView: webView, database: database, projectId: projectId, force: false,
                 abandonAfterTurn: abandonAfterTurn, abandonOutcome: .empty, onApplied: onApplied)
         }
     }

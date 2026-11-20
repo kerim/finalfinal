@@ -501,13 +501,10 @@ extension StructuralUndoController {
         efRecordedStructGeneration[opId] = editorState.structuralOutOfQueueGeneration
 
         guard unifiedUndoService.generation == timelineEpoch, case .performed = unifiedUndoService.performRedo(opId: opId) else {
-            // t-43a510fa: a barrier is not a refusal: `.cancelled` when the gate is closed to new work (a close, quit or project switch
-            // has begun), as the quick undo's stack-move exit above answers it; `.failed` only with the gate open.
-            let closed = editorState.structuralGate.isClosedToNewWork
             DebugLog.log(
                 .undo, "[StructuralUndoController] quick redo \(opId): the timeline changed mid-sequence -- the section is off the "
-                + "screen and its delete is queued; reporting \(closed ? ".cancelled" : ".failed")")
-            return closed ? .cancelled : .failed
+                + "screen and its delete is queued; reporting .failed")
+            return .failed
         }
         await pushDescriptor()
         // t-d2061b27 (review F4, parity with Markdown; round 6): typing done in the redo's wait ends the older redo entries too, and the
