@@ -36,6 +36,21 @@ enum EditorCallScript {
         }
         return []   // the call was never closed
     }
+
+    /// Whether two arguments that are JSON text hold the same value, whatever the order of an object's keys. The payload argument is
+    /// encoded from a Swift struct by `JSONEncoder`, which does not fix the order of an object's keys, so two scripts built from one
+    /// plan carry the same payload with its keys in different orders: comparing their text is flaky (t-422c69ff), comparing what they
+    /// parse to is not. False when either side is missing or is not JSON, so a broken argument never counts as equal.
+    static func sameJSON(_ left: String?, _ right: String?) -> Bool {
+        guard let left = parsedJSON(left), let right = parsedJSON(right) else { return false }
+        return left.isEqual(right)
+    }
+
+    private static func parsedJSON(_ text: String?) -> NSObject? {
+        guard let data = text?.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+        return value as? NSObject
+    }
 }
 
 /// The state of one left-to-right pass over a call's text, from just after its opening parenthesis: the arguments finished so far, the
@@ -134,11 +149,16 @@ struct RestorePlanScriptTests {
     func testExplicitFalseIsTheSameAsOmitted() throws {
         let opId = UUID()
         let plan = makePlan()
-        let omitted = try #require(plan.script(function: "replaceRangeEditorFirst", opId: opId))
-        let explicit = try #require(plan.script(function: "replaceRangeEditorFirst", opId: opId, isClick: false))
+        let omitted = EditorCallScript.arguments(
+            of: "replaceRangeEditorFirst", in: try #require(plan.script(function: "replaceRangeEditorFirst", opId: opId)))
+        let explicit = EditorCallScript.arguments(
+            of: "replaceRangeEditorFirst", in: try #require(plan.script(function: "replaceRangeEditorFirst", opId: opId, isClick: false)))
 
-        #expect(omitted == explicit)
-        #expect(EditorCallScript.arguments(of: "replaceRangeEditorFirst", in: explicit).count == 2)
+        #expect(omitted.count == 2 && explicit.count == 2, "got \(omitted.count) and \(explicit.count) arguments")
+        // The id is compared as text; the payload as parsed JSON, because its keys come out of the encoder in a different order each
+        // time it is built (t-422c69ff).
+        #expect(omitted.first == explicit.first, "the id differs: \(omitted.first ?? "nothing") and \(explicit.first ?? "nothing")")
+        #expect(EditorCallScript.sameJSON(omitted.last, explicit.last), "the payload differs")
     }
 
     @Test("With isClick the call has three arguments, the last being true, and the first two are unchanged")
@@ -153,7 +173,12 @@ struct RestorePlanScriptTests {
 
         #expect(arguments.count == 3, "got \(arguments.count) arguments: \(arguments.map { String($0.prefix(40)) })")
         #expect(arguments.last == "true", "the third argument is the literal true, got \(arguments.last ?? "nothing")")
-        #expect(Array(arguments.prefix(2)) == plain, "the flag changed the id or the payload")
+        // The id is compared as text; the payload as parsed JSON, because its keys come out of the encoder in a different order each
+        // time it is built (t-422c69ff).
+        let firstTwo = Array(arguments.prefix(2))
+        #expect(plain.count == 2 && firstTwo.count == 2, "got \(plain.count) and \(firstTwo.count) arguments")
+        #expect(firstTwo.first == plain.first, "the flag changed the id: \(firstTwo.first ?? "nothing") and \(plain.first ?? "nothing")")
+        #expect(EditorCallScript.sameJSON(firstTwo.last, plain.last), "the flag changed the payload")
     }
 
     @Test("The quick redo's call, built without the flag, has two arguments")
@@ -173,5 +198,21 @@ struct RestorePlanScriptTests {
         #expect(arguments.first == "\"ID\"")
         #expect(arguments.last == "true")
         #expect(EditorCallScript.arguments(of: "redoReplaceRangeEditorFirst", in: script).isEmpty, "another function's name must not match")
+    }
+
+    @Test("sameJSON ignores the order of an object's keys, sees a changed value, and never accepts text that is not JSON")
+    func testSameJSONIgnoresKeyOrderButSeesAChangedValue() {
+        let one = #"{"mode":"whole","ids":["a","b"],"nested":{"x":1,"y":[true,null]},"n":null}"#
+        let reordered = #"{"n":null,"nested":{"y":[true,null],"x":1},"ids":["a","b"],"mode":"whole"}"#
+
+        #expect(EditorCallScript.sameJSON(one, reordered), "the same object with its keys in another order")
+        let otherArrayOrder = #"{"mode":"whole","ids":["b","a"],"nested":{"x":1,"y":[true,null]},"n":null}"#
+        let changedValue = #"{"mode":"whole","ids":["a","b"],"nested":{"x":2,"y":[true,null]},"n":null}"#
+        let missingKey = #"{"mode":"whole","ids":["a","b"],"nested":{"x":1,"y":[true,null]}}"#
+        #expect(!EditorCallScript.sameJSON(one, otherArrayOrder), "an array's order matters")
+        #expect(!EditorCallScript.sameJSON(one, changedValue), "a changed value")
+        #expect(!EditorCallScript.sameJSON(one, missingKey), "a missing key")
+        #expect(!EditorCallScript.sameJSON("not json", "not json"), "text that is not JSON is never equal, not even to itself")
+        #expect(!EditorCallScript.sameJSON(nil, nil), "a missing argument is never equal")
     }
 }
