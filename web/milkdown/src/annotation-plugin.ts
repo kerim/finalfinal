@@ -491,6 +491,12 @@ function applyAnnotationAccessibilityAttrs(dom: HTMLElement, type: AnnotationTyp
 // NodeView for atomic annotation rendering with click-to-edit popup
 const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
   return (node, view, getPos) => {
+    // The node this view currently shows. ProseMirror reuses a node view for a DIFFERENT annotation when the document around it
+    // changes (its `update` is called with whatever compatible node lands in the slot, a task's slot can end up holding a comment),
+    // so `update` below swaps this reference and the click handlers read the type from it, never from the node the view was
+    // created with. Mirrors citation-plugin.ts's `currentNode`.
+    let currentNode = node;
+    // The creation-time attrs, used for the initial render only.
     const attrs = node.attrs as AnnotationAttrs;
 
     // Track source mode at NodeView creation time
@@ -516,34 +522,40 @@ const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
     }
     markerSpan.textContent = marker;
 
-    // Handle marker click for task completion toggle
-    if (attrs.type === 'task') {
-      markerSpan.style.cursor = 'pointer';
-      markerSpan.addEventListener('click', (e) => {
-        // When collapsed, the text span is hidden (display: none) so the marker is
-        // the annotation's ONLY visible/clickable surface. Don't let it swallow the
-        // click for a completion toggle in that case — fall through (no
-        // preventDefault/stopPropagation) so the click bubbles to dom's listener
-        // below and opens the edit popup instead, matching what a click on this
-        // same annotation would do when expanded (click the visible text to edit).
-        if (getAnnotationDisplayModes()[attrs.type] === 'collapsed') return;
+    // Only a task's marker is a clickable checkbox. Which kind of annotation this view shows can change while the view lives (see
+    // `currentNode`), so the listener below is attached to every annotation's marker and decides at click time, and the pointer
+    // cursor follows the current type in `update` too.
+    markerSpan.style.cursor = attrs.type === 'task' ? 'pointer' : '';
 
-        e.preventDefault();
-        e.stopPropagation();
-        const pos = typeof getPos === 'function' ? getPos() : null;
-        if (pos !== null && pos !== undefined) {
-          const currentNode = view.state.doc.nodeAt(pos);
-          if (currentNode && currentNode.type.name === 'annotation') {
-            const currentCompleted = currentNode.attrs.isCompleted;
-            const tr = view.state.tr.setNodeMarkup(pos, undefined, {
-              ...currentNode.attrs,
-              isCompleted: !currentCompleted,
-            });
-            view.dispatch(tr);
-          }
+    // Handle marker click for task completion toggle
+    markerSpan.addEventListener('click', (e) => {
+      const currentType = (currentNode.attrs as AnnotationAttrs).type;
+      // Not a task (any more): the marker has no click behaviour of its own, so leave the click alone.
+      if (currentType !== 'task') return;
+
+      // When collapsed, the text span is hidden (display: none) so the marker is
+      // the annotation's ONLY visible/clickable surface. Don't let it swallow the
+      // click for a completion toggle in that case — fall through (no
+      // preventDefault/stopPropagation) so the click bubbles to dom's listener
+      // below and opens the edit popup instead, matching what a click on this
+      // same annotation would do when expanded (click the visible text to edit).
+      if (getAnnotationDisplayModes()[currentType] === 'collapsed') return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      const pos = typeof getPos === 'function' ? getPos() : null;
+      if (pos !== null && pos !== undefined) {
+        const nodeAtPos = view.state.doc.nodeAt(pos);
+        if (nodeAtPos && nodeAtPos.type.name === 'annotation') {
+          const currentCompleted = nodeAtPos.attrs.isCompleted;
+          const tr = view.state.tr.setNodeMarkup(pos, undefined, {
+            ...nodeAtPos.attrs,
+            isCompleted: !currentCompleted,
+          });
+          view.dispatch(tr);
         }
-      });
-    }
+      }
+    });
 
     // Create the text span (non-editable display)
     const textSpan = document.createElement('span');
@@ -552,7 +564,7 @@ const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
 
     // Click handler to open edit popup (skip if click was on marker for task toggle)
     dom.addEventListener('click', (e) => {
-      const isCollapsed = getAnnotationDisplayModes()[attrs.type] === 'collapsed';
+      const isCollapsed = getAnnotationDisplayModes()[(currentNode.attrs as AnnotationAttrs).type] === 'collapsed';
       // Don't open popup if marker was clicked (task toggle handles it) — UNLESS
       // collapsed, where the marker is the only visible surface and click-to-edit
       // must work from it (see the collapsed early-return in the marker's own
@@ -563,9 +575,9 @@ const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
 
       const pos = typeof getPos === 'function' ? getPos() : null;
       if (pos !== null && pos !== undefined) {
-        const currentNode = view.state.doc.nodeAt(pos);
-        if (currentNode && currentNode.type.name === 'annotation') {
-          showAnnotationEditPopup(pos, view, currentNode.attrs as AnnotationAttrs);
+        const nodeAtPos = view.state.doc.nodeAt(pos);
+        if (nodeAtPos && nodeAtPos.type.name === 'annotation') {
+          showAnnotationEditPopup(pos, view, nodeAtPos.attrs as AnnotationAttrs);
         }
       }
     });
@@ -597,6 +609,9 @@ const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
         if (isSourceModeEnabled() !== createdInSourceMode) {
           return false;
         }
+
+        // Show the new node. The click handlers read its type and collapsed state (see `currentNode`).
+        currentNode = updatedNode;
 
         const newAttrs = updatedNode.attrs as AnnotationAttrs;
 
@@ -636,6 +651,7 @@ const annotationNodeView = $view(annotationNode, (_ctx: Ctx) => {
             newMarker = completedTaskMarker;
           }
           markerSpan.textContent = newMarker;
+          markerSpan.style.cursor = newAttrs.type === 'task' ? 'pointer' : '';
           // Update text display
           textSpan.textContent = newAttrs.text || '';
         }
