@@ -45,11 +45,8 @@
 //  `.skippedOpenFence`: the text ends inside a code fence or `$$` block with no closing line) that typing is not in the rows when the
 //  command's job runs. The callers ignore the outcome on purpose. Nothing is lost: the text is still in the page, and step 8's
 //  post-apply flush writes the live text after the job. That flush goes through the same open-fence check, so while the live text
-//  still ends inside the open fence it is skipped too, and the next save writes it: the re-parse once the fence is closed; the
-//  bibliography flush, a zoom in (its write of the page's text before the zoom, and its write of the typing outside the chapter) or a
-//  switch out of Markdown, which write directly when the open-fence check trips for them (as `.guardTripped`, not
-//  `.skippedOpenFence`: they go through `writeNow`'s trigger); or the whole-document save of a close, quit or project switch. Typing
-//  replayed inside the zoomed chapter is saved by the zoomed re-parse, which meets the same open-fence check.
+//  still ends inside the open fence it is skipped too, and the next save writes it (the re-parse once the fence is closed, or the
+//  whole-document save of a close, quit or project switch).
 //
 
 import Foundation
@@ -260,8 +257,8 @@ extension MarkdownBlockWriter {
     /// Only a `.started` batch puts the pre-click typing into the rows before the job runs (`.nothingToWrite` and `.stayedRows` mean
     /// there was none to write). The callers ignore the outcome on purpose: the typing is still in the page, and the command's
     /// post-apply flush (step 8) writes the live text after the job; that flush is skipped too while the text still ends inside the
-    /// open fence, and the next save writes it. Every caller follows this call with `noteQueuedStructuralJob()`, whatever it returned
-    /// (a baseline that names rows the job is about to delete must never stand, and `.nothingToWrite` or an earlier write can leave one).
+    /// open fence, and the next save writes it. The caller follows a reserved batch with
+    /// `noteQueuedStructuralJob()` (a baseline that names rows the job is about to delete must never be installed).
     @discardableResult
     func prepareStructuralClick(
         text: String,

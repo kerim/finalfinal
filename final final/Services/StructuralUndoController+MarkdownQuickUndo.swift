@@ -12,11 +12,9 @@
 //
 //  A QUICK UNDO AND A QUICK REDO ARE STRUCTURAL COMMANDS EXACTLY LIKE THE DELETE: each waits for the previous Markdown job's apply
 //  (`awaitStructuralHoldReleased`, A7), raises its OWN hold token (the same `defer { if !handedOff { hold.release() } }` and hand-off
-//  discipline as the click), makes ONE call into the page, and in the REPLY TURN (the writer's last write awaited first) asks the writer
-//  for the typing batch up to the press (`prepareStructuralClick`, which saves that typing only when it returns `.started`; the press
-//  does not inspect the answer: with an unclosed code fence, a refused or unreadable batch or no writer the typing is not saved before
-//  the press, nothing is lost, and step 8's flush or the next save writes it), `noteQueuedStructuralJob`, adopts the page's text
-//  (`adoptMarkdownPageText`, O11/O25) and starts the queued job. Then the hold is handed to the SAME step-8 continuation the click uses
+//  discipline as the click), makes ONE call into the page, and in the REPLY TURN (the writer's last write awaited first) reserves the
+//  typing batch up to the press (`prepareStructuralClick`), `noteQueuedStructuralJob`, adopts the page's text (`adoptMarkdownPageText`,
+//  O11/O25) and starts the queued job. Then the hold is handed to the SAME step-8 continuation the click uses
 //  (`startMarkdownHoldContinuation` / `runMarkdownStep8`), keyed by the job's registry key.
 //
 //  THE QUICK UNDO (`markdownQuickUndo`):
@@ -31,8 +29,7 @@
 //                (`showRestoredSections`, which reads the leaders from the payload holder the delete job filled), then the SAME
 //                `SectionReinsertJob` the Rich Text quick undo starts (`startReinsert`), keyed by its own fresh reinsert key.
 //    hand-off    the hold goes to the continuation keyed by that reinsert key (`swapsBackOnFailure: false`: a failed reinsert has nothing
-//                to swap back; the flush writes the page's text into the rows instead, unless the text still ends inside an open fence:
-//                the flush is skipped then, and the next save writes it).
+//                to swap back; the flush writes the page's text into the rows instead).
 //    timeline    the slot is `quickUndone`, the entry moves to the redo stack, the descriptor is pushed; typing put back on top by the page
 //                (`typingReplayed`) drops the redo branch (`endRedoAfterReplayedTyping`), and so does a document that differs from the
 //                restored one by now (typed after the swap, during the press), as the Rich Text quick undo does.
@@ -102,8 +99,7 @@ extension StructuralUndoController {
               blockSync.writer?.database === db, blockSync.writer?.projectId == pid else { return nil }
         let opId = entry.id
 
-        // A7: the previous Markdown job (the delete's, or the quick undo's reinsert) finishes first; its step 8 has saved the typing, unless the
-        // text still ended inside an open fence (the next save then writes it).
+        // A7: the previous Markdown job (the delete's, or the quick undo's reinsert) finishes first, and its step 8 has saved the typing.
         // The press is held, never refused. ONE notice belongs to the whole press (acceptance F1, floor 3): it is counted from the press,
         // not from the end of the wait, and it stays through the page swap and the reply turn that follow, for the undo and the redo
         // alike. A Cmd-Z pressed right after a Delete on a book waits ~0.8 s for the delete's save and then swaps for ~0.7 s: a notice
@@ -183,8 +179,7 @@ extension StructuralUndoController {
         footnoteSyncService?.dropUndoCheckpoints(notIn: holder.snapshot().footnoteCheckpointMarker)
         forgetCommittedDerivedState()   // the restore brings the deleted footnotes and citations back
 
-        // 3. The reply turn: the typing batch up to the swap is reserved BEFORE the reinsert when the writer starts one (`.started`; the
-        // answer is not inspected, and without a batch step 8's flush or the next save writes the typing); the restored document becomes the record.
+        // 3. The reply turn: the typing batch up to the swap is reserved BEFORE the reinsert, the restored document becomes the record.
         while let pending = writer.inFlight { await pending.value }
         writer.prepareStructuralClick(
             text: MarkdownLeaderMap.recordText(fromRaw: preRaw), database: context.database, projectId: context.projectId,
@@ -222,8 +217,7 @@ extension StructuralUndoController {
             projectId: context.projectId, sidebarUpdate: sidebarUpdate, operationLabel: entry.operationLabel, editorKind: .markdown)
         await reserved.wait()
         guard reserved.didReserve else {
-            // No job will run, so no step 8 would flush: the flush alone makes the rows match the restored page (unless the text still
-            // ends inside an open fence; the flush is skipped then, and the next save writes it).
+            // No job will run, so no step 8 would flush: the flush alone makes the rows match the restored page.
             DebugLog.alwaysPersisted("[StructuralUndoController] markdown quick undo \(opId): the reinsert could not be reserved")
             handedOff = true   // `runMarkdownStep8`'s turn releases the hold
             await runMarkdownStep8(
