@@ -436,12 +436,28 @@ extension WriteQueuePhase4bMarkdownEFE2ETests {
     /// broken. The Notes' text itself is also asserted AFTER this check without the tree: the saved rows (`addDragChecks`: Notes numbered
     /// 1...N once each, in order) and `addScreenEqualsDatabaseCheck` (File > Save Version writes the live editor text into the table, and
     /// the table must be identical to the saved rows).
+    ///
+    /// A Notes card that cannot be found is a FAILURE too when the saved rows still hold at least one footnote definition (t-7bf70e9c: the
+    /// card vanishing while the book still has footnotes is exactly the regression this check is here to catch, and the old "(not
+    /// asserted)" answer let every caller pass). Only a document whose saved rows hold no definition is left unasserted: it has no Notes
+    /// to show.
     func addNotesOnScreenCheck(_ what: String, to soft: inout Phase4bFlowSoftChecks) {
+        let shotName = "md-drag-notes-on-screen-\(what.replacingOccurrences(of: " ", with: "-"))"
         guard let reading = notesLabelsOnScreen() else {
-            result("NOTES ON SCREEN \(what): the Notes card could not be brought into view (not asserted)")
+            let savedDefinitions = readRows().filter { Phase4bFlow.definition($0.fragment) != nil }.count
+            guard savedDefinitions > 0 else {
+                result("NOTES ON SCREEN \(what): the Notes card could not be brought into view and the saved rows hold no footnote definition "
+                    + "(not asserted)")
+                return
+            }
+            result("NOTES ON SCREEN \(what): the Notes card could not be brought into view although the saved rows still hold "
+                + "\(savedDefinitions) footnote definition(s) (FAILED below; the screenshot is attached)")
+            shot(shotName)
+            soft.check(false, "\(what): the Notes card could not be brought into view in the Outline sidebar although the saved rows still hold "
+                + "\(savedDefinitions) footnote definition(s) (the Notes section is missing from the sidebar, or the sidebar could not be "
+                + "scrolled to it; screenshot attached)")
             return
         }
-        let shotName = "md-drag-notes-on-screen-\(what.replacingOccurrences(of: " ", with: "-"))"
         let labels = reading.labels
         guard !labels.isEmpty else {
             result("NOTES ON SCREEN \(what): NOT READABLE: the accessibility tree listed no definition label in 30 s (FAILED below; the tree's "
