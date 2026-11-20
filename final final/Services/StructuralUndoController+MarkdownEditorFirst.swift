@@ -357,25 +357,8 @@ extension StructuralUndoController {
     /// B1: a leader the page found does not match the rows (a heading typed or renamed a moment ago). The page's LIVE text is read and
     /// adopted into the content record (O25: the writer's baseline moves to it), then written through the queue with the hold's bypass (this
     /// is the click's own flush, so it must not wait for the click's own hold). True when the text is in the rows.
-    ///
-    /// t-1cefd8b3: the guards are checked BEFORE the page's text is adopted, in the same synchronous turn as the adopt (nothing suspends
-    /// between them). The page read above is an `await`: a zoom (or a close, a mode switch, a project switch) can begin during it, and then
-    /// the text just read belongs to a different editor state than the content record the command is working on. Adopting it first, as
-    /// this function used to, put it into `sourceContent`, `content` and the coordinator's `lastPushedContent` even though `writeNow`'s
-    /// own guard check (after its wait) then found the guard failed and wrote nothing: the record was left holding text that no write
-    /// backed. With a guard failed here nothing is adopted and `writeNow` is not called (so the typing's debounced re-parse is neither
-    /// cancelled nor re-armed); the answer is false, as `.abandoned` was.
     func flushTypingForMarkdownRetry(projectId: String) async -> Bool {   // internal: the drag-reorder click retries the same way
         guard let editorState, let raw = await evalString("window.FinalFinal.getContentRaw()") else { return false }
-        let guardsHold: @MainActor () -> Bool = { [weak editorState] in
-            guard let editorState else { return false }
-            return editorState.activeLifecycle == nil && editorState.contentState == .idle && editorState.editorMode == .source
-                && editorState.zoomedSectionId == nil && editorState.currentProjectId == projectId
-        }
-        guard guardsHold() else {
-            DebugLog.log(.lifecycle, "[MdWrite] retry flush: a guard failed after reading the page; its text was not adopted")
-            return false
-        }
         editorState.adoptMarkdownPageText(raw)
         let writeNowSpan = MdSpeed.span("writer.writeNow.retryFlush")   // round M2: names the caller of this writeNow
         defer { writeNowSpan.end() }
@@ -383,7 +366,11 @@ extension StructuralUndoController {
             overrideContent: MarkdownLeaderMap.recordText(fromRaw: raw),
             editorState: editorState,
             bypassingStructuralHold: true,
-            guardsHold: guardsHold,
+            guardsHold: { [weak editorState] in
+                guard let editorState else { return false }
+                return editorState.activeLifecycle == nil && editorState.contentState == .idle && editorState.editorMode == .source
+                    && editorState.zoomedSectionId == nil && editorState.currentProjectId == projectId
+            },
             refire: { [weak editorState] in editorState?.lifecycleHost?.scheduleSourceModeReparse(editorState?.content ?? "") })
         return outcome == .proceeded
     }
