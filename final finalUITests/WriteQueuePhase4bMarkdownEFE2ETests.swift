@@ -1380,17 +1380,6 @@ extension WriteQueuePhase4bMarkdownEFE2ETests {
     func testMdFootnotedDeleteTypeKeep_article() { runFootnotedDelete(.article, method: #function) }
     func testMdFootnotedDeleteTypeKeep_book6() { runFootnotedDelete(.book6, method: #function) }
 
-    /// The footnote labels the editor shows for the Notes definitions that are on screen (a leaf that starts with `[^N]:`), in the order the
-    /// accessibility tree lists them.
-    func visibleNoteLabels() -> [Int] {
-        let values = app.editorStaticTextValues() ?? []
-        return values.compactMap { value -> Int? in
-            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard text.hasPrefix("[^"), let close = text.range(of: "]:") else { return nil }
-            return Int(text[text.index(text.startIndex, offsetBy: 2)..<close.lowerBound])
-        }
-    }
-
     /// Hand-test step 5. A section with footnotes is deleted straight after a word was typed in the section before it, and a second
     /// phrase is typed after clicking back into the text (the right-click moved the focus to the Outline). The footnote references run
     /// 1..N with no gap, every number has exactly one definition (no duplicate `[^N]:`), both phrases are in the text, and the editor
