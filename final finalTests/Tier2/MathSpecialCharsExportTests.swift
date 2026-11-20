@@ -241,7 +241,7 @@ final class MathSpecialCharsExportTests: XCTestCase {
     /// `$x % 7$` as a math span, it emits it as literal text (`\$x \% 7\$`), so the "7" reaches the
     /// PDF with no filter at all. This test pins that current behaviour -- no crash and the text
     /// after the `%` survives, with the fix switched OFF. It is the unfixed-pipeline counterpart of
-    /// `testPercentInMath_WithFix_PreservesTextThatWasPreviouslySilentlyDropped` below, and would
+    /// `testPercentInMath_WithFix_ExportSucceedsAndKeepsTextAfterIt` below, and would
     /// fail if a pandoc update brought the old silent drop back.
     ///
     /// Uses a digit ("7"), not a letter, as the post-% survival marker: xelatex's unicode-math
@@ -262,7 +262,15 @@ final class MathSpecialCharsExportTests: XCTestCase {
                       "applied. Rendered text:\n\(result.renderedText)")
     }
 
-    func testPercentInMath_WithFix_PreservesTextThatWasPreviouslySilentlyDropped() throws {
+    /// Checks that a `%` inside math survives export to PDF with the filter applied: pandoc exits 0
+    /// and the text after the `%` still reaches the PDF. The filter's `%` branch (escaping `%` to
+    /// `\%`) stays in because the app runs whatever pandoc the user has installed
+    /// (PandocLocator.swift), and older pandoc builds silently dropped the text after an unescaped
+    /// `%`. Pandoc 3.13 no longer reproduces that drop (see the WithoutFix test above), so this
+    /// test no longer shows the old bug. Under pandoc 3.13 the input is not read as math, so the
+    /// filter's `%` branch is not exercised here; the test only checks that a `%` in math with the
+    /// filter applied still exports and keeps the text after it.
+    func testPercentInMath_WithFix_ExportSucceedsAndKeepsTextAfterIt() throws {
         let markdown = "Test math: $x % 7$ should not crash.\n"
 
         let result = try compileMathFixture(markdown: markdown, applyMathFix: true)
