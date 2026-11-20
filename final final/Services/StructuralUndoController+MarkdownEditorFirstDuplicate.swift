@@ -167,6 +167,13 @@ extension StructuralUndoController {
 
         // Step 3 (O7): the hold, and the `defer` that releases it on every early exit.
         let hold = writer.beginStructuralHold()
+        // The timeline epoch of THIS click (t-5a8fa7d6): read right after the hold goes up, before anything below suspends, as the Rich Text
+        // click reads it before its click and the Markdown restore click does (StructuralUndoController+MarkdownEditorFirstRestore.swift,
+        // step 3). A barrier (`unifiedUndoService.invalidateAll`: an Outline status or tag edit, an annotation toggle, a hierarchy fix) that
+        // lands during the prepare step, the rows read or the page call (they await the page, so the app is free to act) moves the
+        // generation past this epoch, and step 7 then refuses to record an entry whose checkpoint the barrier already cleared. Read after
+        // the page call (the old position) such a barrier was older than the epoch and the entry was recorded.
+        let epoch = unifiedUndoService.generation
         var run = MarkdownDeleteRun()
         defer {
             if run.countRaised, !run.countHandedToJob { releasePendingEditorFirstJob() }
@@ -205,13 +212,13 @@ extension StructuralUndoController {
 
         // Step 6: the reply turn (shared with the quick redo): the writer's last write is awaited, then nothing suspends until the job holds
         // its place and the hold is handed on.
-        let epoch = unifiedUndoService.generation
         let context = MarkdownJobContext(editorState: editorState, blockSync: blockSync, database: db, projectId: pid)
         await markdownDuplicateReplyTurn(
             opId: opId, rootId: rootId, jobKey: nil, copies: copies, insertedSections: insertedSections, preRaw: preRaw, postRaw: postRaw,
             context: context, hold: hold, run: &run)
 
-        // Step 7: the entry. Nothing here touches `structuralOutOfQueueGeneration` (only the old body bumps it).
+        // Step 7: the entry, unless the timeline moved since the epoch read in step 3. Nothing here touches `structuralOutOfQueueGeneration`
+        // (only the old body bumps it).
         guard unifiedUndoService.generation == epoch else {
             DebugLog.log(.undo, "[StructuralUndoController] markdown editor-first duplicate: timeline generation changed mid-click -- not recording")
             trace.log("timeline generation changed mid-click -- not recording")
