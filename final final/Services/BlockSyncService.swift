@@ -358,7 +358,7 @@ class BlockSyncService {
     /// its duplicate / stale-session check (true = write nothing); the click paths pass nothing.
     func applyFetchedBatch( // swiftlint:disable:this function_parameter_count
         ticket: WriterTicket, changes: BlockChanges, stamp: BlockWriteStamp, webView: WKWebView,
-        database: ProjectDatabase, projectId: String, force: Bool,
+        database: ProjectDatabase, projectId: String,
         abandonAfterTurn: () -> Bool = { false },
         abandonOutcome: NonApplyOutcome = .discarded(.generationChanged("postTurnWait")),
         onApplied: (@MainActor ([String: String]) async -> Void)? = nil
@@ -378,7 +378,7 @@ class BlockSyncService {
         // refuses a batch whose deletes EQUAL the current row count and that inserts nothing (it compares counts, not ids), so
         // judged on arrival it could wrongly catch a legitimate report that deletes everything it knew of while the rows an earlier
         // queued write (a Duplicate's job, or the previous report's inserts) was still to add had not been counted yet.
-        logChangeDigest(changes, force: force)
+        logChangeDigest(changes)
         if shouldRejectStaleSnapshot(changes, database: database, projectId: projectId) {
             ticket.settleIfOpen(.discarded(.staleSnapshot))
             return
@@ -404,132 +404,6 @@ class BlockSyncService {
         let result: Result<String?, Error>
     }
 
-    /// Reserves editor ticket N and submits the editor-first delete's one JavaScript call in ONE synchronous stretch (plan D1.3,
-    /// addendum A7): there is no `await` between `reserveWriterTurn` and the point `evaluateJS` hands the script to the web
-    /// view, so reservation order equals submission order equals JavaScript execution order. A report that arrives while the click
-    /// is between N and its job's place is parked (`structuralClickPending`), and one still on its way at N is covered by the reply
-    /// (`coverMark`, Phase 5 job B3).
-    ///
-    /// Returns nil, having reserved nothing and consumed nothing, when there is no writer, no web view or the epoch could not be
-    /// read: the caller then takes today's slow path for this one press.
-    func submitEditorFirstDelete(database: ProjectDatabase, projectId: String, script: String) async -> EditorFirstSubmission? {
-        await submitEditorFirstCall(database: database, projectId: projectId, script: script)
-    }
-
-    /// The same call under its general name (t-18b7fa48 round 1e-i): every editor-first structural operation (a delete, a duplicate,
-    /// their quick undo and redo) submits its one JavaScript call this way. `submitEditorFirstDelete` above forwards here.
-    func submitEditorFirstCall(database: ProjectDatabase, projectId: String, script: String) async -> EditorFirstSubmission? {
-        guard let webView, let (ticket, stamp) = reserveWriterTurn(database: database, projectId: projectId) else { return nil }
-        // Phase 5 job B3 (design 3.3, the covering reply): in the SAME synchronous stretch as the reservation of N, the highest report
-        // number taken in; the page's reply then covers every report after it (they are in N's batch) and they are dropped later.
-        let cover = reportApplier.coverMark()
-        let sent = Self.coveredScript(script, session: cover.session, since: cover.since)
-        do {
-            let value = unwrapCoveredReply(try await evaluateJS(sent, in: webView) as? String)
-            return EditorFirstSubmission(ticket: ticket, stamp: stamp, result: .success(value))
-        } catch {
-            return EditorFirstSubmission(ticket: ticket, stamp: stamp, result: .failure(error))
-        }
-    }
-
-    /// The page calls of the reports (`flushAndAck`, the acknowledgement, the outbox fetch), the editor-first routes,
-    /// `confirmBlockIds` and `fetchContentFromWebView`, funneled through one seam so a test can script replies (including a
-    /// one-shot wedge) without a real WKWebView. The push-side calls (`pushBlockIds`, `setContentWithBlockIds`,
-    /// `updateHeadingLevels`) do not route through here.
-    ///
-    /// Internal (it was private) so `releaseHeldTypingPushes` in BlockSyncService+Lifecycle.swift goes through the same seam.
-    func evaluateJS(_ script: String, in webView: WKWebView) async throws -> Any? {
-        #if DEBUG
-        testJSWebViewObserver?(webView)
-        if let testJSEvaluator { return try await testJSEvaluator(script) }
-        #endif
-        return try await webView.evaluateJavaScript(script)
-    }
-
-    /// Retries a deferred `blockWriteEpoch` bump, reads the current write epoch, and reserves a turn on the writer. MUST stay
-    /// synchronous and non-throwing (no `await`, no `throws`): a report reserves its turn in the script-message callback itself
-    /// (`ReportApplier.admit`), and an editor-first click reserves N in the same synchronous stretch as it submits its page call,
-    /// so turn order is arrival order. `writer.reserve()` is itself synchronous (nonisolated, Mutex-guarded).
-    ///
-    /// Used by the reports, the editor-first clicks and the Markdown writer (`BlockSyncService+Markdown.swift`).
-    func reserveWriterTurn(database: ProjectDatabase, projectId: String) -> (WriterTicket, BlockWriteStamp)? {
-        // A `configure`/`reconfigure` epoch bump that FAILED is retried here, on THIS
-        // caller's own `database`/`projectId`, before the epoch is read below - otherwise
-        // this session's low sequences would be measured against the previous
-        // session's persisted row stamps and silently drop real edits (see
-        // `needsEpochBump`). If the retry fails too, return WITHOUT fetching - lossless,
-        // because nothing has been consumed JS-side yet, so the batch stays queued and is
-        // re-offered next tick. Logged unconditionally every time, since a persistently
-        // failing bump means nothing is being written.
-        if needsEpochBump {
-            do {
-                _ = try database.bumpBlockWriteEpoch(projectId: projectId)
-                needsEpochBump = false
-            } catch {
-                DebugLog.alwaysPersisted(
-                    "[BlockSync] write-stamp: retry of the deferred blockWriteEpoch bump failed (\(error)) - "
-                    + "reserving nothing; the batch stays in the page (outbox or pending)")
-                return nil
-            }
-        }
-        guard let writer else { return nil }
-        let myWriteEpoch: Int64
-        do {
-            myWriteEpoch = try database.currentBlockWriteEpoch(projectId: projectId)
-        } catch {
-            DebugLog.alwaysPersisted(
-                "[BlockSync] write-stamp: could not read blockWriteEpoch (\(error)) - "
-                + "reserving nothing; the batch stays in the page (outbox or pending)")
-            return nil
-        }
-        let ticket = writer.reserve()
-        let stamp = BlockWriteStamp(epoch: myWriteEpoch, sequence: Int64(clamping: ticket.seq))
-        return (ticket, stamp)
-    }
-
-    /// Applies `changes` through the writer (an actor hop plus a synchronous DB
-    /// write, serialized against every other sequence -- see
-    /// `DocumentWriter.applyEditorBatch`), then confirms whatever temp->permanent id
-    /// mapping THIS write produced back to the editor. Known gap (not closed this
-    /// phase): a held op the writer cascades onto a LATER mint, inside the same actor
-    /// turn, produces its own idMapping entries that are merged into the writer's
-    /// `tempIdMap` but not currently surfaced back out to this caller, so a cascaded
-    /// confirmation does not yet reach `confirmBlockIds`. Tracked for a follow-up
-    /// pass, not silently accepted.
-    private func applyAndConfirm(
-        _ ticket: WriterTicket, _ changes: BlockChanges, webView: WKWebView, stamp: BlockWriteStamp,
-        onApplied: (@MainActor ([String: String]) async -> Void)? = nil
-    ) async {
-        // `renumberSortOrdersIfCrowded: true` (t-75d20927): every Rich Text batch keeps the room between two saved positions, so
-        // a long paste or a run of Enters in one spot cannot tie or reverse its own rows. Same call the Markdown writer makes.
-        let outcome = await ticket.writer.applyEditorBatch(ticket.seq, changes, stamp: stamp, renumberSortOrdersIfCrowded: true)
-        switch outcome {
-        case .applied(let result) where onApplied != nil:
-            // Phase 5 job B3: a report's ids are confirmed by its acknowledgement (one call, `ReportApplier.acknowledge`).
-            await onApplied?(result.idMapping)
-        case .applied(let result):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Applied changes to DB successfully")
-            if !result.idMapping.isEmpty {
-                DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Confirming \(result.idMapping.count) IDs")
-                await confirmBlockIds(webView: webView, mapping: result.idMapping)
-            }
-        case .refused(let reason):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] writer refused seq \(ticket.seq): \(reason)")
-            // `.skipped` is already logged and counted by the `skip()` call that
-            // produced it (its phase entry is already gone, so the caller's `defer`
-            // settle is a no-op). `.outOfTurn` is different: the phase entry is still
-            // open here (`applyEditorBatch`'s admission check never removes it on this
-            // path), so without this the caller's `defer { ticket.settleIfOpen(.noBatch) }`
-            // would settle it uncounted. Give it its own counted outcome (item 7,
-            // plan's S6 settlement rule).
-            if reason == .outOfTurn {
-                ticket.settleIfOpen(.discarded(.outOfTurn))
-            }
-        case .failed(let error):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Error applying changes: \(error)")
-        }
-    }
-
     #if DEBUG
     /// Test-only escape hatch for W32 (`DocumentWriterSystemWriteTests`): lets a test
     /// force `.nested` by calling `performSystemWrite` from inside
@@ -544,312 +418,6 @@ class BlockSyncService {
     /// cannot tell "reported, no writer" from "never reported".
     var testLifecycleLossReports = 0
     #endif
-
-    /// Phase 2 (t-94369a83), §1.1: the ONE public entry point for a non-editor
-    /// (bibliography/Notes/heading-level) write, routed through the same ordered
-    /// queue `DocumentWriter` already serializes every editor-diff write through. See
-    /// `docs/architecture/document-writer.md`'s "System writes" section for the full
-    /// design (settlement, the I-SYS backstop, why system writes do not stamp rows -- bar the
-    /// one exception, `.lifecycleWholeDocument`, which bumps and restamps the epoch).
-    ///
-    /// Steps, in order (the only suspensions are `waitForTurn` and the actor hop):
-    /// 1. Nesting check (`SystemWriteScope.active`, `SystemWriteScope.heldEditorSeq`).
-    /// 2. `stillWanted()` -- refuses `.notWanted` WITHOUT reserving.
-    /// 3. Writer/identity checks -- `.noWriter`/`.identityMismatch`, no reservation.
-    /// 4. Reserve (`SystemReservation(writer.reserveSystem())`).
-    /// 5. Run `prepare?()` synchronously; record `prepareRan`.
-    /// 6. Wait for turn -- a skip settles via the writer itself; reads back the real
-    ///    reason from `systemSkipReason`.
-    /// 7. Re-check `stillWanted()` -- ONLY when `prepare == nil` (once `prepare` has
-    ///    run, e.g. posted a `.renumberFootnotes`, there is no safe way to "un-notify"
-    ///    the editor, so the write must proceed and let the caller's OWN recovery
-    ///    table decide what to do with a stale result).
-    /// 8. Apply.
-    ///
-    /// Phase 3a-1a (t-94369a83, coder-obligations item 15): a `.lifecycleWholeDocument` write
-    /// whose outcome is anything but `.applied` is reported as a LOSS through
-    /// `reportLifecycleWholeDocumentLost`, from this single choke point so every refusal and
-    /// failure path (nested, identity mismatch, skipped, out of turn, retired, failed) is
-    /// covered by the one hook. The exception (judge adjustment B6) is `.refused(.noWriter)`:
-    /// that is the direct-write fallback plan §2.3 gives the caller, not a loss, so it is only
-    /// logged. Every other `kind` is untouched by the hook. The loss is counted on the writer
-    /// captured at entry (review fix M18), not on whatever `writer` has become by the time the
-    /// outcome is known; the counter overlays an ordinary one -- see `LossLedger.lifecycleWholeDocumentLost`.
-    ///
-    /// Phase 3a-1b (C3b): `onReserved` (default nil) runs synchronously right after step 4's reservation,
-    /// in the same MainActor turn, before the first suspension. The lifecycle save sequence uses it to know
-    /// that FB holds its place in the queue BEFORE it enqueues the writer barrier (N9): a barrier enqueued
-    /// first would park FB behind itself.
-    @MainActor
-    func performSystemWrite<R: Sendable>(
-        identity: SystemWriteIdentity,
-        kind: SystemWriteKind,
-        stillWanted: @escaping () -> Bool,
-        prepare: (() -> Void)? = nil,
-        onReserved: (() -> Void)? = nil,
-        body: @escaping @Sendable (Database) throws -> SystemWriteBody<R>
-    ) async -> SystemWriteResult<R> {
-        await performSystemWrite(
-            identity: identity, kind: kind, stillWanted: stillWanted, prepare: prepare,
-            onReserved: onReserved) { db, _ in try body(db) }
-    }
-
-    /// The same eight steps and the same loss hook as the overload above, for a body that needs the writer's
-    /// temp-id map (t-94369a83 Phase 4b, slice 2a: `SystemWriteKind.sectionDelete`). The body receives a copy
-    /// of `DocumentWriter`'s temp-id -> permanent-id map taken at admission, after step 8's turn check said
-    /// proceed (see `DocumentWriter.applySystemWrite`'s `(Database, IdMap)` overload). Every existing caller
-    /// keeps the one-argument body and is unchanged; the one-argument overload above forwards here with
-    /// a body that ignores the map.
-    @MainActor
-    func performSystemWrite<R: Sendable>(
-        identity: SystemWriteIdentity,
-        kind: SystemWriteKind,
-        stillWanted: @escaping () -> Bool,
-        prepare: (() -> Void)? = nil,
-        onReserved: (() -> Void)? = nil,
-        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
-    ) async -> SystemWriteResult<R> {
-        // Review fix M18: the writer THIS call used is the one in place at entry (the steps below
-        // read it before their first suspension). `configure`/`reconfigure` can replace
-        // `self.writer` on the MainActor while this call is suspended (a close/switch race), so
-        // the loss must be counted on the entry writer, not re-read after the await.
-        let writerAtEntry = writer
-        let result = await performSystemWriteSteps(
-            identity: identity, kind: kind, stillWanted: stillWanted, prepare: prepare,
-            onReserved: onReserved, body: body)
-        if kind == .lifecycleWholeDocument {
-            noteLifecycleWholeDocumentOutcome(result.outcome, writerAtEntry: writerAtEntry)
-        }
-        return result
-    }
-
-    /// Classifies a `.lifecycleWholeDocument` outcome for `performSystemWrite`'s loss hook (see
-    /// its doc comment): `.applied` is not a loss, `.refused(.noWriter)` is the caller's
-    /// direct-write fallback (B6, logged at `.lifecycle`, never counted), everything else is.
-    private func noteLifecycleWholeDocumentOutcome<R: Sendable>(
-        _ outcome: SystemWriteOutcome<R>, writerAtEntry: DocumentWriter?
-    ) {
-        switch outcome {
-        case .applied:
-            break
-        case .refused(.noWriter):
-            DebugLog.log(.lifecycle, "[SystemWrite] lifecycleWholeDocument: no writer -- not a loss, the caller's direct write is the fallback")
-        case .refused(let reason):
-            reportLifecycleWholeDocumentLost(reason: "refused(\(reason))", on: writerAtEntry)
-        case .failed(let error):
-            reportLifecycleWholeDocumentLost(reason: "failed(\(error))", on: writerAtEntry)
-        }
-    }
-
-    /// Counts and logs a `.lifecycleWholeDocument` write that did not happen, on this service's
-    /// writer (`DocumentWriter.noteLifecycleWholeDocumentLost`). Internal rather than private so
-    /// `performLifecycleWholeDocumentWrite` (LifecycleWholeDocumentWrite.swift) can report its
-    /// own pre-reservation refusal through the SAME hook -- `writer` is private to this file.
-    /// With no writer there is no ledger to count on, so the loss is only logged
-    /// (`alwaysPersisted`).
-    func reportLifecycleWholeDocumentLost(reason: String) {
-        reportLifecycleWholeDocumentLost(reason: reason, on: writer)
-    }
-
-    /// The same report, counted on an explicit `writer` (review fix M18): `performSystemWrite`
-    /// passes the writer it captured at entry, so a loss observed after the await lands on the
-    /// writer the write actually used -- not on whatever `self.writer` has become since (a
-    /// replacement project's). Counts on `writer` when it is non-nil (even if that writer is
-    /// retired by now); only when it is nil is there nothing to count on and the loss is just
-    /// logged. Bumps `testLifecycleLossReports` either way.
-    func reportLifecycleWholeDocumentLost(reason: String, on writer: DocumentWriter?) {
-        #if DEBUG
-        testLifecycleLossReports += 1
-        #endif
-        guard let writer else {
-            DebugLog.alwaysPersisted("[SystemWrite] lifecycle whole-document write LOST (no writer to count it on): \(reason)")
-            return
-        }
-        writer.noteLifecycleWholeDocumentLost(reason: reason)
-    }
-
-    /// The eight documented steps of `performSystemWrite` (see its doc comment), unchanged by
-    /// Phase 3a-1a: split out so the wrapper above can classify the outcome of EVERY return path
-    /// -- including the early refusals -- in one place.
-    @MainActor
-    private func performSystemWriteSteps<R: Sendable>(
-        identity: SystemWriteIdentity,
-        kind: SystemWriteKind,
-        stillWanted: @escaping () -> Bool,
-        prepare: (() -> Void)? = nil,
-        onReserved: (() -> Void)? = nil,
-        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
-    ) async -> SystemWriteResult<R> {
-        // Step 1: nesting.
-        if SystemWriteScope.active {
-            return SystemWriteResult(outcome: .refused(.nested), prepareRan: false)
-        }
-        if let heldSeq = SystemWriteScope.heldEditorSeq, let writer, writer.isOpen(heldSeq) {
-            #if DEBUG
-            if !testSuppressNestedAssert {
-                assertionFailure("[SystemWrite] performSystemWrite called while editor seq \(heldSeq) is still open")
-            }
-            #endif
-            DebugLog.alwaysPersisted("[SystemWrite] refused .nested -- editor seq \(heldSeq) still open")
-            return SystemWriteResult(outcome: .refused(.nested), prepareRan: false)
-        }
-
-        // Step 2: wanted, pre-reserve.
-        guard stillWanted() else {
-            return SystemWriteResult(outcome: .refused(.notWanted), prepareRan: false)
-        }
-
-        // Step 3: writer + identity.
-        guard let writer else {
-            // Fallback (§2.0): the caller runs the write directly against its OWN
-            // captured identity. Every Phase 2 caller now implements this fallback --
-            // `BibliographySyncService`/`FootnoteSyncService` each have a direct-write
-            // path for every `.refused(.noWriter)` outcome (defensive only: should not
-            // happen once `configureSyncServices` wires a writer, but exercised
-            // deliberately by `DocumentWriterSystemWriteTests`). `.noWriter` still
-            // counts as a real refusal outcome; the fallback write itself is the
-            // CALLER's responsibility, never this function's.
-            DebugLog.log(.sync, "[SystemWrite] no writer - direct write is the caller's responsibility")
-            return SystemWriteResult(outcome: .refused(.noWriter), prepareRan: false)
-        }
-        guard identity.database === writer.database, identity.projectId == writer.projectId else {
-            return SystemWriteResult(outcome: .refused(.identityMismatch), prepareRan: false)
-        }
-
-        // Step 4: reserve.
-        // §2.8: EditorViewState's contentStateWatchdog waits this out rather than
-        // force-resetting contentState mid-write -- incremented here (reserve) and
-        // decremented via `defer` on every exit from this point on (steps 6-8),
-        // spanning the whole reserve-through-apply window.
-        //
-        // Review fix (finding #13): `editorState` is a `weak var` -- reading it twice
-        // (once to increment, once via `defer` to decrement) risked the two reads
-        // resolving to DIFFERENT instances if `self.editorState` were reassigned (or
-        // deallocated) in between, permanently stranding the first instance's counter
-        // incremented and never reflecting the increment on the new one. Captured ONCE
-        // into a local so both operations always target the exact same instance.
-        let systemWriteEditorState = editorState
-        systemWriteEditorState?.systemWriteInFlight += 1
-        defer { systemWriteEditorState?.systemWriteInFlight -= 1 }
-        let reservation = SystemReservation(writer.reserveSystem())
-        onReserved?()   // Phase 3a-1b (C3b): see `performSystemWrite`'s doc comment
-
-        // Steps 5-8, all wrapped in ONE `SystemWriteScope.active` window. Review fix
-        // (finding #11): the doc comment on `SystemWriteScope.active`
-        // (DocumentWriter+SystemWrite.swift) has always described this as covering
-        // "performSystemWrite's own steps 6-8 (wait through apply)", but the code only
-        // ever wrapped step 6 (`waitForTurnAsync`) -- `prepare` (step 5) and `apply`
-        // (step 8) both ran OUTSIDE it, so a system write started synchronously from
-        // inside `prepare` (e.g. a `.renumberFootnotes` notification observer) or from
-        // inside the `body` closure passed to `applySystemWrite` would NOT have been
-        // caught by the `.nested` guard. Widened to genuinely cover prepare through
-        // apply, matching the documented invariant.
-        let (outcome, prepareRan) = await SystemWriteScope.$active.withValue(true) { () async -> (SystemWriteOutcome<R>, Bool) in
-            // Step 5: prepare.
-            prepare?()
-            let prepareRan = prepare != nil
-
-            // Step 6: wait. (Round M2: the `md-speed systemWrite.<kind>.waitForTurn` and `.apply` spans; the main thread is free in both.)
-            let waitSpan = MdSpeed.span("systemWrite.\(kind).waitForTurn")
-            let turnResult = await reservation.ticket.writer.waitForTurnAsync(reservation.ticket.seq)
-            waitSpan.end()
-            if turnResult == .skipped {
-                let reason = reservation.ticket.writer.systemSkipReason(reservation.ticket.seq) ?? .writerReplaced
-                // `systemSkipReason` only peeks (see its doc comment) -- this call is
-                // what actually retires the entry now that its value has been consumed,
-                // so `skipReasons` doesn't grow unboundedly for this (the common) path.
-                reservation.ticket.writer.discardSystemSkipReason(reservation.ticket.seq)
-                reservation.consume()
-                return (.refused(.skipped(reason)), prepareRan)
-            }
-
-            // Step 7: re-check, only when prepare was never supplied.
-            if prepare == nil, !stillWanted() {
-                reservation.ticket.writer.settleSystemNotWanted(reservation.ticket.seq)
-                reservation.consume()
-                return (.refused(.notWanted), prepareRan)
-            }
-
-            // Step 8: apply.
-            let applySpan = MdSpeed.span("systemWrite.\(kind).apply")   // hop to the writer actor, the database write, the hop back
-            let outcome = await reservation.ticket.writer.applySystemWrite(
-                reservation.ticket.seq, kind: kind, identity: identity, body: body)
-            applySpan.end()
-            switch outcome {
-            case .applied, .failed:
-                // The writer itself already removed the phase entry on both these paths.
-                reservation.consume()
-            case .refused:
-                // Out-of-turn or retired: `applySystemWrite` deliberately does NOT settle
-                // this (mirroring `applyEditorBatch`'s own unsettled out-of-turn refusal)
-                // -- `reservation`'s `deinit` is the safety net that settles it.
-                break
-            }
-            return (outcome, prepareRan)
-        }
-        return SystemWriteResult(outcome: outcome, prepareRan: prepareRan)
-    }
-
-    // MARK: - A system write reserved in the caller's own synchronous stretch (t-18b7fa48 Phase 4b slice 3, round 3c)
-
-    /// Steps 1 to 4 of `performSystemWrite`, and nothing else, as ONE synchronous call: the nesting check, the writer and identity
-    /// checks, and the reservation. It never suspends, so a caller that is itself in a synchronous stretch (the editor-first slow
-    /// undo's click reply, requirement R3+) holds its place in the queue before any other main-actor turn can run. `stillWanted` is
-    /// not part of it (the one caller's is always true), and there is no `prepare`.
-    ///
-    /// Returns the handle, or the reason the write was refused before it reserved anything (the same reasons `performSystemWrite`
-    /// answers at these steps). A handle MUST be given to `runReservedSystemWrite` (it brings `systemWriteInFlight` down); the
-    /// existing `performSystemWrite` is unchanged and still the only way every other kind of write runs.
-    @MainActor
-    func reserveSystemWriteNow(identity: SystemWriteIdentity) -> SystemWriteReservationResult {
-        // Step 1: nesting.
-        if SystemWriteScope.active { return .refused(.nested) }
-        if let heldSeq = SystemWriteScope.heldEditorSeq, let writer, writer.isOpen(heldSeq) { return .refused(.nested) }
-        // Step 3: writer + identity.
-        guard let writer else { return .refused(.noWriter) }
-        guard identity.database === writer.database, identity.projectId == writer.projectId else {
-            return .refused(.identityMismatch)
-        }
-        // Step 4: reserve (and §2.8: the content-state watchdog waits this write out; the count comes down in `runReservedSystemWrite`).
-        let systemWriteEditorState = editorState
-        systemWriteEditorState?.systemWriteInFlight += 1
-        return .held(ReservedSystemWrite(reservation: SystemReservation(writer.reserveSystem()), editorState: systemWriteEditorState))
-    }
-
-    /// Steps 6 and 8 of `performSystemWrite` for a write `reserveSystemWriteNow` reserved: wait for the turn, then apply, inside the
-    /// same `SystemWriteScope.active` window. (Step 5, `prepare`, and step 7, the re-check, are absent: there is no `prepare`, and
-    /// `stillWanted` is always true.) The outcome handling is the existing code's, line for line.
-    @MainActor
-    func runReservedSystemWrite<R: Sendable>(
-        _ reserved: ReservedSystemWrite,
-        kind: SystemWriteKind,
-        identity: SystemWriteIdentity,
-        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
-    ) async -> SystemWriteResult<R> {
-        defer { reserved.editorState?.systemWriteInFlight -= 1 }
-        let reservation = reserved.reservation
-        let outcome = await SystemWriteScope.$active.withValue(true) { () async -> SystemWriteOutcome<R> in
-            // Step 6: wait.
-            let turnResult = await reservation.ticket.writer.waitForTurnAsync(reservation.ticket.seq)
-            if turnResult == .skipped {
-                let reason = reservation.ticket.writer.systemSkipReason(reservation.ticket.seq) ?? .writerReplaced
-                reservation.ticket.writer.discardSystemSkipReason(reservation.ticket.seq)
-                reservation.consume()
-                return .refused(.skipped(reason))
-            }
-            // Step 8: apply.
-            let outcome = await reservation.ticket.writer.applySystemWrite(
-                reservation.ticket.seq, kind: kind, identity: identity, body: body)
-            switch outcome {
-            case .applied, .failed:
-                reservation.consume()
-            case .refused:
-                break   // out-of-turn or retired: `reservation`'s `deinit` settles it, as in `performSystemWrite`
-            }
-            return outcome
-        }
-        return SystemWriteResult(outcome: outcome, prepareRan: false)
-    }
 
     /// Send ID confirmations back to the editor
     private func confirmBlockIds(webView: WKWebView, mapping: [String: String]) async {
@@ -1253,14 +821,448 @@ extension BlockSyncService {
         return markdown
     }
 
+    // MARK: - Editor-first calls, writer turns, the apply tail and system writes (moved out of the class body)
+
+    /// Reserves editor ticket N and submits the editor-first delete's one JavaScript call in ONE synchronous stretch (plan D1.3,
+    /// addendum A7): there is no `await` between `reserveWriterTurn` and the point `evaluateJS` hands the script to the web
+    /// view, so reservation order equals submission order equals JavaScript execution order. A report that arrives while the click
+    /// is between N and its job's place is parked (`structuralClickPending`), and one still on its way at N is covered by the reply
+    /// (`coverMark`, Phase 5 job B3).
+    ///
+    /// Returns nil, having reserved nothing and consumed nothing, when there is no writer, no web view or the epoch could not be
+    /// read: the caller then takes today's slow path for this one press.
+    func submitEditorFirstDelete(database: ProjectDatabase, projectId: String, script: String) async -> EditorFirstSubmission? {
+        await submitEditorFirstCall(database: database, projectId: projectId, script: script)
+    }
+
+    /// The same call under its general name (t-18b7fa48 round 1e-i): every editor-first structural operation (a delete, a duplicate,
+    /// their quick undo and redo) submits its one JavaScript call this way. `submitEditorFirstDelete` above forwards here.
+    func submitEditorFirstCall(database: ProjectDatabase, projectId: String, script: String) async -> EditorFirstSubmission? {
+        guard let webView, let (ticket, stamp) = reserveWriterTurn(database: database, projectId: projectId) else { return nil }
+        // Phase 5 job B3 (design 3.3, the covering reply): in the SAME synchronous stretch as the reservation of N, the highest report
+        // number taken in; the page's reply then covers every report after it (they are in N's batch) and they are dropped later.
+        let cover = reportApplier.coverMark()
+        let sent = Self.coveredScript(script, session: cover.session, since: cover.since)
+        do {
+            let value = unwrapCoveredReply(try await evaluateJS(sent, in: webView) as? String)
+            return EditorFirstSubmission(ticket: ticket, stamp: stamp, result: .success(value))
+        } catch {
+            return EditorFirstSubmission(ticket: ticket, stamp: stamp, result: .failure(error))
+        }
+    }
+
+    /// The page calls of the reports (`flushAndAck`, the acknowledgement, the outbox fetch), the editor-first routes,
+    /// `confirmBlockIds` and `fetchContentFromWebView`, funneled through one seam so a test can script replies (including a
+    /// one-shot wedge) without a real WKWebView. The push-side calls (`pushBlockIds`, `setContentWithBlockIds`,
+    /// `updateHeadingLevels`) do not route through here.
+    ///
+    /// Internal (it was private) so `releaseHeldTypingPushes` in BlockSyncService+Lifecycle.swift goes through the same seam.
+    func evaluateJS(_ script: String, in webView: WKWebView) async throws -> Any? {
+        #if DEBUG
+        testJSWebViewObserver?(webView)
+        if let testJSEvaluator { return try await testJSEvaluator(script) }
+        #endif
+        return try await webView.evaluateJavaScript(script)
+    }
+
+    /// Retries a deferred `blockWriteEpoch` bump, reads the current write epoch, and reserves a turn on the writer. MUST stay
+    /// synchronous and non-throwing (no `await`, no `throws`): a report reserves its turn in the script-message callback itself
+    /// (`ReportApplier.admit`), and an editor-first click reserves N in the same synchronous stretch as it submits its page call,
+    /// so turn order is arrival order. `writer.reserve()` is itself synchronous (nonisolated, Mutex-guarded).
+    ///
+    /// Used by the reports, the editor-first clicks and the Markdown writer (`BlockSyncService+Markdown.swift`).
+    func reserveWriterTurn(database: ProjectDatabase, projectId: String) -> (WriterTicket, BlockWriteStamp)? {
+        // A `configure`/`reconfigure` epoch bump that FAILED is retried here, on THIS
+        // caller's own `database`/`projectId`, before the epoch is read below - otherwise
+        // this session's low sequences would be measured against the previous
+        // session's persisted row stamps and silently drop real edits (see
+        // `needsEpochBump`). If the retry fails too, return WITHOUT fetching - lossless,
+        // because nothing has been consumed JS-side yet, so the batch stays queued and is
+        // re-offered next tick. Logged unconditionally every time, since a persistently
+        // failing bump means nothing is being written.
+        if needsEpochBump {
+            do {
+                _ = try database.bumpBlockWriteEpoch(projectId: projectId)
+                needsEpochBump = false
+            } catch {
+                DebugLog.alwaysPersisted(
+                    "[BlockSync] write-stamp: retry of the deferred blockWriteEpoch bump failed (\(error)) - "
+                    + "reserving nothing; the batch stays in the page (outbox or pending)")
+                return nil
+            }
+        }
+        guard let writer else { return nil }
+        let myWriteEpoch: Int64
+        do {
+            myWriteEpoch = try database.currentBlockWriteEpoch(projectId: projectId)
+        } catch {
+            DebugLog.alwaysPersisted(
+                "[BlockSync] write-stamp: could not read blockWriteEpoch (\(error)) - "
+                + "reserving nothing; the batch stays in the page (outbox or pending)")
+            return nil
+        }
+        let ticket = writer.reserve()
+        let stamp = BlockWriteStamp(epoch: myWriteEpoch, sequence: Int64(clamping: ticket.seq))
+        return (ticket, stamp)
+    }
+
+    /// Applies `changes` through the writer (an actor hop plus a synchronous DB
+    /// write, serialized against every other sequence -- see
+    /// `DocumentWriter.applyEditorBatch`), then confirms whatever temp->permanent id
+    /// mapping THIS write produced back to the editor. Known gap (not closed this
+    /// phase): a held op the writer cascades onto a LATER mint, inside the same actor
+    /// turn, produces its own idMapping entries that are merged into the writer's
+    /// `tempIdMap` but not currently surfaced back out to this caller, so a cascaded
+    /// confirmation does not yet reach `confirmBlockIds`. Tracked for a follow-up
+    /// pass, not silently accepted.
+    private func applyAndConfirm(
+        _ ticket: WriterTicket, _ changes: BlockChanges, webView: WKWebView, stamp: BlockWriteStamp,
+        onApplied: (@MainActor ([String: String]) async -> Void)? = nil
+    ) async {
+        // `renumberSortOrdersIfCrowded: true` (t-75d20927): every Rich Text batch keeps the room between two saved positions, so
+        // a long paste or a run of Enters in one spot cannot tie or reverse its own rows. Same call the Markdown writer makes.
+        let outcome = await ticket.writer.applyEditorBatch(ticket.seq, changes, stamp: stamp, renumberSortOrdersIfCrowded: true)
+        switch outcome {
+        case .applied(let result) where onApplied != nil:
+            // Phase 5 job B3: a report's ids are confirmed by its acknowledgement (one call, `ReportApplier.acknowledge`).
+            await onApplied?(result.idMapping)
+        case .applied(let result):
+            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Applied changes to DB successfully")
+            if !result.idMapping.isEmpty {
+                DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Confirming \(result.idMapping.count) IDs")
+                await confirmBlockIds(webView: webView, mapping: result.idMapping)
+            }
+        case .refused(let reason):
+            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] writer refused seq \(ticket.seq): \(reason)")
+            // `.skipped` is already logged and counted by the `skip()` call that
+            // produced it (its phase entry is already gone, so the caller's `defer`
+            // settle is a no-op). `.outOfTurn` is different: the phase entry is still
+            // open here (`applyEditorBatch`'s admission check never removes it on this
+            // path), so without this the caller's `defer { ticket.settleIfOpen(.noBatch) }`
+            // would settle it uncounted. Give it its own counted outcome (item 7,
+            // plan's S6 settlement rule).
+            if reason == .outOfTurn {
+                ticket.settleIfOpen(.discarded(.outOfTurn))
+            }
+        case .failed(let error):
+            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Error applying changes: \(error)")
+        }
+    }
+
+    /// Phase 2 (t-94369a83), §1.1: the ONE public entry point for a non-editor
+    /// (bibliography/Notes/heading-level) write, routed through the same ordered
+    /// queue `DocumentWriter` already serializes every editor-diff write through. See
+    /// `docs/architecture/document-writer.md`'s "System writes" section for the full
+    /// design (settlement, the I-SYS backstop, why system writes do not stamp rows -- bar the
+    /// one exception, `.lifecycleWholeDocument`, which bumps and restamps the epoch).
+    ///
+    /// Steps, in order (the only suspensions are `waitForTurn` and the actor hop):
+    /// 1. Nesting check (`SystemWriteScope.active`, `SystemWriteScope.heldEditorSeq`).
+    /// 2. `stillWanted()` -- refuses `.notWanted` WITHOUT reserving.
+    /// 3. Writer/identity checks -- `.noWriter`/`.identityMismatch`, no reservation.
+    /// 4. Reserve (`SystemReservation(writer.reserveSystem())`).
+    /// 5. Run `prepare?()` synchronously; record `prepareRan`.
+    /// 6. Wait for turn -- a skip settles via the writer itself; reads back the real
+    ///    reason from `systemSkipReason`.
+    /// 7. Re-check `stillWanted()` -- ONLY when `prepare == nil` (once `prepare` has
+    ///    run, e.g. posted a `.renumberFootnotes`, there is no safe way to "un-notify"
+    ///    the editor, so the write must proceed and let the caller's OWN recovery
+    ///    table decide what to do with a stale result).
+    /// 8. Apply.
+    ///
+    /// Phase 3a-1a (t-94369a83, coder-obligations item 15): a `.lifecycleWholeDocument` write
+    /// whose outcome is anything but `.applied` is reported as a LOSS through
+    /// `reportLifecycleWholeDocumentLost`, from this single choke point so every refusal and
+    /// failure path (nested, identity mismatch, skipped, out of turn, retired, failed) is
+    /// covered by the one hook. The exception (judge adjustment B6) is `.refused(.noWriter)`:
+    /// that is the direct-write fallback plan §2.3 gives the caller, not a loss, so it is only
+    /// logged. Every other `kind` is untouched by the hook. The loss is counted on the writer
+    /// captured at entry (review fix M18), not on whatever `writer` has become by the time the
+    /// outcome is known; the counter overlays an ordinary one -- see `LossLedger.lifecycleWholeDocumentLost`.
+    ///
+    /// Phase 3a-1b (C3b): `onReserved` (default nil) runs synchronously right after step 4's reservation,
+    /// in the same MainActor turn, before the first suspension. The lifecycle save sequence uses it to know
+    /// that FB holds its place in the queue BEFORE it enqueues the writer barrier (N9): a barrier enqueued
+    /// first would park FB behind itself.
+    @MainActor
+    func performSystemWrite<R: Sendable>(
+        identity: SystemWriteIdentity,
+        kind: SystemWriteKind,
+        stillWanted: @escaping () -> Bool,
+        prepare: (() -> Void)? = nil,
+        onReserved: (() -> Void)? = nil,
+        body: @escaping @Sendable (Database) throws -> SystemWriteBody<R>
+    ) async -> SystemWriteResult<R> {
+        await performSystemWrite(
+            identity: identity, kind: kind, stillWanted: stillWanted, prepare: prepare,
+            onReserved: onReserved) { db, _ in try body(db) }
+    }
+
+    /// The same eight steps and the same loss hook as the overload above, for a body that needs the writer's
+    /// temp-id map (t-94369a83 Phase 4b, slice 2a: `SystemWriteKind.sectionDelete`). The body receives a copy
+    /// of `DocumentWriter`'s temp-id -> permanent-id map taken at admission, after step 8's turn check said
+    /// proceed (see `DocumentWriter.applySystemWrite`'s `(Database, IdMap)` overload). Every existing caller
+    /// keeps the one-argument body and is unchanged; the one-argument overload above forwards here with
+    /// a body that ignores the map.
+    @MainActor
+    func performSystemWrite<R: Sendable>(
+        identity: SystemWriteIdentity,
+        kind: SystemWriteKind,
+        stillWanted: @escaping () -> Bool,
+        prepare: (() -> Void)? = nil,
+        onReserved: (() -> Void)? = nil,
+        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
+    ) async -> SystemWriteResult<R> {
+        // Review fix M18: the writer THIS call used is the one in place at entry (the steps below
+        // read it before their first suspension). `configure`/`reconfigure` can replace
+        // `self.writer` on the MainActor while this call is suspended (a close/switch race), so
+        // the loss must be counted on the entry writer, not re-read after the await.
+        let writerAtEntry = writer
+        let result = await performSystemWriteSteps(
+            identity: identity, kind: kind, stillWanted: stillWanted, prepare: prepare,
+            onReserved: onReserved, body: body)
+        if kind == .lifecycleWholeDocument {
+            noteLifecycleWholeDocumentOutcome(result.outcome, writerAtEntry: writerAtEntry)
+        }
+        return result
+    }
+
+    /// Classifies a `.lifecycleWholeDocument` outcome for `performSystemWrite`'s loss hook (see
+    /// its doc comment): `.applied` is not a loss, `.refused(.noWriter)` is the caller's
+    /// direct-write fallback (B6, logged at `.lifecycle`, never counted), everything else is.
+    private func noteLifecycleWholeDocumentOutcome<R: Sendable>(
+        _ outcome: SystemWriteOutcome<R>, writerAtEntry: DocumentWriter?
+    ) {
+        switch outcome {
+        case .applied:
+            break
+        case .refused(.noWriter):
+            DebugLog.log(.lifecycle, "[SystemWrite] lifecycleWholeDocument: no writer -- not a loss, the caller's direct write is the fallback")
+        case .refused(let reason):
+            reportLifecycleWholeDocumentLost(reason: "refused(\(reason))", on: writerAtEntry)
+        case .failed(let error):
+            reportLifecycleWholeDocumentLost(reason: "failed(\(error))", on: writerAtEntry)
+        }
+    }
+
+    /// Counts and logs a `.lifecycleWholeDocument` write that did not happen, on this service's
+    /// writer (`DocumentWriter.noteLifecycleWholeDocumentLost`). Internal rather than private so
+    /// `performLifecycleWholeDocumentWrite` (LifecycleWholeDocumentWrite.swift) can report its
+    /// own pre-reservation refusal through the SAME hook -- `writer` is private to this file.
+    /// With no writer there is no ledger to count on, so the loss is only logged
+    /// (`alwaysPersisted`).
+    func reportLifecycleWholeDocumentLost(reason: String) {
+        reportLifecycleWholeDocumentLost(reason: reason, on: writer)
+    }
+
+    /// The same report, counted on an explicit `writer` (review fix M18): `performSystemWrite`
+    /// passes the writer it captured at entry, so a loss observed after the await lands on the
+    /// writer the write actually used -- not on whatever `self.writer` has become since (a
+    /// replacement project's). Counts on `writer` when it is non-nil (even if that writer is
+    /// retired by now); only when it is nil is there nothing to count on and the loss is just
+    /// logged. Bumps `testLifecycleLossReports` either way.
+    func reportLifecycleWholeDocumentLost(reason: String, on writer: DocumentWriter?) {
+        #if DEBUG
+        testLifecycleLossReports += 1
+        #endif
+        guard let writer else {
+            DebugLog.alwaysPersisted("[SystemWrite] lifecycle whole-document write LOST (no writer to count it on): \(reason)")
+            return
+        }
+        writer.noteLifecycleWholeDocumentLost(reason: reason)
+    }
+
+    /// The eight documented steps of `performSystemWrite` (see its doc comment), unchanged by
+    /// Phase 3a-1a: split out so the wrapper above can classify the outcome of EVERY return path
+    /// -- including the early refusals -- in one place.
+    @MainActor
+    private func performSystemWriteSteps<R: Sendable>(
+        identity: SystemWriteIdentity,
+        kind: SystemWriteKind,
+        stillWanted: @escaping () -> Bool,
+        prepare: (() -> Void)? = nil,
+        onReserved: (() -> Void)? = nil,
+        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
+    ) async -> SystemWriteResult<R> {
+        // Step 1: nesting.
+        if SystemWriteScope.active {
+            return SystemWriteResult(outcome: .refused(.nested), prepareRan: false)
+        }
+        if let heldSeq = SystemWriteScope.heldEditorSeq, let writer, writer.isOpen(heldSeq) {
+            #if DEBUG
+            if !testSuppressNestedAssert {
+                assertionFailure("[SystemWrite] performSystemWrite called while editor seq \(heldSeq) is still open")
+            }
+            #endif
+            DebugLog.alwaysPersisted("[SystemWrite] refused .nested -- editor seq \(heldSeq) still open")
+            return SystemWriteResult(outcome: .refused(.nested), prepareRan: false)
+        }
+
+        // Step 2: wanted, pre-reserve.
+        guard stillWanted() else {
+            return SystemWriteResult(outcome: .refused(.notWanted), prepareRan: false)
+        }
+
+        // Step 3: writer + identity.
+        guard let writer else {
+            // Fallback (§2.0): the caller runs the write directly against its OWN
+            // captured identity. Every Phase 2 caller now implements this fallback --
+            // `BibliographySyncService`/`FootnoteSyncService` each have a direct-write
+            // path for every `.refused(.noWriter)` outcome (defensive only: should not
+            // happen once `configureSyncServices` wires a writer, but exercised
+            // deliberately by `DocumentWriterSystemWriteTests`). `.noWriter` still
+            // counts as a real refusal outcome; the fallback write itself is the
+            // CALLER's responsibility, never this function's.
+            DebugLog.log(.sync, "[SystemWrite] no writer - direct write is the caller's responsibility")
+            return SystemWriteResult(outcome: .refused(.noWriter), prepareRan: false)
+        }
+        guard identity.database === writer.database, identity.projectId == writer.projectId else {
+            return SystemWriteResult(outcome: .refused(.identityMismatch), prepareRan: false)
+        }
+
+        // Step 4: reserve.
+        // §2.8: EditorViewState's contentStateWatchdog waits this out rather than
+        // force-resetting contentState mid-write -- incremented here (reserve) and
+        // decremented via `defer` on every exit from this point on (steps 6-8),
+        // spanning the whole reserve-through-apply window.
+        //
+        // Review fix (finding #13): `editorState` is a `weak var` -- reading it twice
+        // (once to increment, once via `defer` to decrement) risked the two reads
+        // resolving to DIFFERENT instances if `self.editorState` were reassigned (or
+        // deallocated) in between, permanently stranding the first instance's counter
+        // incremented and never reflecting the increment on the new one. Captured ONCE
+        // into a local so both operations always target the exact same instance.
+        let systemWriteEditorState = editorState
+        systemWriteEditorState?.systemWriteInFlight += 1
+        defer { systemWriteEditorState?.systemWriteInFlight -= 1 }
+        let reservation = SystemReservation(writer.reserveSystem())
+        onReserved?()   // Phase 3a-1b (C3b): see `performSystemWrite`'s doc comment
+
+        // Steps 5-8, all wrapped in ONE `SystemWriteScope.active` window. Review fix
+        // (finding #11): the doc comment on `SystemWriteScope.active`
+        // (DocumentWriter+SystemWrite.swift) has always described this as covering
+        // "performSystemWrite's own steps 6-8 (wait through apply)", but the code only
+        // ever wrapped step 6 (`waitForTurnAsync`) -- `prepare` (step 5) and `apply`
+        // (step 8) both ran OUTSIDE it, so a system write started synchronously from
+        // inside `prepare` (e.g. a `.renumberFootnotes` notification observer) or from
+        // inside the `body` closure passed to `applySystemWrite` would NOT have been
+        // caught by the `.nested` guard. Widened to genuinely cover prepare through
+        // apply, matching the documented invariant.
+        let (outcome, prepareRan) = await SystemWriteScope.$active.withValue(true) { () async -> (SystemWriteOutcome<R>, Bool) in
+            // Step 5: prepare.
+            prepare?()
+            let prepareRan = prepare != nil
+
+            // Step 6: wait. (Round M2: the `md-speed systemWrite.<kind>.waitForTurn` and `.apply` spans; the main thread is free in both.)
+            let waitSpan = MdSpeed.span("systemWrite.\(kind).waitForTurn")
+            let turnResult = await reservation.ticket.writer.waitForTurnAsync(reservation.ticket.seq)
+            waitSpan.end()
+            if turnResult == .skipped {
+                let reason = reservation.ticket.writer.systemSkipReason(reservation.ticket.seq) ?? .writerReplaced
+                // `systemSkipReason` only peeks (see its doc comment) -- this call is
+                // what actually retires the entry now that its value has been consumed,
+                // so `skipReasons` doesn't grow unboundedly for this (the common) path.
+                reservation.ticket.writer.discardSystemSkipReason(reservation.ticket.seq)
+                reservation.consume()
+                return (.refused(.skipped(reason)), prepareRan)
+            }
+
+            // Step 7: re-check, only when prepare was never supplied.
+            if prepare == nil, !stillWanted() {
+                reservation.ticket.writer.settleSystemNotWanted(reservation.ticket.seq)
+                reservation.consume()
+                return (.refused(.notWanted), prepareRan)
+            }
+
+            // Step 8: apply.
+            let applySpan = MdSpeed.span("systemWrite.\(kind).apply")   // hop to the writer actor, the database write, the hop back
+            let outcome = await reservation.ticket.writer.applySystemWrite(
+                reservation.ticket.seq, kind: kind, identity: identity, body: body)
+            applySpan.end()
+            switch outcome {
+            case .applied, .failed:
+                // The writer itself already removed the phase entry on both these paths.
+                reservation.consume()
+            case .refused:
+                // Out-of-turn or retired: `applySystemWrite` deliberately does NOT settle
+                // this (mirroring `applyEditorBatch`'s own unsettled out-of-turn refusal)
+                // -- `reservation`'s `deinit` is the safety net that settles it.
+                break
+            }
+            return (outcome, prepareRan)
+        }
+        return SystemWriteResult(outcome: outcome, prepareRan: prepareRan)
+    }
+
+    // MARK: - A system write reserved in the caller's own synchronous stretch (t-18b7fa48 Phase 4b slice 3, round 3c)
+
+    /// Steps 1 to 4 of `performSystemWrite`, and nothing else, as ONE synchronous call: the nesting check, the writer and identity
+    /// checks, and the reservation. It never suspends, so a caller that is itself in a synchronous stretch (the editor-first slow
+    /// undo's click reply, requirement R3+) holds its place in the queue before any other main-actor turn can run. `stillWanted` is
+    /// not part of it (the one caller's is always true), and there is no `prepare`.
+    ///
+    /// Returns the handle, or the reason the write was refused before it reserved anything (the same reasons `performSystemWrite`
+    /// answers at these steps). A handle MUST be given to `runReservedSystemWrite` (it brings `systemWriteInFlight` down); the
+    /// existing `performSystemWrite` is unchanged and still the only way every other kind of write runs.
+    @MainActor
+    func reserveSystemWriteNow(identity: SystemWriteIdentity) -> SystemWriteReservationResult {
+        // Step 1: nesting.
+        if SystemWriteScope.active { return .refused(.nested) }
+        if let heldSeq = SystemWriteScope.heldEditorSeq, let writer, writer.isOpen(heldSeq) { return .refused(.nested) }
+        // Step 3: writer + identity.
+        guard let writer else { return .refused(.noWriter) }
+        guard identity.database === writer.database, identity.projectId == writer.projectId else {
+            return .refused(.identityMismatch)
+        }
+        // Step 4: reserve (and §2.8: the content-state watchdog waits this write out; the count comes down in `runReservedSystemWrite`).
+        let systemWriteEditorState = editorState
+        systemWriteEditorState?.systemWriteInFlight += 1
+        return .held(ReservedSystemWrite(reservation: SystemReservation(writer.reserveSystem()), editorState: systemWriteEditorState))
+    }
+
+    /// Steps 6 and 8 of `performSystemWrite` for a write `reserveSystemWriteNow` reserved: wait for the turn, then apply, inside the
+    /// same `SystemWriteScope.active` window. (Step 5, `prepare`, and step 7, the re-check, are absent: there is no `prepare`, and
+    /// `stillWanted` is always true.) The outcome handling is the existing code's, line for line.
+    @MainActor
+    func runReservedSystemWrite<R: Sendable>(
+        _ reserved: ReservedSystemWrite,
+        kind: SystemWriteKind,
+        identity: SystemWriteIdentity,
+        body: @escaping @Sendable (Database, IdMap) throws -> SystemWriteBody<R>
+    ) async -> SystemWriteResult<R> {
+        defer { reserved.editorState?.systemWriteInFlight -= 1 }
+        let reservation = reserved.reservation
+        let outcome = await SystemWriteScope.$active.withValue(true) { () async -> SystemWriteOutcome<R> in
+            // Step 6: wait.
+            let turnResult = await reservation.ticket.writer.waitForTurnAsync(reservation.ticket.seq)
+            if turnResult == .skipped {
+                let reason = reservation.ticket.writer.systemSkipReason(reservation.ticket.seq) ?? .writerReplaced
+                reservation.ticket.writer.discardSystemSkipReason(reservation.ticket.seq)
+                reservation.consume()
+                return .refused(.skipped(reason))
+            }
+            // Step 8: apply.
+            let outcome = await reservation.ticket.writer.applySystemWrite(
+                reservation.ticket.seq, kind: kind, identity: identity, body: body)
+            switch outcome {
+            case .applied, .failed:
+                reservation.consume()
+            case .refused:
+                break   // out-of-turn or retired: `reservation`'s `deinit` settles it, as in `performSystemWrite`
+            }
+            return outcome
+        }
+        return SystemWriteResult(outcome: outcome, prepareRan: false)
+    }
+
     // MARK: - Batch helpers
 
     /// Change-digest logging for a non-empty batch: processing counts, delete IDs,
     /// and the Phase 0 update digest.
-    private func logChangeDigest(_ changes: BlockChanges, force: Bool) {
+    private func logChangeDigest(_ changes: BlockChanges) {
         DebugLog.log(.blockPoll,
             "[SYNC-DIAG:BlockPoll] Processing: u=\(changes.updates.count) i=\(changes.inserts.count) " +
-            "d=\(changes.deletes.count) force=\(force)")
+            "d=\(changes.deletes.count)")
         if !changes.deletes.isEmpty {
             DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Deleting IDs: \(changes.deletes.prefix(5))")
         }

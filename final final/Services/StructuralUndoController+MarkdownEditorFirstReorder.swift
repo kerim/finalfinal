@@ -29,7 +29,8 @@
 //       (`showReorderInSidebar`, with the page's `skippedIds`), the step-8 gate, the job (`startEditorFirstReorderJob`). ONLY when the
 //       job reserved its place is the hold handed to `startMarkdownHoldContinuation`, in the same synchronous turn (O21); otherwise
 //       the gate is finished and the `defer` releases the hold (A3 c);
-//   10. the timeline-generation check against the epoch captured before the reply turn (A3 a); `efRecordedGeneration`; the entry
+//   10. the timeline-generation check against the epoch captured right after the hold went up, in step 4 (A3 a; t-5a8fa7d6: it used to
+//       be read just before the reply turn, which left a barrier that landed during the page call unnoticed); `efRecordedGeneration`; the entry
 //       `StructuralEntry(.sectionReorder, "Reorder Sections")`; the descriptor. NO bump of `structuralOutOfQueueGeneration` and NO
 //       `efRecordedStructGeneration` (that is why an earlier Delete stays quick-undoable after a drag; `quickPathPossible` refuses the
 //       kind before it looks at either);
@@ -111,6 +112,13 @@ extension StructuralUndoController {
 
         // Step 4 (O7): the hold, and the `defer` that releases it on every early exit.
         let hold = writer.beginStructuralHold()
+        // The timeline epoch of THIS click (t-5a8fa7d6): read right after the hold goes up, before anything below suspends, as the Rich Text
+        // click reads it before its click and the Markdown restore click does (StructuralUndoController+MarkdownEditorFirstRestore.swift,
+        // step 3). A barrier (`unifiedUndoService.invalidateAll`: an Outline status or tag edit, an annotation toggle, a hierarchy fix) that
+        // lands during the prepare step, the rows read or the page call (they await the page, so the app is free to act) moves the
+        // generation past this epoch, and step 10 then refuses to record an entry whose checkpoint the barrier already cleared. Read after
+        // the page call (the old position) such a barrier was older than the epoch and the entry was recorded.
+        let epoch = unifiedUndoService.generation
         var run = MarkdownDeleteRun()
         defer {
             if run.countRaised, !run.countHandedToJob { releasePendingEditorFirstJob() }
@@ -149,8 +157,7 @@ extension StructuralUndoController {
             .undo,
             "[STRUCT-TRACE] reorder-editor-first opId=\(trace.opId) ok=true mode=markdown skipped=\(skippedIds.count) levels=\(changedLevels.count)")
 
-        // Step 9 (A3 a): the epoch is captured before the reply turn; the reply turn is one synchronous stretch.
-        let epoch = unifiedUndoService.generation
+        // Step 9: the reply turn is one synchronous stretch after the writer's last write is awaited. (The timeline epoch was read in step 4.)
         let context = MarkdownJobContext(editorState: editorState, blockSync: blockSync, database: db, projectId: pid)
         await markdownReorderReplyTurn(
             click, skippedIds: Set(skippedIds), preRaw: preRaw, postRaw: postRaw, context: context, hold: hold, run: &run)

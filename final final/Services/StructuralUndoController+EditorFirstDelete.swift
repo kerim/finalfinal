@@ -284,7 +284,7 @@ extension StructuralUndoController {
                 defer { ticket.settleIfOpen(.noBatch) }
                 await blockSync?.applyFetchedBatch(
                     ticket: ticket, changes: changes, stamp: stamp, webView: webView,
-                    database: database, projectId: projectId, force: false)
+                    database: database, projectId: projectId)
             }
         } else {
             ticket.settleIfOpen(.discarded(.bridgeFailed))
