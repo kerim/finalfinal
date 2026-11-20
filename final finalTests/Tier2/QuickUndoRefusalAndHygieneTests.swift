@@ -117,6 +117,46 @@ struct QuickUndoRefusalAndHygieneTests: QuickUndoFixtures {
         _ = await rig.waitUntilSettled()
     }
 
+    // t-43a510fa: the quick REDO's timeline check (its twin of the two cases above) answers a barrier the same way. The barrier lands
+    // once the redo's delete job holds its place (the `quickRedoJobReserved` step), just before the redo's stack move.
+
+    @Test("U-Q33 (redo): a barrier that lands between the quick redo's delete job and its stack move replies cancelled, not failed")
+    func testBarrierMidQuickRedoRepliesCancelled_book6() async throws {
+        let rig = try makeBookRig()
+        let deleted = try await delete(rig)
+        #expect(await rig.pressAndSettle(deleted.entry), "precondition: the quick undo ran and everything settled")
+        defer { rig.editorState.structuralGate.isClosedToNewWork = false }
+        rig.controller.testOrderingSpy = { [weak rig] step in
+            guard step == "quickRedoJobReserved" else { return }
+            rig?.editorState.structuralGate.isClosedToNewWork = true   // a close, quit or project switch has begun
+            rig?.unifiedUndo.invalidateAll(reason: "a barrier mid quick redo")
+        }
+
+        let redo = rig.startPress(deleted.entry, .redo)
+        #expect(await rig.awaitRuns([redo]))
+
+        #expect(
+            rig.replyWords() == ["undo performed", "redo cancelled"],
+            "expected the redo's reply .cancelled when the structural gate is closed to new work, got \(rig.replyWords())")
+        _ = await rig.waitUntilSettled()
+    }
+
+    @Test("U-Q33 (redo, gate open): the same timeline change with the gate open is still a refusal: reply failed")
+    func testTimelineChangeMidQuickRedoWithTheGateOpenRepliesFailed_book6() async throws {
+        let rig = try makeBookRig()
+        let deleted = try await delete(rig)
+        #expect(await rig.pressAndSettle(deleted.entry), "precondition: the quick undo ran and everything settled")
+        rig.controller.testOrderingSpy = { [weak rig] step in
+            if step == "quickRedoJobReserved" { rig?.unifiedUndo.invalidateAll(reason: "a barrier mid quick redo") }
+        }
+
+        let redo = rig.startPress(deleted.entry, .redo)
+        #expect(await rig.awaitRuns([redo]))
+
+        #expect(rig.replyWords() == ["undo performed", "redo failed"], "got \(rig.replyWords())")
+        _ = await rig.waitUntilSettled()
+    }
+
     // MARK: - U-Q34 (S1-8)
 
     @Test("U-Q34 (C-L1): the quick repush leaves isResettingContent true while a rebuild runs, and clears it when none does")
