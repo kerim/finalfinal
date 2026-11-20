@@ -142,9 +142,9 @@ final class ProjectSwitchMarginsE2ETests: XCTestCase {
             // setContentWithBlockIds pushes in one run. Keep every line matching the signal
             // patterns this investigation depends on, in original order, regardless of volume.
             let signalPatterns = [
-                "SYNC-DIAG", "DIAG:MarginCheck", "FINDER-OPEN", "BlockPoll", "resetForProjectSwitch",
+                "SYNC-DIAG", "DIAG:MarginCheck", "FINDER-OPEN", "BlockApply", "resetForProjectSwitch",
                 "DocumentManager", "clearStructuralRegistry", "clearEditorHistories", "EditorPreloader",
-                "Creating new WebView", "Using preloaded WebView", "WebView claimed", "ContentView] flushAllPendingContent",
+                "Creating new WebView", "Using preloaded WebView", "WebView claimed", "ContentView] flushAllPendingContent"
             ]
             let filtered = found.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { line in signalPatterns.contains { line.contains($0) } }

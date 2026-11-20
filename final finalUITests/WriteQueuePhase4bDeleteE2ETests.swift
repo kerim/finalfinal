@@ -1517,7 +1517,7 @@ extension Phase4bDelHarness {
     }
 
     /// Categories whose lines are written many times a second and say nothing about a delete, a quit or a mode switch.
-    static let noisyLogCategories = ["blockPoll", "viewUpdates", "contentPush", "reentrancy", "image", "theme", "proofing", "escape"]
+    static let noisyLogCategories = ["blockApply", "viewUpdates", "contentPush", "reentrancy", "image", "theme", "proofing", "escape"]
 
     /// The app's diagnostic log since `index` (the follower's lines: ONE follower for the whole test, across a quit and a relaunch) as text:
     /// every category (`footnotes`, `editor`, `sync`, `lifecycle`, `undo`, `bib`, ... all reach the file while diagnostics are on) except the

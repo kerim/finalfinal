@@ -1142,13 +1142,13 @@ class EditorViewState {
 extension EditorViewState {
     /// Whether a resetting-content window (e.g. version-history restore) just closed
     /// in a state where it's safe and worthwhile to ask the page for what it holds at once
-    /// (`flushAndAck`, `forceSendForResettingContentRecovery`), recovering any content push
+    /// (`flushAndAck`, `flushForResettingContentRecovery`), recovering any content push
     /// `handleContentPush` silently dropped while the window was open. Gated on
     /// `contentState == .idle`: firing it while a different transition (zoom, hierarchy
     /// enforcement, etc.) is still in flight could read a half-updated document tree. A
     /// window that closes while non-idle is an accepted narrowing: the page still reports
     /// on its own (Phase 5 B4: it was the ~2s periodic poll).
-    static func shouldForcePollAfterResettingContent(
+    static func shouldFlushAfterResettingContent(
         wasResetting: Bool, isResetting: Bool, contentState: EditorContentState
     ) -> Bool {
         wasResetting && !isResetting && contentState == .idle

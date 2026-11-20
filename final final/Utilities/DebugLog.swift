@@ -13,7 +13,7 @@ enum DebugLog {
     enum Category: String, CaseIterable {
         case sync        // [SYNC-DIAG:*] block sync diagnostics
         case contentPush // [ContentPush] per-keystroke content changes
-        case blockPoll   // [BlockPoll] editor batch apply details (the name is from the removed 2-second poll)
+        case blockApply  // [BlockApply] editor batch apply details
         case editor      // [MilkdownEditor] [CodeMirrorEditor] lifecycle + errors
         case scheme      // [EditorSchemeHandler] [MediaSchemeHandler] asset serving
         case outline     // outline cache, [onSectionsUpdated]
@@ -58,7 +58,7 @@ enum DebugLog {
     /// per-refresh totals (`[batchWordCounts]`) and per-edit deltas (`[Blocks:edit]`)
     /// so a spurious wordcount jump can be traced to the exact block that moved.
     /// DIAGNOSTIC (temporary, added during footnote-export-race investigation):
-    /// `.sync` and `.blockPoll` enabled to trace the editor's block reports and their apply
+    /// `.sync` and `.blockApply` enabled to trace the editor's block reports and their apply
     /// during FootnoteExportRaceTests. Safe to remove once the flush race is resolved.
     /// `.zoom` enabled permanently: `HeadingZoomClickRouter.decide`'s drop-reason logging
     /// uses this category, and it was invisible in the console by default — a violation of
@@ -69,7 +69,7 @@ enum DebugLog {
     /// is on, which is the whole point (a durable trail without adding console noise for
     /// other developers).
     static let enabled: Set<Category> = [
-        .lifecycle, .zotero, .editor, .outline, .data, .footnotes, .sync, .blockPoll, .zoom
+        .lifecycle, .zotero, .editor, .outline, .data, .footnotes, .sync, .blockApply, .zoom
     ]
 
     /// Category-gated log. In DEBUG builds, prints to the console when `category` is in

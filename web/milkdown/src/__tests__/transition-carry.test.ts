@@ -97,7 +97,7 @@ describe('beginTransition (TransBegin + TransLiveRead)', () => {
     expect(getTransitionToken()).toBeNull();
   });
 
-  it('endTransition ends the hold and leaves the typing for the next poll', async () => {
+  it('endTransition ends the hold and leaves the typing for the next report', async () => {
     const { view } = await makeEditor();
     await load(book);
     const result = begun();
@@ -263,7 +263,7 @@ describe('swapTransition and a zoomed chapter mini-Notes (blocks without ids)', 
 });
 
 describe('a close, quit or project switch during a transition (the lifecycle release)', () => {
-  it('releaseHeldTypingPushes ends the hold, the typing goes to the next poll, and a later swap refuses with nothing', async () => {
+  it('releaseHeldTypingPushes ends the hold, the typing goes to the next report, and a later swap refuses with nothing', async () => {
     const { view } = await makeEditor();
     await load(book);
     const { token } = begun();

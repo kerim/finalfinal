@@ -221,32 +221,32 @@ struct ContentStateMachineTests {
         #expect(!state.canToggleEditorMode, "Should be debounced after immediate re-toggle")
     }
 
-    // MARK: - shouldForcePollAfterResettingContent
+    // MARK: - shouldFlushAfterResettingContent
 
-    @Test("Force-poll fires when resetting-content window closes while idle")
-    func forcePollFiresWhenResettingWindowClosesWhileIdle() {
-        #expect(EditorViewState.shouldForcePollAfterResettingContent(
+    @Test("Flush fires when resetting-content window closes while idle")
+    func flushFiresWhenResettingWindowClosesWhileIdle() {
+        #expect(EditorViewState.shouldFlushAfterResettingContent(
             wasResetting: true, isResetting: false, contentState: .idle
         ))
     }
 
-    @Test("Force-poll does not fire when window closes during another transition")
-    func forcePollSkippedWhenNonIdleTransitionInFlight() {
-        #expect(!EditorViewState.shouldForcePollAfterResettingContent(
+    @Test("Flush does not fire when window closes during another transition")
+    func flushSkippedWhenNonIdleTransitionInFlight() {
+        #expect(!EditorViewState.shouldFlushAfterResettingContent(
             wasResetting: true, isResetting: false, contentState: .zoomTransition
-        ), "Accepted narrowing: falls back to the periodic poll instead")
+        ), "Accepted narrowing: the page still reports on its own instead")
     }
 
-    @Test("Force-poll does not fire when there was no resetting-content transition")
-    func forcePollSkippedWithNoTransition() {
-        #expect(!EditorViewState.shouldForcePollAfterResettingContent(
+    @Test("Flush does not fire when there was no resetting-content transition")
+    func flushSkippedWithNoTransition() {
+        #expect(!EditorViewState.shouldFlushAfterResettingContent(
             wasResetting: false, isResetting: false, contentState: .idle
         ))
     }
 
-    @Test("Force-poll does not fire while still resetting content")
-    func forcePollSkippedWhileStillResetting() {
-        #expect(!EditorViewState.shouldForcePollAfterResettingContent(
+    @Test("Flush does not fire while still resetting content")
+    func flushSkippedWhileStillResetting() {
+        #expect(!EditorViewState.shouldFlushAfterResettingContent(
             wasResetting: true, isResetting: true, contentState: .idle
         ), "No transition: isResettingContent never closed")
     }

@@ -470,7 +470,7 @@ extension ReportApplierTests {
             return try await base?(script)
         }
         #expect(await rig.sync.flushForDatabaseRebuild())
-        await rig.sync.forceSendForResettingContentRecovery()
+        await rig.sync.flushForResettingContentRecovery()
         #expect(scripts.filter { $0.contains("flushReports") }.count == 2)
         #expect(!scripts.contains { $0.contains("getBlockChanges") || $0.contains("hasBlockChanges") })
     }

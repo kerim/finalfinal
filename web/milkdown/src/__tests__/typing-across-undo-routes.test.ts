@@ -1099,12 +1099,12 @@ describe('typing across a waiting Cmd-Z: a held press that would run a plain tex
 });
 
 describe('typing across a waiting Cmd-Z: ending the hold and taking the batch in one call (F7)', () => {
-  it('F7: releaseHeldTypingAndGetBatch ends the hold and returns the typing at once, before the old body would run; the next poll is empty', async () => {
+  it('F7: releaseHeldTypingAndGetBatch ends the hold and returns the typing at once, before the old body would run; the next report is empty', async () => {
     const { view } = await sceneWithDrag();
     expect(pressUndo(view, OP)).toBe(true);
     placeCaret(view, endOfParagraphText(view, 'two'));
     typeText(view, ' typed'); // the 100 ms detection has not run yet
-    expect(isTypingPushHeld(), 'premise: the typing is held back from the polls').toBe(true);
+    expect(isTypingPushHeld(), 'premise: the typing is held back from the reports').toBe(true);
     expect(hasReportablePending()).toBe(false);
     expect(takePendingAsReport()).toEqual(EMPTY_BATCH);
 

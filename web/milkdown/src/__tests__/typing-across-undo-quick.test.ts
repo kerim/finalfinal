@@ -126,7 +126,7 @@ async function settle(): Promise<void> {
   takePendingAsReport();
 }
 
-function poll() {
+function nextReport() {
   flushPendingBlockChanges();
   return takePendingAsReport();
 }
@@ -172,13 +172,13 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
     expect(view.state.selection.from, 'the caret follows the replayed text').toBe(endOfParagraphText(view, 'more'));
     swiftFinishesUndo(OP, { redoTopOpId: OP });
 
-    const batch = poll();
+    const batch = nextReport();
     expect(batch.updates.map((u) => u.id)).toEqual(['c1p']);
     expect(batch.updates[0].textContent).toBe('one typed');
     expect(batch.inserts.length, 'the Return made one row, not two').toBe(1);
     expect(batch.inserts[0].textContent).toBe('more');
     expect(batch.deletes).toEqual([]);
-    expect(poll()).toEqual(EMPTY_BATCH);
+    expect(nextReport()).toEqual(EMPTY_BATCH);
   });
 
   it('W4: a Duplicate quick undo with typing in the original (outside the copy) is performed: the copy goes, the typing stays', async () => {
@@ -210,10 +210,10 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
       'four',
     ]);
     swiftFinishesUndo(OP, { redoTopOpId: OP });
-    const batch = poll();
+    const batch = nextReport();
     expect(batch.updates.map((u) => u.id)).toEqual(['c2p']);
     expect(batch.inserts.length).toBe(1);
-    expect(poll()).toEqual(EMPTY_BATCH);
+    expect(nextReport()).toEqual(EMPTY_BATCH);
   });
 
   it('W5-route: typing INSIDE a duplicate copy becomes its own paragraph at the gap; the headings are unchanged', async () => {
@@ -247,10 +247,10 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
     });
     expect(titles).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4']);
     swiftFinishesUndo(OP, { redoTopOpId: OP });
-    const batch = poll();
+    const batch = nextReport();
     expect(batch.inserts.length, 'the own paragraph is inserted once').toBe(1);
     expect(batch.inserts[0].textContent).toBe('xyz');
-    expect(poll()).toEqual(EMPTY_BATCH);
+    expect(nextReport()).toEqual(EMPTY_BATCH);
   });
 
   describe('the three Version History restores', () => {
@@ -312,10 +312,10 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
         'more',
       ]);
       swiftFinishesUndo(OP, { redoTopOpId: OP });
-      const batch = poll();
+      const batch = nextReport();
       expect(batch.updates.map((u) => u.id)).toEqual(['c4p']);
       expect(batch.inserts.length).toBe(1);
-      expect(poll()).toEqual(EMPTY_BATCH);
+      expect(nextReport()).toEqual(EMPTY_BATCH);
     });
 
     it('W6b-in: Replace Current Section, typing INSIDE the replaced text goes inside the surviving paragraph, at the edge of the changed run', async () => {
@@ -354,10 +354,10 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
         'four',
       ]);
       swiftFinishesUndo(OP, { redoTopOpId: OP });
-      const batch = poll();
+      const batch = nextReport();
       expect(batch.updates.map((u) => u.id)).toEqual(['c2p']);
       expect(batch.updates[0].textContent).toBe('twoXY');
-      expect(poll()).toEqual(EMPTY_BATCH);
+      expect(nextReport()).toEqual(EMPTY_BATCH);
     });
 
     it('W6c: Insert as New Section, typing outside it is put back, and typing inside it is its own paragraph at the gap', async () => {
@@ -435,7 +435,7 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
         batch.updates.length + batch.deletes.length,
         'the join goes out once the latch has ended'
       ).toBeGreaterThanOrEqual(1);
-      expect(poll()).toEqual(EMPTY_BATCH);
+      expect(nextReport()).toEqual(EMPTY_BATCH);
     });
 
     it('D2-quick: a replay that goes wrong after the swap is put back; the held typing comes back as batch N, once', async () => {
@@ -470,7 +470,7 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
         setTestAfterQuickReplayHook(null);
       }
       receiveUndoOutcome(OP, 'failed');
-      expect(poll(), 'saved once: the baseline was reset after the batch was taken').toEqual(EMPTY_BATCH);
+      expect(nextReport(), 'saved once: the baseline was reset after the batch was taken').toEqual(EMPTY_BATCH);
     });
 
     it('an automatic change right against the typed text cannot be unpicked (the order of the two is unknown): it still refuses with the existing reason, nothing consumed, the line saying changed', async () => {
@@ -586,12 +586,12 @@ describe('typing across a waiting Cmd-Z: the quick redo', () => {
     expect(texts(view)).toEqual(['Chapter 1', 'one', 'Chapter 2', 'two', 'Chapter 4', 'four typed']);
     const sent = [...redo.batch.updates];
     swiftFinishesRedo(OP, { undoTopOpId: OP });
-    sent.push(...poll().updates);
+    sent.push(...nextReport().updates);
     expect(
       sent.filter((u) => u.id === 'c4p').map((u) => u.textContent),
-      'the typing went out once, in the reply or the next poll'
+      'the typing went out once, in the reply or the next report'
     ).toEqual(['four typed']);
-    expect(poll()).toEqual(EMPTY_BATCH);
+    expect(nextReport()).toEqual(EMPTY_BATCH);
   });
 
   it('W16b: typing INSIDE the chapter the redo takes out refuses it with the existing reason (the notice): nothing removed, the typing kept and sent once', async () => {
@@ -614,12 +614,12 @@ describe('typing across a waiting Cmd-Z: the quick redo', () => {
     expect(getRegistry().get(OP)).toBe(entryBefore);
     const sent = [...redo.batch.updates];
     receiveRedoOutcome(OP, 'failed');
-    sent.push(...poll().updates);
+    sent.push(...nextReport().updates);
     expect(
       sent.filter((u) => u.id === 'c3p').map((u) => u.textContent),
       'the typing went out once'
     ).toEqual(['three typed']);
-    expect(poll()).toEqual(EMPTY_BATCH);
+    expect(nextReport()).toEqual(EMPTY_BATCH);
   });
 
   it('F11: a Backspace (a pure deletion) inside the chapter the redo takes out does not refuse it: no typed words go with the chapter', async () => {

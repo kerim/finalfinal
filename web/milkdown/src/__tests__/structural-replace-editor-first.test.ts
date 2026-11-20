@@ -815,7 +815,7 @@ describe('replaceRangeEditorFirst: undo, redo and a second restore', () => {
     sent.push(...takePendingAsReport().updates);
     expect(
       sent.filter((u) => u.id === 'pb').map((u) => u.textContent),
-      'the typing went out once, in the reply or the next poll'
+      'the typing went out once, in the reply or the next report'
     ).toEqual(['B body. typed after the press']);
   });
 

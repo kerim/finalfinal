@@ -703,7 +703,7 @@ extension View {
     }
 
     /// When a resetting-content window closes, sends what the page holds
-    /// (`flushAndAck`, `forceSendForResettingContentRecovery`), re-capturing any content push
+    /// (`flushAndAck`, `flushForResettingContentRecovery`), re-capturing any content push
     /// previously dropped by handleContentPush's isResettingContent guard while
     /// the window was open (e.g. right after a version-history restore).
     @MainActor
@@ -712,10 +712,10 @@ extension View {
     ) -> some View {
         self
             .onChange(of: editorState.isResettingContent) { oldValue, newValue in
-                if EditorViewState.shouldForcePollAfterResettingContent(
+                if EditorViewState.shouldFlushAfterResettingContent(
                     wasResetting: oldValue, isResetting: newValue, contentState: editorState.contentState
                 ) {
-                    Task { await editorState.blockSyncService?.forceSendForResettingContentRecovery() }
+                    Task { await editorState.blockSyncService?.flushForResettingContentRecovery() }
                 }
             }
     }

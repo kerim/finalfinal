@@ -927,13 +927,13 @@ extension BlockSyncService {
             // Phase 5 job B3: a report's ids are confirmed by its acknowledgement (one call, `ReportApplier.acknowledge`).
             await onApplied?(result.idMapping)
         case .applied(let result):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Applied changes to DB successfully")
+            DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] Applied changes to DB successfully")
             if !result.idMapping.isEmpty {
-                DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Confirming \(result.idMapping.count) IDs")
+                DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] Confirming \(result.idMapping.count) IDs")
                 await confirmBlockIds(webView: webView, mapping: result.idMapping)
             }
         case .refused(let reason):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] writer refused seq \(ticket.seq): \(reason)")
+            DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] writer refused seq \(ticket.seq): \(reason)")
             // `.skipped` is already logged and counted by the `skip()` call that
             // produced it (its phase entry is already gone, so the caller's `defer`
             // settle is a no-op). `.outOfTurn` is different: the phase entry is still
@@ -945,7 +945,7 @@ extension BlockSyncService {
                 ticket.settleIfOpen(.discarded(.outOfTurn))
             }
         case .failed(let error):
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Error applying changes: \(error)")
+            DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] Error applying changes: \(error)")
         }
     }
 
@@ -1260,22 +1260,22 @@ extension BlockSyncService {
     /// Change-digest logging for a non-empty batch: processing counts, delete IDs,
     /// and the Phase 0 update digest.
     private func logChangeDigest(_ changes: BlockChanges) {
-        DebugLog.log(.blockPoll,
-            "[SYNC-DIAG:BlockPoll] Processing: u=\(changes.updates.count) i=\(changes.inserts.count) " +
+        DebugLog.log(.blockApply,
+            "[SYNC-DIAG:BlockApply] Processing: u=\(changes.updates.count) i=\(changes.inserts.count) " +
             "d=\(changes.deletes.count)")
         if !changes.deletes.isEmpty {
-            DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] Deleting IDs: \(changes.deletes.prefix(5))")
+            DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] Deleting IDs: \(changes.deletes.prefix(5))")
         }
         // [SYNC-DIAG Phase 0] Dump first 10 updates as (idPrefix, textContentLength) tuples
         // to correlate suspicious empty-textContent UPDATEs with DB row state.
         if !changes.updates.isEmpty {
             let digest = changes.updates.prefix(10).map { ($0.id.prefix(8), $0.textContent?.count ?? -1) }
-            DebugLog.log(.blockPoll,
-                "[SYNC-DIAG:BlockPoll] Phase0 updateDigest=\(digest) u=\(changes.updates.count) " +
+            DebugLog.log(.blockApply,
+                "[SYNC-DIAG:BlockApply] Phase0 updateDigest=\(digest) u=\(changes.updates.count) " +
                 "i=\(changes.inserts.count) d=\(changes.deletes.count)")
         } else if !changes.deletes.isEmpty || !changes.inserts.isEmpty {
-            DebugLog.log(.blockPoll,
-                "[SYNC-DIAG:BlockPoll] Phase0 u=0 i=\(changes.inserts.count) d=\(changes.deletes.count) " +
+            DebugLog.log(.blockApply,
+                "[SYNC-DIAG:BlockApply] Phase0 u=0 i=\(changes.inserts.count) d=\(changes.deletes.count) " +
                 "delIds=\(changes.deletes.prefix(5))")
         }
     }
@@ -1312,27 +1312,27 @@ extension BlockSyncService {
                 let blockCount = try database.fetchBlockCount(projectId: projectId)
                 if let reason = Self.shouldRejectAsStale(changes: changes, blockCount: blockCount) {
                     DebugLog.alwaysPersisted(
-                        "[SYNC-DIAG:BlockPoll] REJECTED: reason=\(reason) " +
+                        "[SYNC-DIAG:BlockApply] REJECTED: reason=\(reason) " +
                         "d=\(changes.deletes.count) i=\(changes.inserts.count) blockCount=\(blockCount)"
                     )
                     return true
                 }
                 if changes.deletes.count > blockCount / 2 && blockCount > 2 {
                     DebugLog.alwaysPersisted(
-                        "[SYNC-DIAG:BlockPoll] WARNING: Mass delete detected " +
+                        "[SYNC-DIAG:BlockApply] WARNING: Mass delete detected " +
                         "(\(changes.deletes.count)/\(blockCount) blocks). May indicate stale snapshot."
                     )
                 }
                 if Self.hasBalancedMassiveChurnSignature(changes: changes, blockCount: blockCount) {
                     DebugLog.alwaysPersisted(
-                        "[SYNC-DIAG:BlockPoll] WARNING: Balanced massive churn signature " +
+                        "[SYNC-DIAG:BlockApply] WARNING: Balanced massive churn signature " +
                         "(d=\(changes.deletes.count) i=\(changes.inserts.count) u=\(changes.updates.count) " +
                         "blockCount=\(blockCount)). If this fires frequently, a regression of the " +
                         "block-id-plugin type-theft bug is likely."
                     )
                 }
             } catch {
-                DebugLog.log(.blockPoll, "[SYNC-DIAG:BlockPoll] fetchBlockCount failed: \(error)")
+                DebugLog.log(.blockApply, "[SYNC-DIAG:BlockApply] fetchBlockCount failed: \(error)")
             }
         }
         return false

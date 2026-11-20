@@ -756,13 +756,13 @@ extension MilkdownEditor.Coordinator {
 
         // Skip polling during content reset (project switch)
         guard !isResettingContentBinding.wrappedValue else {
-            DebugLog.log(.sync, "[SYNC-DIAG:Poll] SKIPPED: isResettingContent=true")
+            DebugLog.log(.sync, "[SYNC-DIAG:StatsTimer] SKIPPED: isResettingContent=true")
             return
         }
 
         // Skip polling during content transitions (zoom, hierarchy enforcement)
         guard contentState == .idle else {
-            DebugLog.log(.sync, "[SYNC-DIAG:Poll] SKIPPED: contentState=\(contentState)")
+            DebugLog.log(.sync, "[SYNC-DIAG:StatsTimer] SKIPPED: contentState=\(contentState)")
             return
         }
 
@@ -773,7 +773,7 @@ extension MilkdownEditor.Coordinator {
             guard let self, !self.isCleanedUp else { return }
             // Discard stale result if a state transition happened during the JS roundtrip
             guard self.contentGeneration == generationAtPoll else {
-                DebugLog.log(.sync, "[MilkdownPoll] Discarded stale result (gen \(generationAtPoll) != \(self.contentGeneration))")
+                DebugLog.log(.sync, "[MilkdownStatsTimer] Discarded stale result (gen \(generationAtPoll) != \(self.contentGeneration))")
                 return
             }
             guard let jsonString = result as? String,

@@ -244,7 +244,7 @@ extension BlockSyncService {
         } catch {
             needsEpochBump = true
             DebugLog.alwaysPersisted(
-                "[BlockSync] ensureWriter: could not bump blockWriteEpoch (\(error)) - the next Markdown write or poll will retry it")
+                "[BlockSync] ensureWriter: could not bump blockWriteEpoch (\(error)) - the next write will retry it")
         }
         DebugLog.log(.lifecycle, "[MdWrite] ensureWriter: installed a writer (first sequence \(next))")
         return .installed

@@ -648,7 +648,7 @@ extension CodeMirrorEditor.Coordinator {
             guard let self, !self.isCleanedUp else { return }
             // Discard stale result if a state transition happened during the JS roundtrip
             guard self.contentGeneration == generationAtPoll else {
-                DebugLog.log(.sync, "[CodeMirrorPoll] Discarded stale result (gen \(generationAtPoll) != \(self.contentGeneration))")
+                DebugLog.log(.sync, "[CodeMirrorStatsTimer] Discarded stale result (gen \(generationAtPoll) != \(self.contentGeneration))")
                 return
             }
             guard let jsonString = result as? String,

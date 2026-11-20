@@ -213,7 +213,7 @@ extension BlockSyncService: ReportApplierSink {
 
     /// `withResettingContentRecovery` (ViewNotificationModifiers.swift): when a resetting-content window closes, whatever the page
     /// held back meanwhile is sent (`flushAndAck`; nothing waits on it; kept for its log).
-    func forceSendForResettingContentRecovery() async {
+    func flushForResettingContentRecovery() async {
         _ = await flushAndAck(bound: Self.rebuildFlushAndAckBound)
     }
 
