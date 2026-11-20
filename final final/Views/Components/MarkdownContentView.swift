@@ -30,6 +30,24 @@ enum MarkdownElement: Identifiable {
 
 private let imageCache = NSCache<NSString, NSImage>()
 
+// MARK: - Preview Parse
+
+/// One parsed element together with the text its row shows: for a `.text` element the raw text with the markdown syntax
+/// stripped (`MarkdownUtils.stripMarkdownSyntax`, default arguments), `nil` for every other kind.
+struct MarkdownPreviewItem {
+    let element: MarkdownElement
+    let displayText: String?
+}
+
+/// The whole parse of one markdown text, as a class so the cache below can hold it.
+final class MarkdownPreviewParse {
+    let items: [MarkdownPreviewItem]
+
+    init(items: [MarkdownPreviewItem]) {
+        self.items = items
+    }
+}
+
 // MARK: - View
 
 struct MarkdownContentView: View {
@@ -37,16 +55,40 @@ struct MarkdownContentView: View {
 
     @State private var loadedImages: [String: NSImage] = [:]
 
-    private var elements: [MarkdownElement] {
-        Self.parse(markdown)
+    /// The parse of a markdown text, kept by the text itself. This view's body runs again whenever a local image finishes
+    /// loading (`loadedImages` is this view's own @State, so each finished load re-runs this body) and whenever its parent
+    /// redraws it. The result depends only on the (immutable) string, so the cache saves the re-parse and re-strip on every
+    /// rerun of this body, whatever caused it. NSCache is thread-safe and may drop entries under memory pressure, which only
+    /// costs one more parse.
+    private static let previewCache: NSCache<NSString, MarkdownPreviewParse> = {
+        let cache = NSCache<NSString, MarkdownPreviewParse>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    /// The parse of `markdown` (`parse(_:)`) with each text element's syntax stripped, computed once per distinct text.
+    static func previewItems(for markdown: String) -> MarkdownPreviewParse {
+        let key = markdown as NSString
+        if let cached = previewCache.object(forKey: key) {
+            return cached
+        }
+        let items = parse(markdown).map { element -> MarkdownPreviewItem in
+            if case .text(let raw) = element {
+                return MarkdownPreviewItem(element: element, displayText: MarkdownUtils.stripMarkdownSyntax(from: raw))
+            }
+            return MarkdownPreviewItem(element: element, displayText: nil)
+        }
+        let result = MarkdownPreviewParse(items: items)
+        previewCache.setObject(result, forKey: key)
+        return result
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(elements) { element in
-                switch element {
-                case .text(let raw):
-                    Text(MarkdownUtils.stripMarkdownSyntax(from: raw))
+            ForEach(Self.previewItems(for: markdown).items, id: \.element.id) { item in
+                switch item.element {
+                case .text:
+                    Text(item.displayText ?? "")
                         .font(.body)
                         .textSelection(.enabled)
 
@@ -76,7 +118,7 @@ struct MarkdownContentView: View {
         if let cached = loadedImages[path] {
             Image(nsImage: cached)
                 .resizable()
-                .aspectRatio(contentMode: .fit)
+                .scaledToFit()
                 .frame(maxHeight: 120)
                 .cornerRadius(4)
                 .accessibilityLabel(alt)
@@ -86,7 +128,7 @@ struct MarkdownContentView: View {
                 case .success(let image):
                     image
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
+                        .scaledToFit()
                         .frame(maxHeight: 120)
                         .cornerRadius(4)
                 case .failure:
@@ -154,10 +196,10 @@ struct MarkdownContentView: View {
 
     // MARK: - Parsing
 
-    static func parse(_ markdown: String) -> [MarkdownElement] {
-        let imagePattern = #"!\[([^\]]*)\]\(([^)]+)\)"#
-        let imageRegex = try? NSRegularExpression(pattern: imagePattern)
+    /// The image pattern, compiled once instead of on every `parse(_:)`.
+    private static let imageRegex: NSRegularExpression? = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#)
 
+    static func parse(_ markdown: String) -> [MarkdownElement] {
         var elements: [MarkdownElement] = []
         var lineBreakIndex = 0
 
