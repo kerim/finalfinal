@@ -94,10 +94,10 @@ enum RefuseReason: Sendable, Equatable { case skipped, outOfTurn }
 /// Why a run of sequences was skipped.
 enum SkipReason: Sendable, Equatable {
     case editorReplaced, writerReplaced, projectSwitch, drainTimeout
-    /// Addendum A2 §3.5: an abandoned sequence `drainForLifecycle(timeout:)` gives
-    /// up waiting on, on either of its own return paths -- distinct from a genuine wall-clock
-    /// `drainTimeout`, so held-op drops it causes are tagged `.lifecycleDrain` too
-    /// (see `HeldOpsDropReason`), not lumped in with an actual timeout's.
+    /// Addendum A2 §3.5: an abandoned sequence the barrier skips rather than waiting on
+    /// (`evaluateBarrierLocked`, before it declares the barrier reached) -- distinct from a genuine
+    /// wall-clock `drainTimeout` (the barrier's timeout, `barrierTimeoutFired`), so held-op drops it causes
+    /// are tagged `.lifecycleDrain` too (see `HeldOpsDropReason`), not lumped in with an actual timeout's.
     case lifecycleDrain
     /// Phase 2 (t-94369a83), §1.2: the I-SYS backstop -- a system write reserved its
     /// turn but never reached `applySystemWrite` within `systemStallAfterSeconds` of
@@ -114,10 +114,9 @@ enum SkipReason: Sendable, Equatable {
 
 /// Why held ops were dropped rather than resolved.
 enum HeldOpsDropReason: Sendable, Equatable {
-    case drainTimeout, retired, skip, writeFailed
-    /// Addendum A2 §3.5: `drainForLifecycle` skips an abandoned sequence rather
-    /// than waiting on it, and drops its remaining holds the same way a
-    /// drain-timeout would.
+    case retired, skip, writeFailed
+    /// Addendum A2 §3.5: the barrier skips an abandoned sequence rather than waiting on it
+    /// (`evaluateBarrierLocked`), and drops that skip's holds under this reason.
     case lifecycleDrain
 }
 
@@ -126,16 +125,10 @@ enum SettleWaitOutcome: Sendable, Equatable {
     case settled
     /// The sequences still open (late or fetched/reserved -- NOT abandoned, which
     /// this wait deliberately ignores) when the bound was reached. Unlike
-    /// `drainForLifecycle`'s timeout, reaching this bound changes NOTHING: no
+    /// the barrier's timeout (`barrierTimeoutFired`), reaching this bound changes NOTHING: no
     /// skip, no drop, no ledger change, no frontier move -- see the method's own
     /// doc comment.
     case stillOpen([UInt64])
-}
-
-/// Outcome of `DocumentWriter.drainForLifecycle(timeout:)`.
-enum DrainOutcome: Sendable, Equatable {
-    case drained
-    case timedOut(skipped: [UInt64])
 }
 
 /// Phase 3a-1a (t-94369a83), §2.1: outcome of `BarrierHandle.wait(timeout:)`.
@@ -203,7 +196,6 @@ enum WriterEvent: Sendable, Equatable {
     case released(String)
     case refused(UInt64, RefuseReason)
     case skipped([UInt64], SkipReason)
-    case drainTimedOut([UInt64])
     case lateApply(UInt64)
     case orphansReleased(Int, inline: Bool)
     case holdsDropped(Int, HeldOpsDropReason)
@@ -230,8 +222,8 @@ enum WriterEvent: Sendable, Equatable {
     /// `release()`, or a skip dropped it (P6 accounting). A drop by `skip(upTo:)` -- and so by
     /// `skipAllReserved` and `retire`, which skip -- emits `.barrierDropped` just before this event.
     case barrierReleased
-    /// A barrier was DROPPED by a skip that reached it -- `skip(upTo:)` (so also `skipAllReserved`, the
-    /// drain and `retire`) with the full scope -- rather than released by its holder. `reached` says
+    /// A barrier was DROPPED by a skip that reached it -- `skip(upTo:)` (so also `skipAllReserved` and
+    /// `retire`) with the full scope -- rather than released by its holder. `reached` says
     /// whether it had been reached (held) at that moment; the holder is NOT told, and a later
     /// `release()` is a no-op. Logged `alwaysPersisted` (`logLossEvent`).
     case barrierDropped(UInt64, reached: Bool, SkipReason)
@@ -242,7 +234,7 @@ enum WriterEvent: Sendable, Equatable {
 
 /// Per-writer counters (item 2, "logged and counted"). Every loss-carrying increment
 /// now carries its own `DebugLog.alwaysPersisted` line -- either from `perform(_:)`'s
-/// event loop (skip, drain timeout, held-op drop, expiry) or at its own call site
+/// event loop (skip, held-op drop, expiry) or at its own call site
 /// (failed write, out-of-turn refusal) -- alongside the running totals kept here.
 struct LossLedger: Sendable, Equatable {
     var skippedConsumed = 0
@@ -440,12 +432,7 @@ private struct WriterState {
     var ledger = LossLedger()
     var testEventHandler: (@Sendable (WriterEvent) -> Void)?
     var testLateAfterSeconds: TimeInterval?
-    var testDrainTimeoutSeconds: TimeInterval?
     var testRedundantSettleCount = 0
-    /// DEBUG-only seam (item 13, W5): fires once `drainForLifecycle(timeout:)` has
-    /// captured its watermark, so a test can synchronize on the actual moment the
-    /// snapshot is taken instead of guessing at it via a spin on unrelated state.
-    var testDrainWatermarkCapturedHook: (@Sendable (UInt64) -> Void)?
     /// Addendum A2 §1: incremented every time `awaitSettled(through:timeout:)`
     /// times out -- its ONLY other trace, since a timeout there changes nothing
     /// else (no skip, no held-op drop, no ledger change, no frontier move).
@@ -606,7 +593,6 @@ actor DocumentWriter {
     nonisolated let projectId: String
 
     nonisolated static let lateAfterSeconds: TimeInterval = 3.0    // turn-stall expiry
-    nonisolated static let drainTimeoutSeconds: TimeInterval = 2.0 // lifecycle drain bound
     nonisolated static let lateAbandonAfterSeconds: TimeInterval = 30.0  // addendum A2 §3
     /// Phase 2 (t-94369a83), §1.2: the I-SYS backstop -- a system write that has
     /// become the frontier (in `.fetched`) but never reached `applySystemWrite`.
@@ -675,7 +661,7 @@ actor DocumentWriter {
     }
 
     /// Review fix M12: `Duration.seconds(_: Double)` TRAPS on a non-finite value, and the timeouts
-    /// `BarrierHandle.wait`, `drainForLifecycle` and `awaitSettled` convert come from callers
+    /// `BarrierHandle.wait` and `awaitSettled` convert come from callers
     /// (3a-1b passes `deadline.remaining`). Clamps to a finite, representable range first: NaN -> 0,
     /// +/-infinity -> +/-`maxFiniteTimeoutSeconds` (one year -- an infinite bound is "never"
     /// for every purpose here). Every finite input within the range converts exactly as before.
@@ -695,10 +681,6 @@ actor DocumentWriter {
         get { state.withLock { $0.testLateAfterSeconds } }
         set { state.withLock { $0.testLateAfterSeconds = newValue } }
     }
-    nonisolated var testDrainTimeoutSeconds: TimeInterval? {
-        get { state.withLock { $0.testDrainTimeoutSeconds } }
-        set { state.withLock { $0.testDrainTimeoutSeconds = newValue } }
-    }
     nonisolated var testFrontier: UInt64 {
         state.withLock { $0.frontier }
     }
@@ -710,10 +692,6 @@ actor DocumentWriter {
     }
     nonisolated var testRedundantSettleCount: Int {
         state.withLock { $0.testRedundantSettleCount }
-    }
-    nonisolated var testDrainWatermarkCapturedHook: (@Sendable (UInt64) -> Void)? {
-        get { state.withLock { $0.testDrainWatermarkCapturedHook } }
-        set { state.withLock { $0.testDrainWatermarkCapturedHook = newValue } }
     }
     nonisolated var testAwaitSettledTimeoutCount: Int {
         state.withLock { $0.testAwaitSettledTimeoutCount }
@@ -867,8 +845,6 @@ actor DocumentWriter {
         switch event {
         case .skipped(let seqs, let reason):
             DebugLog.alwaysPersisted("[DocumentWriter] skipped \(seqs.count) sequence(s) \(seqs) (reason: \(reason))")
-        case .drainTimedOut(let seqs):
-            DebugLog.alwaysPersisted("[DocumentWriter] drain timed out -- skipping \(seqs.count) sequence(s) \(seqs)")
         case .holdsDropped(let count, let reason):
             DebugLog.alwaysPersisted("[DocumentWriter] dropped \(count) held op(s) (reason: \(reason))")
         case .expired(let seq):
@@ -1360,7 +1336,7 @@ actor DocumentWriter {
     /// the transition's final state. The FIRST statement is the early return when no barrier is open
     /// (slice adjustment B3: nothing in this file behaves differently while `openBarrier == nil`).
     ///
-    /// Reached = the drain predicate, with passable `.late` non-blocking (item 3): no entry below the
+    /// Reached = everything below the barrier has settled, with passable `.late` non-blocking (item 3): no entry below the
     /// barrier blocks it (`hasBlockingEntryBelowLocked`), `releaseScheduled == false`, and
     /// `frontier == seq`. Before declaring it, the `.abandoned` entries below are skipped with
     /// `.lifecycleDrain` through the `skipLocked` core (`.abandonedOnly` scope: a passable `.late`
@@ -1641,7 +1617,7 @@ actor DocumentWriter {
     /// Returns the sequences this call actually affected (skipped) -- NOT a pre-skip
     /// snapshot of everything below `watermark`, since `.applying` sequences are
     /// deliberately left alone (see the `case .applying: continue` in `skipLocked`) and so are
-    /// never really skipped. `timeoutDrain` relies on getting the real list back.
+    /// never really skipped. Callers that report or act on what was skipped rely on getting the real list back.
     ///
     /// Phase 3a-1a (t-94369a83, coder item 2): the body lives in `skipLocked` (the locked core, which
     /// the barrier's reach and timeout paths reuse without re-locking); this wrapper adds the rearms
@@ -1782,9 +1758,9 @@ actor DocumentWriter {
         if dropped > 0 {
             writerState.ledger.heldOpsDropped += dropped
             // Addendum A2 §3.5: a `.lifecycleDrain`-reasoned skip tags the holds
-            // it drops the same way, so `drainForLifecycle(timeout:)` giving up
-            // on an abandoned sequence is distinguishable in the ledger/log from an
-            // ordinary skip or a genuine wall-clock drain timeout.
+            // it drops the same way, so the barrier's skip of an abandoned sequence
+            // (`evaluateBarrierLocked`) is distinguishable in the ledger/log from an
+            // ordinary skip.
             let dropReason: HeldOpsDropReason = reason == .lifecycleDrain ? .lifecycleDrain : .skip
             sig.events.append(.holdsDropped(dropped, dropReason))
         }
@@ -2044,153 +2020,19 @@ actor DocumentWriter {
         perform(signal)
     }
 
-    // MARK: - Drain
-
-    nonisolated func drainForLifecycle(timeout: TimeInterval) async -> DrainOutcome {
-        let watermark = state.withLock { $0.nextSeq - 1 }
-        #if DEBUG
-        // Item 13/W5: fired AFTER the lock that captured `watermark` is released,
-        // matching this file's own discipline of never invoking a closure while the
-        // lock is held. This is the ONLY real synchronization point a test can use to
-        // know the snapshot has actually been taken.
-        let watermarkHook = state.withLock { $0.testDrainWatermarkCapturedHook }
-        watermarkHook?(watermark)
-        #endif
-        let deadline = clock.now.advanced(by: Self.finiteDuration(seconds: timeout))
-        /// One look at the writer, taken under the lock: whether everything up to the watermark has settled, whether an `.abandoned`
-        /// entry is at or below it, and how long is left before the deadline.
-        struct DrainProbe {
-            let done: Bool
-            let hasAbandonedAtOrBelowWatermark: Bool
-            let remaining: Duration
-        }
-        while true {
-            let probe: DrainProbe = state.withLock { writerState in
-                // Addendum A2 §3.5: an `.abandoned` sequence is EXCLUDED from
-                // "unsettled" -- this drain must not wait on one (it may never
-                // resolve; that is the whole point of abandonment). Both `done`'s
-                // own settling step below and `timeoutDrain` give up on any that
-                // remain, on whichever return path is actually taken.
-                // Phase 3a-1a: the open barrier's own `.barrier` entry is ignored the same way
-                // (a held barrier must not wedge this drain).
-                let unsettled = writerState.phase.contains { seq, phase in
-                    guard seq <= watermark else { return false }
-                    if case .abandoned = phase { return false }
-                    if case .barrier = phase { return false }
-                    return true
-                } || writerState.releaseScheduled
-                // t-94369a83 addendum A2 v2, judge must-fix #4: checked under this
-                // SAME lock as `unsettled` above, not a separate one afterward --
-                // the state could otherwise change (an abandon fire, or the
-                // abandoned sequence's reply finally arriving) in the gap between
-                // the two checks.
-                let hasAbandoned = writerState.phase.contains { seq, phase in
-                    guard seq <= watermark else { return false }
-                    if case .abandoned = phase { return true }
-                    return false
-                }
-                return DrainProbe(
-                    done: !unsettled, hasAbandonedAtOrBelowWatermark: hasAbandoned, remaining: max(.zero, deadline - clock.now))
-            }
-            let remaining = probe.remaining
-            if probe.done {
-                // Bug fix (judge must-fix #4): this used to call `skip(upTo:...)`
-                // unconditionally, on the claim that it was "safe (and a no-op) to
-                // call even when there are none" left to skip. That claim was
-                // WRONG once addendum A2 introduced held ops: `skip()`'s held-op
-                // drop loop removes every held op with `holderSeq <= watermark`
-                // regardless of what temp id it is waiting on -- including a hold
-                // whose actual anchor is a DIFFERENT, `.abandoned` sequence
-                // reserved ABOVE this watermark (i.e. after this drain started,
-                // by an entirely unrelated concurrent edit), which is still
-                // legitimately open and could still resolve it. Before this
-                // addendum, this path genuinely had zero side effects (there was
-                // nothing in `held` for it to disturb); now it does, so only call
-                // `skip` when there is an `.abandoned` entry actually AT OR BELOW
-                // this watermark that needs settling -- otherwise every non-
-                // abandoned entry <= watermark is already settled by construction
-                // of `unsettled` above, and there is nothing here for this drain
-                // to do at all.
-                if probe.hasAbandonedAtOrBelowWatermark {
-                    skip(upTo: watermark, reason: .lifecycleDrain)
-                }
-                return .drained
-            }
-            // `Task.sleep` returns immediately (via the thrown `CancellationError`
-            // `try?` swallows) once the calling Task is cancelled, rather than
-            // actually sleeping -- without this check the loop would re-acquire the
-            // Mutex and spin at a high rate until the wall-clock deadline above,
-            // instead of returning promptly. Treat cancellation the same as having
-            // reached the deadline: give up waiting now and settle via the same
-            // timeout path.
-            if remaining <= .zero || Task.isCancelled {
-                return await timeoutDrain(upTo: watermark)
-            }
-            try? await Task.sleep(for: min(remaining, .milliseconds(20)))
-        }
-    }
-
-    private func timeoutDrain(upTo watermark: UInt64) async -> DrainOutcome {
-        // Addendum A2 §3.5: a GENUINE wall-clock timeout -- reached because
-        // something <= watermark (an abandoned sequence, or a `.reserved`/
-        // `.fetched`/non-abandoned-`.late` one that never resolved in time, or
-        // both at once) is still open. `skip(upTo:reason:)` itself does not
-        // discriminate by phase -- it skips EVERYTHING <= watermark regardless,
-        // deciding only which ledger counter to bump per entry (its own switch
-        // already has an `.abandoned` case counting `skippedUnfetched`, same as
-        // an unfetched `.late` one) -- so a single call here, tagged
-        // `.drainTimeout` uniformly, correctly skips and counts an abandoned
-        // sequence right alongside anything else still open. A SEPARATE
-        // `.lifecycleDrain`-reasoned call here (an earlier version of this fix
-        // had one, to tag an abandoned sequence's own drop distinctly) is WRONG,
-        // not just redundant: `skip()` has no way to target "abandoned entries
-        // only", so that call would ALREADY consume the abandoned sequence (and
-        // anything else <= watermark) before this one ever ran, leaving THIS
-        // call's own returned list empty even when something genuinely was
-        // skipped -- exactly the regression W1
-        // (`drainTimesOutOnUnfetchedSequence`) caught. The `.lifecycleDrain`
-        // reason is still correct, and still used, on `drain(timeout:)`'s OTHER
-        // return path (the normal "done" branch, in the loop above) -- there,
-        // by construction, nothing but abandoned entries can still be in
-        // `phase` by the time that branch's own `skip` call runs, so tagging
-        // them `.lifecycleDrain` there is unambiguous. Here, on the genuine
-        // timeout path, everything is simply `.drainTimeout`, exactly as this
-        // function did before addendum A2 touched it.
-        //
-        // The list `skip()` actually returns -- not a pre-skip snapshot of everything
-        // <= watermark, which could include `.applying` sequences `skip()` leaves
-        // alone (see its own doc comment), overstating what was really skipped.
-        let skippedSeqs = skip(upTo: watermark, reason: .drainTimeout)
-        let signal = state.withLock { writerState -> Signal in
-            var sig = Signal(handler: writerState.testEventHandler)
-            var dropped = 0
-            for ops in writerState.held.values { dropped += ops.count }
-            writerState.held.removeAll()
-            writerState.releaseScheduled = false
-            if dropped > 0 {
-                writerState.ledger.heldOpsDropped += dropped
-                sig.events.append(.holdsDropped(dropped, .drainTimeout))
-            }
-            checkHoldInvariantLocked(writerState)
-            sig.events.append(.drainTimedOut(skippedSeqs))
-            evaluateBarrierLocked(&writerState, &sig)
-            return sig
-        }
-        perform(signal)
-        return .timedOut(skipped: skippedSeqs)
-    }
+    // MARK: - Settle wait
 
     /// Addendum A2 §1: read-only wait for every sequence <= `watermark` to settle
     /// (leave `phase` -- applied, discarded, or skipped), backing
     /// the rebuild-settlement wait (the poll's `awaitWriterSettlementForRebuild()`, removed in Phase 5 B4; the
     /// rebuilds now wait through `flushAndAck`) and `flushAndAck`'s bounded waits. UNLIKE
-    /// `drainForLifecycle(timeout:)`, this NEVER mutates writer state on timeout --
+    /// the barrier's timeout (`barrierTimeoutFired`), this NEVER mutates writer state on timeout --
     /// no skip, no held-op drop, no ledger change, no frontier move. A rebuild that
     /// gives up waiting proceeds against whatever is in the database right now; the
     /// only trace is the one `alwaysPersisted` log line (`logLossEvent`'s
     /// `.settleWaitTimedOut` case) and `testAwaitSettledTimeoutCount`, both purely
-    /// diagnostic. An `.abandoned` sequence is ignored here exactly as in
-    /// `drainForLifecycle(timeout:)` -- its fetch may never return, and this must
+    /// diagnostic. An `.abandoned` sequence is ignored here, as it is by the barrier's
+    /// reach check (`evaluateBarrierLocked`) -- its fetch may never return, and this must
     /// not hang waiting for it.
     nonisolated func awaitSettled(through watermark: UInt64, timeout: TimeInterval) async -> SettleWaitOutcome {
         let deadline = clock.now.advanced(by: Self.finiteDuration(seconds: timeout))
@@ -2314,7 +2156,7 @@ actor DocumentWriter {
             perform(signal)
             return .applied(result)
         } catch {
-            // No `WriterEvent` carries a failed write today (unlike skip/drain-timeout/
+            // No `WriterEvent` carries a failed write today (unlike skip/
             // held-op-drop/expiry/out-of-turn-refusal, which all ride `perform(_:)`'s
             // event loop via `logLossEvent`) -- log it directly here so it is not silently
             // dropped in production the way it was before item 1.

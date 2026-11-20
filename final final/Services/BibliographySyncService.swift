@@ -511,7 +511,17 @@ final class BibliographySyncService {
             }
         )
 
-        switch result.outcome {
+        await applyWriteOutcome(result.outcome, identity, content: bibliographyContent, uniqueCitekeys: uniqueCitekeys, contentHash: contentHash)
+    }
+
+    /// The closing step of `performBibliographyUpdate`, split out of it to keep that function's complexity in
+    /// range: acts on how the queued write ended. `identity` is the run's own project id and captured database
+    /// (what the `.noWriter` fallback and the retry use). It runs inside that run's `.syncing` window (the caller
+    /// awaits it before its `defer { state = .idle }` fires), exactly as the inline `switch` did.
+    private func applyWriteOutcome<R: Sendable>(
+        _ outcome: SystemWriteOutcome<R>, _ identity: SystemWriteIdentity, content: String, uniqueCitekeys: [String], contentHash: Int
+    ) async {
+        switch outcome {
         case .applied:
             lastKnownCitekeys = Set(uniqueCitekeys)
             lastGeneratedHash = contentHash
@@ -523,11 +533,11 @@ final class BibliographySyncService {
             break   // superseded or project changed -- nothing to do
         case .refused(.noWriter):
             await writeBibliographyDirectly(
-                content: bibliographyContent, projectId: projectId, database: database,
+                content: content, projectId: identity.projectId, database: identity.database,
                 uniqueCitekeys: uniqueCitekeys, contentHash: contentHash
             )
         case .refused, .failed:
-            scheduleBibliographyRetryOrGiveUp(citekeys: uniqueCitekeys, projectId: projectId)
+            scheduleBibliographyRetryOrGiveUp(citekeys: uniqueCitekeys, projectId: identity.projectId)
         }
     }
 

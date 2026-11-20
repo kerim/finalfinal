@@ -11,7 +11,7 @@
 //       `.projectSwitch` for `reconfigure`) -- seen as the one `.skipped` event the old writer emits for the turn it had reserved;
 //    2. a NEW writer is installed for the new database and project, and it asserts MainActor callers;
 //    3. the new writer continues the old one's sequence numbers;
-//    4. the four DEBUG test knobs wired onto the old writer (event handler, late-after, drain timeout, late-abandon-after) are carried
+//    4. the three DEBUG test knobs wired onto the old writer (event handler, late-after, late-abandon-after) are carried
 //       onto the new one.
 //
 //  No WebView is loaded and no JS runs: only the service's writer is observed, through `testWriterHandle` and the writer's own
@@ -28,10 +28,9 @@ struct BlockSyncServiceWriterReplacementTests {
 
     // The knob values are far beyond the length of any test, so none of the timers they arm can fire.
     private static let lateAfter: TimeInterval = 600
-    private static let drainTimeout: TimeInterval = 700
     private static let lateAbandonAfter: TimeInterval = 900
 
-    /// A configured service whose live writer has one reserved turn and the four test knobs set, plus a second project to move to.
+    /// A configured service whose live writer has one reserved turn and the three test knobs set, plus a second project to move to.
     private struct Rig {
         let stack: TestStack
         let otherDb: ProjectDatabase
@@ -56,7 +55,6 @@ struct BlockSyncServiceWriterReplacementTests {
         stack.sync.testWriterEventHandler = { event in events.append(event) }
         stack.sync.testWriterLateAfterSeconds = Self.lateAfter
         stack.sync.testWriterLateAbandonAfterSeconds = Self.lateAbandonAfter
-        old.testDrainTimeoutSeconds = Self.drainTimeout
 
         let ticket = old.reserve()
         return Rig(
@@ -89,7 +87,6 @@ struct BlockSyncServiceWriterReplacementTests {
 
         // 4. the DEBUG test knobs wired onto the old writer are on the new one.
         #expect(new.testLateAfterSeconds == Self.lateAfter, sourceLocation: sourceLocation)
-        #expect(new.testDrainTimeoutSeconds == Self.drainTimeout, sourceLocation: sourceLocation)
         #expect(new.testLateAbandonAfterSeconds == Self.lateAbandonAfter, sourceLocation: sourceLocation)
         // The carried event handler is the same recorder: a skip on the NEW writer lands in it.
         let nextTicket = new.reserve()

@@ -18,14 +18,14 @@ extension BlockSyncService {
     /// What it does, in this order (each of the three former copies did exactly these five steps, in this order):
     ///
     /// 1. Reads the old writer's `nextSequence` (1 if there is no writer): the new writer's `firstSequence`.
-    /// 2. DEBUG builds only: reads the old writer's four per-INSTANCE test knobs (`testEventHandler`, `testLateAfterSeconds`,
-    ///    `testDrainTimeoutSeconds`, `testLateAbandonAfterSeconds`). They live on the writer instance, so replacing `writer` would
+    /// 2. DEBUG builds only: reads the old writer's three per-INSTANCE test knobs (`testEventHandler`, `testLateAfterSeconds`,
+    ///    `testLateAbandonAfterSeconds`). They live on the writer instance, so replacing `writer` would
     ///    otherwise silently drop whatever a test wired onto the old one; carrying them forward mirrors the sequence continuity above.
     ///    The old writer is read BEFORE it is retired.
     /// 3. `writer?.retire(reason:)`: skips every turn the old writer has reserved, drops every held op and any open barrier, and
     ///    refuses anything reserved after. A no-op when there is no writer.
     /// 4. `writer = DocumentWriter(database:projectId:firstSequence:assertsMainActorCallers: true)`.
-    /// 5. DEBUG builds only: writes the four carried knobs onto the new writer.
+    /// 5. DEBUG builds only: writes the three carried knobs onto the new writer.
     ///
     /// What it does NOT do, because the three callers differ there and keep it themselves: the same-project/same-database check (only
     /// `configure` and `ensureWriter` have a no-replace case, each with its own rule), the service's own `projectDatabase`,
@@ -45,7 +45,6 @@ extension BlockSyncService {
         #if DEBUG
         let carriedEventHandler = writer?.testEventHandler
         let carriedLateAfter = writer?.testLateAfterSeconds
-        let carriedDrainTimeout = writer?.testDrainTimeoutSeconds
         let carriedLateAbandonAfter = writer?.testLateAbandonAfterSeconds
         #endif
         writer?.retire(reason: reason)
@@ -54,7 +53,6 @@ extension BlockSyncService {
         #if DEBUG
         writer?.testEventHandler = carriedEventHandler
         writer?.testLateAfterSeconds = carriedLateAfter
-        writer?.testDrainTimeoutSeconds = carriedDrainTimeout
         writer?.testLateAbandonAfterSeconds = carriedLateAbandonAfter
         #endif
         return next

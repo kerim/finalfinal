@@ -123,54 +123,6 @@ extension DocumentWriterBarrierTests {
         try await assertRetireOnReachedBarrier(reason: .close)
     }
 
-    // MARK: - A drain drops a held barrier (review finding M1: today's behaviour, pinned)
-
-    @Test("""
-        TODAY'S BEHAVIOUR, pinned (review finding M1): a reached, HELD barrier with an .abandoned entry below it is DROPPED by \
-        drainForLifecycle's done-path skip -- the drain returns .drained, the holder is not told, release() afterwards is a \
-        no-op, a sequence reserved next is no longer parked -- and the drop is production-visible as \
-        .barrierDropped(reached: true, .lifecycleDrain)
-        """)
-    func drainDropsHeldBarrier_whenAbandonedEntryBelow_dropEventFires() async throws {
-        let (_, _, writer) = try makeBarrierStack()
-        writer.testLateAfterSeconds = 0.05
-        writer.testLateAbandonAfterSeconds = 0.4
-        let recorder = WriterEventRecorder()
-        let expired1 = expiredSignal(1)
-        let abandoned1 = abandonedSignal(1)
-        let reached = reachedSignal()
-        writer.testEventHandler = { recorder.append($0); expired1.note($0); abandoned1.note($0); reached.note($0) }
-
-        _ = writer.reserve()                                    // seq 1: never fetched -> late -> abandoned
-        let keepAlive = writer.reserve()                        // seq 2: its parked waiter arms seq 1's expiry
-        let handle = try #require(writer.enqueueBarrier())     // seq 3
-        defer { handle.release() }
-        Task { _ = await keepAlive.waitForTurn() }
-        await expired1.wait()                                   // seq 1 is a passable .late entry now
-        keepAlive.settleIfOpen(.empty)
-        await reached.wait()                                    // reached WITH the .late entry (not abandoned yet) below
-        await abandoned1.wait()                                 // now an .abandoned entry sits below a held barrier
-        #expect(writer.testFrontier == handle.seq, "the barrier is reached and held")
-
-        let outcome = await writer.drainForLifecycle(timeout: 2)
-
-        #expect(outcome == .drained)
-        #expect(recorder.all.contains(.barrierDropped(handle.seq, reached: true, .lifecycleDrain)),
-                "the drain's skip dropped the held barrier and said so")
-        #expect(recorder.all.contains(.skipped([1], .lifecycleDrain)), "only the abandoned entry is a counted skip")
-        #expect(count(.barrierReleased, in: recorder) == 1, "a dropped barrier with no pending wait settles as released")
-        #expect(writer.ledger.barriersCancelled == 0)
-        #expect(writer.ledger.skippedUnfetched == 1)
-        #expect(writer.testFrontier == handle.seq + 1, "the frontier jumped past the dropped barrier")
-
-        handle.release()                                        // a no-op: the barrier is already gone
-        #expect(count(.barrierReleased, in: recorder) == 1)
-        let after = writer.reserve()
-        after.noteFetched()
-        #expect(await after.waitForTurn() == .go, "nothing is held back any more")
-        after.settleIfOpen(.empty)
-    }
-
     // MARK: - Held-op release vs reach (coder items 1 and 35, row 2)
 
     /// Phase 1 of the held-op scenario, in which the barrier's only remaining obstacle will be

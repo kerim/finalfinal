@@ -76,44 +76,6 @@ final class WriterEventRecorder: @unchecked Sendable {
     }
 }
 
-/// One-shot, thread-safe signal fired by `DocumentWriter.testDrainWatermarkCapturedHook`
-/// once `drain(timeout:)` has actually captured its watermark (item 13, W5). Same
-/// NSLock shape as `WriterEventSignal` above, just carrying a `UInt64` instead of a
-/// `WriterEvent` and needing no predicate (this hook exists for exactly one purpose,
-/// so every call is a match). Replaces a spin-wait whose loop condition
-/// (`writer.nextSequence < 3`) was already false before the loop ever ran: two prior
-/// `reserve()` calls had already advanced `nextSeq` to 3, and `drain()` never mutates
-/// it, so the loop body never executed even once and the "wait" provided zero
-/// synchronization against the real race (spawning the drain Task vs. reserving
-/// ticket 3).
-final class WatermarkSignal: @unchecked Sendable {
-    private let lock = NSLock()
-    private var fired = false
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    func note(_ watermark: UInt64) {
-        let pending: CheckedContinuation<Void, Never>? = lock.withLock {
-            let wasFired = fired
-            fired = true
-            let cont = continuation
-            continuation = nil
-            return wasFired ? nil : cont
-        }
-        pending?.resume()
-    }
-
-    func wait() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let alreadyFired: Bool = lock.withLock {
-                if fired { return true }
-                self.continuation = continuation
-                return false
-            }
-            if alreadyFired { continuation.resume() }
-        }
-    }
-}
-
 @Suite("DocumentWriter — Tier 2", .serialized, .timeLimit(.minutes(1)))
 struct DocumentWriterTests {
 
@@ -142,34 +104,6 @@ struct DocumentWriterTests {
 
     func stamp(_ db: ProjectDatabase, _ pid: String, _ seq: UInt64) throws -> BlockWriteStamp {
         BlockWriteStamp(epoch: try db.currentBlockWriteEpoch(projectId: pid), sequence: Int64(seq))
-    }
-
-    // W1
-    @Test("drain(timeout:) times out on a reserved-but-unfetched sequence, refusing it as skipped and counting it unfetched")
-    func drainTimesOutOnUnfetchedSequence() async throws {
-        let (db, pid, writer, _, _) = try makeWriterStack()
-        let recorder = WriterEventRecorder()
-        writer.testEventHandler = { recorder.append($0) }
-
-        _ = writer.reserve()   // seq 1: reserved, never fetched, never settled
-
-        let outcome = await writer.drainForLifecycle(timeout: 0.2)
-        guard case .timedOut(let skipped) = outcome else {
-            Issue.record("expected .timedOut, got \(outcome)")
-            return
-        }
-        #expect(skipped == [1])
-        #expect(recorder.all.contains {
-            if case .drainTimedOut(let seqs) = $0 { return seqs == [1] }
-            return false
-        })
-
-        let outcome1 = await writer.applyEditorBatch(1, BlockChanges(), stamp: try stamp(db, pid, 1))
-        guard case .refused(.skipped) = outcome1 else {
-            Issue.record("expected .refused(.skipped), got \(outcome1)")
-            return
-        }
-        #expect(writer.ledger.skippedUnfetched == 1)
     }
 
     // W2
@@ -266,31 +200,6 @@ struct DocumentWriterTests {
             return
         }
         await refused1.wait()
-    }
-
-    // W5
-    @Test("drain(timeout:) is a snapshot: a sequence reserved after it started is not covered")
-    func drain_isASnapshot() async throws {
-        let (_, _, writer, _, _) = try makeWriterStack()
-        let ticket1 = writer.reserve()
-        let ticket2 = writer.reserve()
-
-        let watermarkCaptured = WatermarkSignal()
-        writer.testDrainWatermarkCapturedHook = { watermark in watermarkCaptured.note(watermark) }
-
-        let drainTask = Task { await writer.drainForLifecycle(timeout: 5) }
-        // Real synchronization on the moment `drainForLifecycle()` actually
-        // captures its watermark (item 13) -- not a spin on unrelated state.
-        await watermarkCaptured.wait()
-
-        let ticket3 = writer.reserve()
-        ticket1.settleIfOpen(.empty)
-        ticket2.settleIfOpen(.empty)
-
-        let outcome = await drainTask.value
-        #expect(outcome == .drained)
-        #expect(writer.testFrontier == 3, "seq 3 must still be open — the drain must not have covered it")
-        ticket3.settleIfOpen(.empty)
     }
 
     // W6
@@ -632,55 +541,8 @@ struct DocumentWriterTests {
     }
 
     // W14
-    @Test("Drain timeout and retire both drop every remaining held op, counted, rather than releasing them after the caller has moved on")
-    func drainTimeoutAndRetire_dropHeldOps() async throws {
-        // (a) drain timeout.
-        do {
-            let (db, pid, writer, blockA, _) = try makeWriterStack()
-            writer.testLateAfterSeconds = 0.05
-            let expired1 = WriterEventSignal(matching: { if case .expired(1) = $0 { return true }; return false })
-            writer.testEventHandler = { expired1.note($0) }
-
-            _ = writer.reserve()
-            let ticket2 = writer.reserve()
-            ticket2.noteFetched()
-            let stamp2 = try stamp(db, pid, 2)
-            let cycle2 = Task { () -> WriterApplyOutcome in
-                guard await ticket2.waitForTurn() == .go else { return .refused(.skipped) }
-                return await writer.applyEditorBatch(2, BlockChanges(updates: [
-                    BlockUpdate(id: "temp-w14a-1", textContent: "held", markdownFragment: nil, headingLevel: nil),
-                    BlockUpdate(id: "temp-w14a-2", textContent: "held too", markdownFragment: nil, headingLevel: nil)
-                ]), stamp: stamp2)
-            }
-            await expired1.wait()
-            let result2 = await cycle2.value
-            guard case .applied = result2 else {
-                Issue.record("expected seq2 to apply, got \(result2)")
-                return
-            }
-            #expect(writer.testHeldCount == 2)
-
-            let outcome = await writer.drainForLifecycle(timeout: 0.1)
-            guard case .timedOut = outcome else {
-                Issue.record("expected .timedOut, got \(outcome)")
-                return
-            }
-            #expect(writer.ledger.heldOpsDropped == 2)
-            #expect(writer.testHeldCount == 0)
-
-            let result1 = await writer.applyEditorBatch(1, BlockChanges(inserts: [
-                BlockInsert(tempId: "temp-w14a-1", blockType: "paragraph", textContent: "created",
-                            markdownFragment: "created", headingLevel: nil, afterBlockId: blockA.id, atDocumentStart: nil)
-            ]), stamp: try stamp(db, pid, 1))
-            guard case .refused(.skipped) = result1 else {
-                Issue.record("expected seq1 refused as skipped after drain timeout, got \(result1)")
-                return
-            }
-            let after = try TestFixtureFactory.fetchBlocks(from: db)
-            #expect(!after.contains { $0.textContent == "held" || $0.textContent == "held too" || $0.textContent == "created" })
-        }
-
-        // (b) retire.
+    @Test("Retire drops every remaining held op, counted, rather than releasing them after the caller has moved on")
+    func retire_dropsHeldOps() async throws {
         do {
             let (db, pid, writer, _, _) = try makeWriterStack()
             writer.testLateAfterSeconds = 0.05

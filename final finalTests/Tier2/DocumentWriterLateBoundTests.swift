@@ -2,17 +2,17 @@
 //  DocumentWriterLateBoundTests.swift
 //  final finalTests
 //
-//  Addendum A2 v2 (t-94369a83 Phase 1), §5 step 7: W15-W23 and D1, exercising
+//  Addendum A2 v2 (t-94369a83 Phase 1), §5 step 7: W15-W23, exercising
 //  everything §5 step 4 added to DocumentWriter.swift that DocumentWriterTests.swift's
-//  W1-W14 predate -- the abandonment timer (§3), the holdingActive/mintPossible split
+//  W2-W14 predate (W1 and W5, and this file's D1, were removed with the lifecycle drain,
+//  t-5835e27f) -- the abandonment timer (§3), the holdingActive/mintPossible split
 //  it introduces (§3 point 2), held-op coalescing (§3.4), tombstone-chain re-anchoring
-//  and stale-anchor rejection (§2), the read-only `awaitSettled` wait (§1), and
-//  `drainForLifecycle`'s abandoned-sequence skip (§3.5).
+//  and stale-anchor rejection (§2), and the read-only `awaitSettled` wait (§1).
 //
 //  Same-suite context: an extension of `DocumentWriterTests` (Tier 2), so these
 //  inherit `.serialized`/`.timeLimit(.minutes(1))` and share `makeWriterStack`/`stamp`
 //  (widened from `private` to internal in that file for exactly this reason) and
-//  `WriterEventSignal`/`WriterEventRecorder`/`WatermarkSignal`, same precedent as
+//  `WriterEventSignal`/`WriterEventRecorder`, same precedent as
 //  `BlockSyncPollWatchdogTests+RebuildSettle.swift`'s R1/R2 for the sibling suite.
 //
 //  Most of these use a simpler pattern than W2/W3/W4/W7's Task-plus-waitForTurn dance:
@@ -445,7 +445,7 @@ extension DocumentWriterTests {
     // Judge must-fix 2b: a re-anchored late insert must NOT inherit isNotes/isBibliography
     // containment from its substitute anchor -- doing so would silently drop real user
     // text from exports, or wrongly protect/auto-delete it, the exact data-loss class
-    // this whole addendum exists to close. Neither case is exercised by W1-W23/D1 above.
+    // this whole addendum exists to close. Neither case is exercised by the W-tests above.
     @Test("""
         A re-anchored late insert does not inherit isNotes containment from its substitute anchor (Notes-adjacent: N is isNotes, \
         X is unmanaged and gets deleted, C follows)
@@ -847,50 +847,6 @@ extension DocumentWriterTests {
                 "the abandon timer must target the LOWEST late-unfetched sequence, seq 1, not seq 2")
     }
 
-    // D1
-    @Test("""
-        drainForLifecycle does not wait on an abandoned sequence -- it settles it immediately (counted skippedUnfetched, tagged \
-        .lifecycleDrain) instead of riding out its own full timeout
-        """)
-    func drainForLifecycle_doesNotWaitOnAbandonedSequence() async throws {
-        let (_, _, writer, _, _) = try makeWriterStack()
-        writer.testLateAfterSeconds = 0.05
-        writer.testLateAbandonAfterSeconds = 0.1
-
-        let abandoned1 = WriterEventSignal(matching: { if case .abandoned(1) = $0 { return true }; return false })
-        let holdsDroppedSignal = WriterEventRecorder()
-        writer.testEventHandler = { event in
-            abandoned1.note(event)
-            holdsDroppedSignal.append(event)
-        }
-
-        _ = writer.reserve()   // seq 1: never fetched -- goes late, then abandoned
-        // A keep-alive waiter (seq 2) is what lets seq1's own expiry/abandon
-        // timers arm at all (I-EXP) -- settled BEFORE calling drainForLifecycle
-        // below so it does not itself count as "unsettled" against that call's
-        // own watermark (nextSeq - 1), which would force it to wait out the
-        // full timeout for an entirely different, uninteresting reason.
-        let keepAlive = writer.reserve()
-        let keepAliveTask = Task { await keepAlive.waitForTurn() }
-        await abandoned1.wait()
-        keepAlive.settleIfOpen(.empty)
-        _ = await keepAliveTask.value
-
-        let clock = ContinuousClock()
-        let start = clock.now
-        let outcome = await writer.drainForLifecycle(timeout: 5)
-        let elapsed = clock.now - start
-        #expect(outcome == .drained,
-                "an abandoned sequence must not force a timeout -- drainForLifecycle must settle it directly")
-        #expect(elapsed < .seconds(1), "must not have waited anywhere near the 5s timeout -- took \(elapsed)")
-        #expect(writer.ledger.skippedUnfetched == 1,
-                "the abandoned sequence must be counted skippedUnfetched, same as an ordinary unfetched skip")
-        #expect(holdsDroppedSignal.all.contains {
-            if case .skipped(let seqs, .lifecycleDrain) = $0 { return seqs == [1] }
-            return false
-        }, "the settling skip must be tagged .lifecycleDrain, not an ordinary reason")
-    }
-
     // Judge round 2 (t-94369a83 addendum A2 v2), must-fix #1: `releaseHeldInsertsOnly`
     // used to discard its own write result (`_ = try ...`), so a held insert released
     // on this path never recorded the permanent id IT ITSELF minted. Any further op
@@ -1039,96 +995,5 @@ extension DocumentWriterTests {
         #expect(row.textContent == "seq3 (newer) edit",
                 "the newer (seq3) edit must be the one that survives and applies -- never the older one, regardless of arrival order")
         #expect(writer.ledger.heldOpsResolved == 1)
-    }
-
-    // Judge round 2 (t-94369a83 addendum A2 v2), must-fix #4: `drainForLifecycle`'s
-    // "done" (fast) path used to call `skip(upTo:reason:)` unconditionally, on the
-    // claim that doing so was always a no-op once nothing else was left unsettled.
-    // That claim was wrong once held ops existed: `skip()`'s held-op-drop loop
-    // filters purely on `holderSeq <= watermark`, with no regard for whether the op's
-    // actual anchor is still legitimately open via a sequence reserved entirely
-    // OUTSIDE this drain's own watermark -- and would wrongly drop it.
-    @Test("A clean drainForLifecycle -- nothing abandoned at or below its own watermark -- leaves an unrelated, still-legitimately-held op untouched")
-    func drainForLifecycle_cleanDrain_leavesUnrelatedHoldsUntouched() async throws {
-        let (db, pid, writer, _, _) = try makeWriterStack()
-        writer.testLateAfterSeconds = 0.05
-        writer.testLateAbandonAfterSeconds = 10   // never actually abandons in this test
-
-        let expired1 = WriterEventSignal(matching: { if case .expired(1) = $0 { return true }; return false })
-        let expired4 = WriterEventSignal(matching: { if case .expired(4) = $0 { return true }; return false })
-        writer.testEventHandler = { event in
-            expired1.note(event)
-            expired4.note(event)
-        }
-
-        // T0 (seq 1): never fetched -- goes merely late, just long enough to admit
-        // H's held op below. A keep-alive (seq 2) parked behind is what lets T0's
-        // own expiry timer arm at all (I-EXP).
-        _ = writer.reserve()
-        let keepAliveT0 = writer.reserve()
-        Task { _ = await keepAliveT0.waitForTurn() }
-        await expired1.wait()
-        keepAliveT0.settleIfOpen(.empty)   // advances the frontier to 3, for H below
-
-        // H (seq 3): an update on an id nothing has minted yet -- held, since
-        // mintPossible is true (T0 is still merely late). Reserved explicitly here
-        // (unlike some other tests in this file, which just call applyEditorBatch
-        // with a literal number when nothing after them depends on nextSeq) --
-        // applyEditorBatch itself never bumps nextSeq, only reserve() does, and
-        // T1 below needs the NEXT real reservation to land on seq 4, not
-        // whatever seq happens to still be unclaimed. (Root cause of the earlier
-        // hang: without this, T1 was actually assigned seq 3 and keepAliveT1 seq
-        // 4, so the test's own `expired4` signal -- watching for `.expired(4)` --
-        // never matched the real `.expired(3)` event and waited forever.)
-        _ = writer.reserve()
-        let resultH = await writer.applyEditorBatch(3, BlockChanges(updates: [
-            BlockUpdate(id: "temp-clean-1", textContent: "should stay held", markdownFragment: nil, headingLevel: nil)
-        ]), stamp: try stamp(db, pid, 3))
-        guard case .applied = resultH else {
-            Issue.record("expected seq3 to apply (and hold its update), got \(resultH)")
-            return
-        }
-        #expect(writer.testHeldCount == 1)
-
-        // Spawn the drain NOW, while T0 is still open -- its watermark (captured
-        // synchronously, real-time synchronized via the hook below, same
-        // precedent as W5's `drain_isASnapshot`) will be 3, covering
-        // T0/keepAliveT0/H but NOT whatever is reserved after this point.
-        let watermarkCaptured = WatermarkSignal()
-        writer.testDrainWatermarkCapturedHook = { watermarkCaptured.note($0) }
-        let drainTask = Task { await writer.drainForLifecycle(timeout: 5) }
-        await watermarkCaptured.wait()
-
-        // T1 (seq 4), reserved AFTER the drain's own watermark snapshot -- entirely
-        // out of its scope -- driven into .late too, with its OWN keep-alive
-        // (seq 5) parked behind it (I-EXP, same requirement as T0's).
-        _ = writer.reserve()
-        let keepAliveT1 = writer.reserve()
-        Task { _ = await keepAliveT1.waitForTurn() }
-        await expired4.wait()
-
-        // T0 now fully resolves (an ordinary late apply, nothing to mint) -- but
-        // holdingActive/mintPossible never actually go false in the gap, since T1
-        // is ALREADY .late by this point, covering it continuously. Without that,
-        // the ORDINARY releaseDueHolds() mechanism (not the drain) would release
-        // H's op right here, before the drain even gets a chance to matter.
-        let resultT0 = await writer.applyEditorBatch(1, BlockChanges(), stamp: try stamp(db, pid, 1))
-        guard case .applied = resultT0 else {
-            Issue.record("expected T0 (seq1) to apply as an ordinary late apply, got \(resultT0)")
-            return
-        }
-
-        // The drain's own watermark (3) has nothing left unsettled below it (T0 is
-        // now gone; T1 sits at seq 4, entirely above the watermark and therefore
-        // outside `unsettled`'s scope regardless of its phase) -- so it reaches its
-        // "done" (fast) path. Before the fix, that path called `skip(upTo: 3, ...)`
-        // unconditionally, which would drop H's held update purely because its own
-        // holder (seq 3) is <= 3 -- with no regard for the fact that its actual
-        // anchor is legitimately still open via T1, reserved entirely outside this
-        // drain's own scope.
-        let outcome = await drainTask.value
-        #expect(outcome == .drained)
-        #expect(writer.testHeldCount == 1, "H's held update must survive a clean drain untouched")
-        #expect(writer.ledger.heldOpsDropped == 0, "nothing must be dropped by a drain with no abandoned entry in scope")
     }
 }

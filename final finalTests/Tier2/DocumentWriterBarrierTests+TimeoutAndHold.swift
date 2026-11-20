@@ -2,7 +2,7 @@
 //  DocumentWriterBarrierTests+TimeoutAndHold.swift
 //  final finalTests
 //
-//  t-94369a83 Phase 3a-1a, U1 (continued): hold bookkeeping (since reset, awaitSettled/drain ignore the
+//  t-94369a83 Phase 3a-1a, U1 (continued): hold bookkeeping (since reset, awaitSettled ignores the
 //  barrier entry, I-BAR, the hold warning) and the barrier TIMEOUT (editor sequences only, stale timer
 //  no-op, timeout racing reach / retire). Same suite as DocumentWriterBarrierTests.swift: an extension, so it
 //  inherits `.serialized` / the time limit and shares that file's harness helpers.
@@ -55,8 +55,8 @@ extension DocumentWriterBarrierTests {
         #expect(elapsed >= .milliseconds(450), "since must be reset on release (elapsed \(elapsed))")
     }
 
-    @Test("awaitSettled and drainForLifecycle ignore the barrier entry (like .abandoned): both return promptly while it is held")
-    func awaitSettledAndDrain_ignoreBarrierEntry() async throws {
+    @Test("awaitSettled ignores the barrier entry (like .abandoned): it returns promptly while it is held")
+    func awaitSettled_ignoresBarrierEntry() async throws {
         let (_, _, writer) = try makeBarrierStack()
         let ticket1 = writer.reserve()
         ticket1.settleIfOpen(.empty)
@@ -67,12 +67,10 @@ extension DocumentWriterBarrierTests {
         let clock = ContinuousClock()
         let start = clock.now
         let settled = await writer.awaitSettled(through: handle.seq, timeout: 1.5)
-        let drained = await writer.drainForLifecycle(timeout: 1.5)
         let elapsed = clock.now - start
         #expect(settled == .settled)
-        #expect(drained == .drained)
-        #expect(elapsed < .seconds(1), "neither wait may block on the held barrier entry (took \(elapsed))")
-        #expect(writer.testFrontier == handle.seq, "and neither may move or cancel the barrier")
+        #expect(elapsed < .seconds(1), "the wait may not block on the held barrier entry (took \(elapsed))")
+        #expect(writer.testFrontier == handle.seq, "and it may not move or cancel the barrier")
         #expect(writer.ledger.barriersCancelled == 0)
     }
 
@@ -344,7 +342,7 @@ extension DocumentWriterBarrierTests {
 
     @Test("""
         A non-finite timeout never traps (review fix M12): +infinity is 'practically forever' (the wait stays pending until \
-        released), NaN is 'no wait at all' (it times out at once), and drainForLifecycle / awaitSettled accept both
+        released), NaN is 'no wait at all' (it times out at once), and awaitSettled accepts both
         """)
     func nonFiniteTimeouts_doNotTrap() async throws {
         let (_, _, writer) = try makeBarrierStack()
@@ -362,8 +360,6 @@ extension DocumentWriterBarrierTests {
         let nanOutcome = await second.wait(timeout: .nan)
         #expect(nanOutcome == .timedOut(skippedEditorSeqs: [editor.seq], skippedFetched: 0), "NaN is a zero bound")
 
-        #expect(await writer.drainForLifecycle(timeout: .infinity) == .drained)
-        #expect(await writer.drainForLifecycle(timeout: .nan) == .drained)
         #expect(await writer.awaitSettled(through: second.seq, timeout: .infinity) == .settled)
         #expect(await writer.awaitSettled(through: second.seq, timeout: .nan) == .settled)
     }

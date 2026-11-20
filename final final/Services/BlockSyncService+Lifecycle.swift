@@ -22,7 +22,7 @@ extension BlockSyncService {
 
     /// Phase 3a-1b (t-94369a83, C3b), plan section 4.2 step 8: enqueues the lifecycle's writer barrier on
     /// this service's writer. The save sequence asks the service rather than holding the writer itself. The
-    /// caller must have reserved FB first (N9) and must never call `drainForLifecycle`, `skip`,
+    /// caller must have reserved FB first (N9) and must never call `skip`,
     /// `skipAllReserved` or `configure`/`reconfigure` on this writer while the barrier is open (N8): it
     /// releases first, or `retire`s.
     func requestLifecycleBarrier() -> LifecycleBarrierRequest {

@@ -105,7 +105,7 @@ extension EditorViewState {
     /// Enqueues the writer barrier AFTER FB reserved its place (N9) and waits for it. The handle is stored in
     /// `lifecycleBarrier` the moment it exists and is left HELD: the caller frees it (`LifecycleEntry`'s defer;
     /// the tail's `retire` drops it first on a completed close/switch), after EVERY outcome including
-    /// `.timedOut`, which may already be held (N12). `drainForLifecycle`, `skip`, `skipAllReserved` and
+    /// `.timedOut`, which may already be held (N12). `skip`, `skipAllReserved` and
     /// `configure`/`reconfigure` must not be called on this writer while it is open (N8).
     ///
     /// - No writer (a launch straight into Markdown): skipped, the sequence goes on (#2).
