@@ -115,4 +115,124 @@ struct MarkdownThematicBreakRoundTripTests {
             frontMatterRow.textContent == parsed[0].textContent,
             "front matter row text content differs: stored \(storedText) (\(frontMatterRow.blockType.rawValue)) vs expected \(expectedText)")
     }
+
+    // MARK: - Editing an existing rule into another rule (t-fd0d907e)
+    //
+    // The user changes the dashes of a rule that is already saved ("---" to "-----", "***" or "___", or back). The parse types
+    // both the old and the new line a rule, so `MarkdownBlockDiff` pairs them (same block type) as an UPDATE that keeps the
+    // row's id. The row must stay a horizontal rule: no text, no words, and the writer's baseline (the entries the next save
+    // is diffed against) must say what the database says.
+
+    /// One edit of the rule line in "A.\n\n<oldLine>\n\nB.".
+    struct RuleEdit: Sendable, CustomTestStringConvertible {
+        let oldLine: String
+        let newLine: String
+        var testDescription: String { "\(oldLine) -> \(newLine)" }
+    }
+
+    /// One typing save through the real writer: the diff of `newText`'s parse against `baseline` (the stored rows, or the
+    /// entries the previous save left), applied as one turn. Returns the diff, whose `entries` are the baseline a clean write leaves.
+    private func saveTyping(
+        _ newText: String, baseline: [MarkdownBlockDiff.Entry], in stack: TestStack
+    ) async throws -> MarkdownBlockDiff.Result {
+        let diff = MarkdownBlockDiff.diff(baseline: baseline, new: parse(newText, projectId: stack.pid))
+        let reservation = stack.sync.reserveMarkdownTurn(database: stack.db, projectId: stack.pid)
+        guard case .reserved(let turn) = reservation else {
+            Issue.record("expected a reserved turn, got \(reservation)")
+            return diff
+        }
+        let outcome = await stack.sync.applyMarkdownTurn(turn, diff.changes)
+        guard case .applied = outcome, outcome.isClean else {
+            Issue.record("expected a clean .applied, got \(outcome)")
+            return diff
+        }
+        return diff
+    }
+
+    /// The checks every saved rule edit must pass: the stored rows are what a fresh parse of the typed text gives (a rule row is
+    /// typed a rule), the rule row holds no text and no words, the reopened text is the typed text, and the writer's baseline
+    /// entries (what the next save is diffed against) equal the stored rows' keys.
+    private func expectRuleSaved(
+        _ typed: String, diff: MarkdownBlockDiff.Result, stack: TestStack, step: String
+    ) throws {
+        let after = try rows(stack.db)
+        let expected = parse(typed, projectId: stack.pid).map(RowShape.init)
+        let stored = after.map(RowShape.init)
+        #expect(
+            stored == expected,
+            "\(step): the rule row is stored as another type or text than the typed text parses to: stored \(stored) vs expected \(expected)")
+
+        if after.count == 3 {
+            let ruleRow = after[1]
+            let ruleType = ruleRow.blockType.rawValue
+            #expect(ruleRow.textContent.isEmpty, "\(step): a rule row stores no text, got \(ruleRow.textContent.debugDescription) (\(ruleType))")
+            #expect(ruleRow.wordCount == 0, "\(step): a rule row has no words, got \(ruleRow.wordCount) (\(ruleType))")
+        }
+
+        let reopened = BlockParser.assembleMarkdown(from: after)
+        #expect(reopened == typed, "\(step): reopened text differs: \(reopened.debugDescription) vs \(typed.debugDescription)")
+
+        let baselineKeys = diff.entries.map(\.key)
+        let storedKeys = after.map { MarkdownBlockDiff.Key($0) }
+        let baselineTypes = baselineKeys.map(\.blockType.rawValue)
+        let storedTypes = storedKeys.map(\.blockType.rawValue)
+        #expect(
+            baselineKeys == storedKeys,
+            "\(step): the writer's baseline and the database disagree: baseline \(baselineTypes) vs stored \(storedTypes)")
+    }
+
+    @Test(
+        "an existing rule edited into another rule line stays a horizontal rule, with no text and no words (t-fd0d907e)",
+        arguments: [
+            RuleEdit(oldLine: "---", newLine: "-----"),
+            RuleEdit(oldLine: "---", newLine: "***"),
+            RuleEdit(oldLine: "---", newLine: "___"),
+            RuleEdit(oldLine: "-----", newLine: "---"),
+            RuleEdit(oldLine: "***", newLine: "---")
+        ])
+    func editedRuleStaysARule(_ edit: RuleEdit) async throws {
+        let oldText = "A.\n\n\(edit.oldLine)\n\nB."
+        let newText = "A.\n\n\(edit.newLine)\n\nB."
+        let stack = try makeStack(content: oldText)
+        let before = try rows(stack.db)
+
+        // (1) Preconditions: the old and the new line both parse to a rule; the row is stored a rule.
+        let parsedOld = parse(oldText, projectId: stack.pid)
+        let parsedNew = parse(newText, projectId: stack.pid)
+        try #require(parsedOld.count == 3 && parsedOld[1].blockType == .horizontalRule)
+        try #require(parsedNew.count == 3 && parsedNew[1].blockType == .horizontalRule)
+        try #require(before.map(RowShape.init) == parsedOld.map(RowShape.init))
+
+        // (2) The shape of the batch: one update of the rule row (rule to rule pairs by type), no insert, no delete.
+        let diff = MarkdownBlockDiff.diff(rows: before, new: parsedNew)
+        let counts = "\(diff.changes.updates.count) updates, \(diff.changes.inserts.count) inserts, \(diff.changes.deletes.count) deletes"
+        try #require(
+            diff.changes.updates.count == 1 && diff.changes.inserts.isEmpty && diff.changes.deletes.isEmpty,
+            "expected a single update of the rule row; got \(counts)")
+        try #require(diff.changes.updates[0].id == before[1].id)
+
+        // (3) Save it through the real writer, then check what is stored.
+        let saved = try await saveTyping(newText, baseline: MarkdownBlockDiff.baselineEntries(rows: before), in: stack)
+        try expectRuleSaved(newText, diff: saved, stack: stack, step: "\(edit.oldLine) -> \(edit.newLine)")
+
+        // (4) The rule row is the same row (the update kept its id).
+        let after = try rows(stack.db)
+        #expect(after.count == 3 && after[1].id == before[1].id, "the rule row did not keep its id")
+    }
+
+    @Test("a rule edited several times in a row, each save diffed against the baseline the one before left, stays a rule (t-fd0d907e)")
+    func ruleEditedRepeatedlyStaysARule() async throws {
+        let stack = try makeStack(content: "A.\n\n---\n\nB.")
+        var baseline = MarkdownBlockDiff.baselineEntries(rows: try rows(stack.db))
+        let ruleId = try #require(try rows(stack.db).dropFirst().first?.id)
+
+        for (index, line) in ["-----", "---", "***", "___", "---"].enumerated() {
+            let typed = "A.\n\n\(line)\n\nB."
+            let saved = try await saveTyping(typed, baseline: baseline, in: stack)
+            try expectRuleSaved(typed, diff: saved, stack: stack, step: "save \(index + 1) (\(line))")
+            baseline = saved.entries
+            let after = try rows(stack.db)
+            #expect(after.count == 3 && after[1].id == ruleId, "save \(index + 1) (\(line)): the rule row did not keep its id")
+        }
+    }
 }
