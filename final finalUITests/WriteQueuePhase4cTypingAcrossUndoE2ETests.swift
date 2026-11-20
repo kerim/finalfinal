@@ -8,7 +8,9 @@
 //  record is .claude/superdev/cmdz-waits-through-typing/ (plan-v2.md, plan-v2-amendments.md "New tests" and the judge's round-3 verdict D1,
 //  swift-contract-rt.md and swift-contract-md.md for the trace line and the knobs).
 //
-//  CLASS NAME: after the TASK (vmtest's retry-refusal streak is keyed by class and method name across worktrees). The class inherits the harness
+//  CLASS NAME: `WriteQueuePhase4cTypeAcrossUndoE2ETests` (39 characters: SwiftLint's type_name limit is 40; the file keeps its original, longer
+//  name, which is only a file name), after the TASK (vmtest's retry-refusal streak is keyed by class and method name across worktrees; the rename
+//  of 2026-11-21, t-47adcbb7, started a fresh streak under the new name). The class inherits the harness
 //  of WriteQueuePhase4bDeleteE2ETests.swift (`Phase4bDelHarness`: launch, seeding, the app-log follower, the sidebar driving, the evidence writer)
 //  and uses the pure helpers of the other Phase 4b files (`Phase4bFlow`, `Phase4bFlowRow`, `Phase4bFlowWalk`, `Phase4bFlowSoftChecks`,
 //  `Phase4bSqReorderPair`, `Phase4bMdDragPair`, `Phase4bMdDrag`, `Phase4bDelTraceLine`, `Phase4bDelTypingParser`, and the static seeds
@@ -78,14 +80,14 @@
 //  RUNNING (VM only; every vmtest call needs the sandbox off; at most two runs at once; several --scope flags make one run, never a comma list;
 //  a wrong class name silently runs fewer tests, so count the `Test Case ... passed` lines against the scopes):
 //    scripts/vmtest/vmtest run --detach --timeout 7000 \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testRichTextDeleteUndoTypeInWait_book6" \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testMarkdownDeleteUndoTypeInWait_book6" \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testMarkdownDuplicateUndoTypeInWait_book6" \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testRichTextCloseRightAfterWaitingUndoKeepsTypingOnce_book6"
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testRichTextDeleteUndoTypeInWait_book6" \
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testMarkdownDeleteUndoTypeInWait_book6" \
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testMarkdownDuplicateUndoTypeInWait_book6" \
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testRichTextCloseRightAfterWaitingUndoKeepsTypingOnce_book6"
 //    scripts/vmtest/vmtest run --detach --timeout 7000 \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testRichTextDragUndoTypeInWait_book12"
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testRichTextDragUndoTypeInWait_book12"
 //    scripts/vmtest/vmtest run --detach --timeout 7000 \
-//      --scope "final finalUITests/WriteQueuePhase4cTypingAcrossUndoE2ETests/testMarkdownDragUndoTypeInWait_book12"
+//      --scope "final finalUITests/WriteQueuePhase4cTypeAcrossUndoE2ETests/testMarkdownDragUndoTypeInWait_book12"
 //  (book6 tests take 15 to 25 minutes each, book12 tests up to 35 minutes: the book12 tests run one per run.)
 //
 
@@ -137,7 +139,7 @@ struct Phase4cPressRun {
 // MARK: - The test class
 
 /// A Cmd-Z that waits keeps waiting when the user types. See the file header.
-final class WriteQueuePhase4cTypingAcrossUndoE2ETests: Phase4bDelHarness {
+final class WriteQueuePhase4cTypeAcrossUndoE2ETests: Phase4bDelHarness {
     /// The saved document right after the load settled, before the scenario's first command.
     var pre: [Phase4bFlowRow] = []
     /// True when the editor was switched to Markdown for this test.
@@ -177,7 +179,7 @@ final class WriteQueuePhase4cTypingAcrossUndoE2ETests: Phase4bDelHarness {
 
 // MARK: - Starting a scenario
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// Begins the method, seeds (a flattened copy when `flat` is not empty), launches the document with the given seams, reads the saved
     /// document, logs the fixture counts and, for `markdown`, switches the editor to Markdown (View > Switch to Markdown, Cmd-/). False after a
     /// reported failure.
@@ -294,7 +296,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Reading the saved document
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func readRows() -> [Phase4bFlowRow] {
         let output = FixtureDatabase.read(
             fixturePath: TestFixtureHelper.fixturePath,
@@ -436,7 +438,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - What the document must hold
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// `rows` without the typed words: the Anchor05 row cut back to the anchor line and the paragraph "more words" dropped (Rich Text makes it
     /// a paragraph of its own; in Markdown it is a second line of the Anchor05 row, which the cut-back removes).
     func withoutTypedWords(_ rows: [Phase4bFlowRow]) -> [Phase4bFlowRow] {
@@ -541,7 +543,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Reading the app's log
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func logIndexNow() -> Int {
         tail.poll()
         return tail.lines.count
@@ -630,7 +632,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Driving the app
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func sidebarCard(_ title: String) -> XCUIElement {
         app.groups["outline-sidebar"].scrollViews.firstMatch.descendants(matching: .staticText)
             .matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
@@ -785,7 +787,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Save Version: the editor's text equals the database
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// File > Save Version with `name`, and the wait for its snapshot row. Saving a version runs `flushLiveContentToDatabase`, which writes the
     /// LIVE editor text into the block table first.
     @discardableResult
@@ -842,7 +844,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Dragging a card, Rich Text (the proven reorder pair)
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// The set-up check of a reorder: `pair.moved` is a section of `pre` directly followed by the heading `pair.below` (so their cards are
     /// neighbours in the sidebar). A TEST-SETUP failure (reported, false) when not.
     func requireReorderPair(_ pair: Phase4bSqReorderPair) -> Bool {
@@ -939,7 +941,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - Dragging a card, Markdown (the drag of testMdTypeDragTypePersists)
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// The heading right above `target` in the block table (nil for the first heading).
     func headingAbove(_ target: String) -> String? {
         let titles = headingFragmentsInDatabase().map { Self.title($0) }
@@ -1022,7 +1024,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - The five assertions of every test, in order
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     /// (1) THE PREMISE: the page's `typing-since-press` line says the typing fell inside the wait and was put back (`decision=rebased`,
     /// `steps` >= 1). Written whatever the outcome, so an app without the fix fails here with the line it wrote in the message.
     func requirePremise(_ run: Phase4cRun) -> Phase4cPremise? {
@@ -1177,7 +1179,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - U1 and U3: a drag, Cmd-Z, type
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func testRichTextDragUndoTypeInWait_book12() { runDragUndoTypeInWait(.book12, method: #function, markdown: false) }
     func testMarkdownDragUndoTypeInWait_book12() { runDragUndoTypeInWait(.book12, method: #function, markdown: true) }
 
@@ -1253,7 +1255,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - U2 and U4: Delete Section, Cmd-Z at once, type
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func testRichTextDeleteUndoTypeInWait_book6() { runDeleteUndoTypeInWait(.book6, method: #function, markdown: false) }
     func testMarkdownDeleteUndoTypeInWait_book6() { runDeleteUndoTypeInWait(.book6, method: #function, markdown: true) }
 
@@ -1325,7 +1327,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - U5: Duplicate Section (Markdown), Cmd-Z at once, type
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func testMarkdownDuplicateUndoTypeInWait_book6() { runDuplicateUndoTypeInWait(.book6, method: #function) }
 
     /// User step: "Duplicate a section, press Cmd-Z straight away, and type while it works." The duplicate's job is held 3.5 s (the first
@@ -1360,7 +1362,7 @@ extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
 
 // MARK: - U6: Cmd-W right after the typing, while the press still waits (a regression pin)
 
-extension WriteQueuePhase4cTypingAcrossUndoE2ETests {
+extension WriteQueuePhase4cTypeAcrossUndoE2ETests {
     func testRichTextCloseRightAfterWaitingUndoKeepsTypingOnce_book6() { runCloseRightAfterWaitingUndo(.book6, method: #function) }
 
     /// REGRESSION PIN, not a proof of the lifecycle release: the typing survives a close right after a waiting Cmd-Z exactly once in the real

@@ -1942,8 +1942,8 @@ extension WriteQueuePhase4bMarkdownEFE2ETests {
     }
 
     /// Judge R3, the everyday "drag, then drag again" flow, on the REPEATED-footnote book6 (no tagged notes) with EVERY chapter flat. Two
-    /// plain drags: Chapter 6 above Chapter 5, then Chapter 3 above Chapter 2 (the second drops at another height, the sidebar ignores a
-    /// drop at exactly the point of the one before). Both are prepared before either is pressed and pressed one straight after the other;
+    /// plain drags: Chapter 6 above Chapter 5, then Chapter 3 above Chapter 2 (the second drops at another height, no longer needed: the
+    /// sidebar forgets the last drop's point at a drag start). Both are prepared before either is pressed and pressed one straight after the other;
     /// the first job is held 30 s, so the second drag is GIVEN while the first job is pending, and the log proves it: the log index taken
     /// just before the second press is below the log index of the first job's hold release (a TEST-SETUP failure otherwise), and the
     /// second click's "Finishing the last change..." notice is in the log (UX contract 4.2: held, never refused). After both have
