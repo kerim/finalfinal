@@ -519,7 +519,7 @@ enum TestMode {
     /// (`beginStructuralHold`) and before anything sets `contentState`, and the previous Markdown job's hold has already been released
     /// (`awaitStructuralHoldReleased` returned), so neither the writer's 5 s stall backstop nor the content-state watchdog is running
     /// while it sleeps; its only bounds are the 15 s clamp above and the page's 30 s latch timeout (`LATCH_TIMEOUT_MS`, which would
-    /// release the latch under a held press). The Phase 4c UI tests (`WriteQueuePhase4cTypeAcrossUndoE2ETests`) hold 8,000 ms on the
+    /// release the latch under a held press). The Phase 4c UI tests (`WriteQueuePhase4cTypingAcrossUndoE2ETests`) hold 8,000 ms on the
     /// Rich Text slow route (the 12-chapter driver needs more than 3.5 s from the Cmd-Z to its first key), 3,500 ms on the Markdown slow
     /// route and 3,000 ms on the Rich Text quick route (the Markdown quick routes use the job hold instead, 3,500 ms). Keep any use of
     /// the Markdown route at or under about 3,900 ms, the limit the hold knobs above have, since that is the proven-safe number.

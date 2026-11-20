@@ -201,7 +201,7 @@
 //        near the start straight away, settle, then Cmd-Z three times back to back, in Rich Text with NO seam (see the section header for
 //        what is asserted and what could not be made person-paced). The Markdown variant was removed again (round F3b, see section 27).
 //      testSlowUndoTimingPresses_book6 / _book12: the second drag of the launch (phase (iii)) now drops at 0.6 of the target card's height
-//        instead of 0.5. The sidebar no longer needs that: it forgets the last drop's point when a drag starts (t-15517e5d; see `dragCard`).
+//        instead of 0.5, because the sidebar ignores a drop at exactly the same point as the one before it (see `dragCard`).
 //    6. alone:     [book6]    testTypeDuringUndoIsCarriedOutAtPersonPace_book6   --timeout 7000
 //                             (formerly the real-app reproduction of the finding, red before round F3b's equivalence rule, see section 27)
 //    7. together:  [book6]    testStuckUndoExperiment_noSeam_book6, testSlowUndoTimingPresses_book6 (phase (iii) with the drag fix)   --timeout 7000
@@ -4228,8 +4228,8 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         let toasts = droppedPressToasts(from: deleteFrom)
         let onScreen = toastOnScreen() ?? ""
         assertCheck(toasts.isEmpty && !onScreen.contains("could not be carried out"),
-                    "(2) TOAST: \"Some undo or redo presses could not be carried out.\" was shown (\(toasts.count) `[toast] show` line(s) in the "
-                        + "log, on screen: \"\(onScreen)\"): the waiting Cmd-Z was cancelled instead of carried out")
+                    "(2) TOAST: \"Some undo or redo presses could not be carried out.\" was shown (\(toasts.count) `[toast] show` line(s) in the log, "
+                        + "on screen: \"\(onScreen)\"): the waiting Cmd-Z was cancelled instead of carried out")
         // (3) THE UNDO WAS CARRIED OUT and the typing is kept.
         assertCheck(waitForSentenceInDatabase(sentence, timeout: 90), "the sentence typed while the press waited reached the database")
         assertCheck(settle(back: [setup.title]), "\"\(setup.title)\" is back in the block table and the document is quiet")
@@ -4251,8 +4251,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
     func typingSincePressLine(from index: Int) -> (index: Int, text: String)? {
         tail.poll()
         guard index <= tail.lines.count,
-              let found = (index..<tail.lines.count)
-                  .first(where: { tail.lines[$0].text.contains("[STRUCT-TRACE] typing-since-press ") }) else { return nil }
+              let found = (index..<tail.lines.count).first(where: { tail.lines[$0].text.contains("[STRUCT-TRACE] typing-since-press ") }) else { return nil }
         return (found, tail.lines[found].text)
     }
 
@@ -4302,8 +4301,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         soft.check(beepLines(from: run.undoFrom).isEmpty, "the editor beeped \(beepLines(from: run.undoFrom).count) time(s)")
         soft.check(blocksContaining(sentence) == 1, "the sentence is in \(blocksContaining(sentence)) row(s), expected exactly 1 (the Anchor05 line)")
         soft.check(exactHeadingCount(setup.title) == 1,
-                   "the section \"\(setup.title)\" is in the table \(exactHeadingCount(setup.title)) time(s), expected once: "
-                       + "the Cmd-Z did not bring it back")
+                   "the section \"\(setup.title)\" is in the table \(exactHeadingCount(setup.title)) time(s), expected once: the Cmd-Z did not bring it back")
         soft.check(sidebarCard(setup.title).exists || waitForCard(setup.title, present: true, timeout: appWait(60, before: "the card is looked for")),
                    "the section's sidebar card did not come back")
         guard let expected = expectedUserRows(duplicating: nil, originalTyped: [setup.anchor: Self.anchorLine + " " + sentence]) else {
@@ -4383,8 +4381,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         addLogChecks(from: pressFrom, handedToTextUndo: decisions.filter { $0 == "fallthrough" }.count, to: &soft)
         let what = "after the carried-out undo and one further Cmd-Z: the document as it was"
         let post = addRowChecks(what, expectedUser: preUserRows, managed: preManagedRows, to: &soft)
-        soft.check(blocksContaining(sentence) == 0,
-                   "the sentence is still in \(blocksContaining(sentence)) row(s) after the further Cmd-Z took it back")
+        soft.check(blocksContaining(sentence) == 0, "the sentence is still in \(blocksContaining(sentence)) row(s) after the further Cmd-Z took it back")
         soft.check(exactHeadingCount(setup.title) == 1,
                    "the section \"\(setup.title)\" is in the table \(exactHeadingCount(setup.title)) time(s), expected once")
         soft.check(sidebarCard(setup.title).exists || waitForCard(setup.title, present: true, timeout: appWait(60, before: "the card is looked for")),
@@ -4838,13 +4835,13 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
     /// which is always below 30% of the card, so the drop is "after" the target; at the far left it is the shallowest level. The log index
     /// just before the drag, nil after a reported failure.
     ///
-    /// `dropY` is the drop point's height inside the target card as a fraction of the card (default 0.5). The timing run's phase (iii)
-    /// passes 0.6 for the second drag of its launch; that is no longer needed. The drop delegates still ignore a second `performDrop` at
-    /// the same point (`SectionDropDelegate.performDrop`: `if lastDropLocation == info.location { return false }`), but that only
-    /// dedupes the repeat fires of ONE drop: `lastDropLocation` is cleared when a new drag starts (t-15517e5d, see
-    /// `SidebarSamePointDropE2ETests`), so a later drag that ends at EXACTLY the same point reorders as well. Only y moves: x (0.05, the
-    /// far left) decides the heading level (`calculateZoneLevel`), and y stays above 0.30 of the card height, below which the drop
-    /// would be "insert before" instead of "insert after".
+    /// `dropY` is the drop point's height inside the target card as a fraction of the card (default 0.5, the first drag of a launch). The
+    /// SECOND and later drags of one launch must pass a different value (the timing run's phase (iii) passes 0.6): the sidebar silently
+    /// ignores a drop that ends at EXACTLY the same point inside its target card as the drop before it
+    /// (`SectionDropDelegate.performDrop`: `if lastDropLocation == info.location { return false }`, state shared by all cards; filed on the
+    /// board as an app issue out of scope here), and the same offset on equally sized cards IS the same point, so the second drag of
+    /// the earlier run found no reorder at all. Only y moves: x (0.05, the far left) decides the heading level (`calculateZoneLevel`), and
+    /// y stays above 0.30 of the card height, below which the drop would be "insert before" instead of "insert after".
     func dragCard(_ pair: Phase4bSqReorderPair, dropY: CGFloat = 0.5) -> Int? {
         guard let cards = bringReorderCardsIntoView(pair) else { return nil }
         app.activateAndWaitForForeground()
@@ -5088,8 +5085,8 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         reorder pair: Phase4bSqReorderPair, delete title: String, soft: inout Phase4bFlowSoftChecks
     ) -> [Phase4bSqUndoTurn]? {
         beginTimingPhase("(iii) two slow Cmd-Z presses back to back")
-        // The second drag of this launch (phase (i) made the first at y 0.5): a different height inside the target card. The sidebar no
-        // longer needs it (it forgets the last drop's point when a drag starts, t-15517e5d); it is kept as it was (see `dragCard`).
+        // The second drag of this launch (phase (i) made the first at y 0.5): a different height inside the target card, or the sidebar
+        // ignores the drop as a repeat of the earlier one (see `dragCard`).
         guard reorderAndSettle(pair, dropY: 0.6) != nil, deleteSectionFromSidebar(title),
               let from = pressUndoReachingTheEditor(times: 2) else { return nil }
         expectPerformed("undo", count: 2, from: from, "both Cmd-Z presses reached their performed lines", slow: true)
