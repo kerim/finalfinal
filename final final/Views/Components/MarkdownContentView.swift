@@ -34,7 +34,14 @@ private let imageCache = NSCache<NSString, NSImage>()
 
 /// One parsed element together with the text its row shows: for a `.text` element the raw text with the markdown syntax
 /// stripped (`MarkdownUtils.stripMarkdownSyntax`, default arguments), `nil` for every other kind.
-struct MarkdownPreviewItem {
+///
+/// `id` is the element's position in the parse, and it is what the view's `ForEach` identifies a row by. `MarkdownElement.id`
+/// cannot do that job: it is built from the element's content (`"text-\(content.hashValue)"`, `"code-…"`, `"img-\(path)"`), so
+/// two identical paragraphs, two identical code blocks, or one image used twice in a section share it, and duplicate ids in one
+/// `ForEach` are undefined behaviour (rows reused or dropped). The elements are a pure function of the immutable markdown
+/// string, so the position is a correct identity.
+struct MarkdownPreviewItem: Identifiable {
+    let id: Int
     let element: MarkdownElement
     let displayText: String?
 }
@@ -72,11 +79,11 @@ struct MarkdownContentView: View {
         if let cached = previewCache.object(forKey: key) {
             return cached
         }
-        let items = parse(markdown).map { element -> MarkdownPreviewItem in
+        let items = parse(markdown).enumerated().map { index, element -> MarkdownPreviewItem in
             if case .text(let raw) = element {
-                return MarkdownPreviewItem(element: element, displayText: MarkdownUtils.stripMarkdownSyntax(from: raw))
+                return MarkdownPreviewItem(id: index, element: element, displayText: MarkdownUtils.stripMarkdownSyntax(from: raw))
             }
-            return MarkdownPreviewItem(element: element, displayText: nil)
+            return MarkdownPreviewItem(id: index, element: element, displayText: nil)
         }
         let result = MarkdownPreviewParse(items: items)
         previewCache.setObject(result, forKey: key)
@@ -85,7 +92,7 @@ struct MarkdownContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Self.previewItems(for: markdown).items, id: \.element.id) { item in
+            ForEach(Self.previewItems(for: markdown).items) { item in
                 switch item.element {
                 case .text:
                     Text(item.displayText ?? "")
