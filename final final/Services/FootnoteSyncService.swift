@@ -433,7 +433,7 @@ final class FootnoteSyncService {
                 }
                 lastKnownRefs = result.value.finalRefs
                 lastRenumberedHash = lastKnownRefs.joined(separator: ",").hashValue
-                DebugLog.log(.footnotes, "[FootnoteSyncService] commitImmediateInsertion: label=\(label) " +
+                DebugLog.log(.footnotes, "[FootnoteSyncService] commitImmediateInsertion: label=\(DebugLog.footnoteLabel(label)) " +
                     "pivot=\(pivot) generation=\(generation) insertedBlockId=\(result.value.insertedBlockId ?? "nil") (direct write)")
                 return result.value.insertedBlockId
             } catch {
@@ -467,7 +467,7 @@ final class FootnoteSyncService {
         case .applied(let value):
             lastKnownRefs = value.finalRefs
             lastRenumberedHash = lastKnownRefs.joined(separator: ",").hashValue
-            DebugLog.log(.footnotes, "[FootnoteSyncService] commitImmediateInsertion: label=\(label) " +
+            DebugLog.log(.footnotes, "[FootnoteSyncService] commitImmediateInsertion: label=\(DebugLog.footnoteLabel(label)) " +
                 "pivot=\(pivot) generation=\(generation) insertedBlockId=\(value.insertedBlockId ?? "nil")")
             return value.insertedBlockId
         case .refused(.noWriter):

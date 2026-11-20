@@ -66,6 +66,19 @@ extension ExportService {
         }
     }
 
+    /// The diagnostic-log line for a pandoc failure that is mapped to `citationFilterFailed`. Pandoc's stderr can quote the document (a
+    /// piece of TeX math, the text a filter choked on), so the line carries its length only (`DebugLog.docText`); launching the app with
+    /// the developer-only switch `FF_DEV_LOG_KEYS_AND_TEXT=1` brings the text back for a developer's own run.
+    static func citationFilterFailureLogLine(
+        format: ExportFormat,
+        exitCode: Int,
+        pandocStderr: String,
+        developerDetail: Bool = DebugLog.developerDetailOn
+    ) -> String {
+        "[ExportService] Citation filter failed for \(format.displayName) export " +
+        "(pandoc exit \(exitCode)): stderr \(DebugLog.docText(pandocStderr, developerDetail: developerDetail))"
+    }
+
     /// Runs pandoc and maps a citation-filter crash (pandoc exit 83) onto the
     /// user-facing `citationFilterFailed` error. Extracted from `export()` unchanged
     /// — same call, same catch, same DebugLog line, same rethrow.
@@ -91,12 +104,12 @@ extension ExportService {
                 // wrongly imply the probe was wrong. See citationFilterErrorIfApplicable's doc comment.
                 //
                 // The user-facing citationFilterFailed message deliberately omits the raw
-                // pandoc traceback (see its doc comment) -- preserve it here instead, so a
-                // real failure can still be diagnosed after the fact from the debug log.
+                // pandoc traceback (see its doc comment). The log line keeps the exit code and the
+                // traceback's LENGTH, not its text: pandoc quotes the TeX math or text it choked on, and the
+                // diagnostic log holds no pieces of the document (t-c151766b, finishing t-561c4083).
                 DebugLog.log(
                     .zotero,
-                    "[ExportService] Citation filter failed for \(format.displayName) export " +
-                    "(pandoc exit \(exitCode)): \(pandocStderr)"
+                    Self.citationFilterFailureLogLine(format: format, exitCode: exitCode, pandocStderr: pandocStderr)
                 )
                 throw mapped
             }

@@ -17,6 +17,7 @@ import {
   isRecognizedAttrBlock,
   unescapeOnce,
 } from '../../shared/image-caption-attrs';
+import { describeFileName } from '../../shared/log-safe';
 import { getBlockIdAtPos, getBlockTypeAtPos } from './block-id-plugin';
 import { isSourceModeEnabled } from './source-mode-plugin';
 import { syncLog } from './sync-debug';
@@ -737,12 +738,12 @@ const imagePasteDropPlugin = $prose(() => {
         // second `drop` DOM event ever arrives just outside the window.
         syncLog(
           'ImageDrop',
-          `drop event, ${now - lastDropTime}ms since last drop file.name=${imageFile.name} file.size=${imageFile.size} file.lastModified=${imageFile.lastModified}`
+          `drop event, ${now - lastDropTime}ms since last drop file.name=${describeFileName(imageFile.name)} file.size=${imageFile.size} file.lastModified=${imageFile.lastModified}`
         );
         if (now - lastDropTime < 200) {
           syncLog(
             'ImageDrop',
-            `DEDUP: ignoring duplicate drop (${now - lastDropTime}ms) file.name=${imageFile.name} file.size=${imageFile.size} file.lastModified=${imageFile.lastModified}`
+            `DEDUP: ignoring duplicate drop (${now - lastDropTime}ms) file.name=${describeFileName(imageFile.name)} file.size=${imageFile.size} file.lastModified=${imageFile.lastModified}`
           );
           event.preventDefault();
           return true;
@@ -754,7 +755,7 @@ const imagePasteDropPlugin = $prose(() => {
         if (isSameFileAsLastDrop && now - lastDropTime < 3000) {
           syncLog(
             'ImageDrop',
-            `DEDUP-IDENTITY: ignoring duplicate drop, same file ${imageFile.name} (${now - lastDropTime}ms since last matching drop)`
+            `DEDUP-IDENTITY: ignoring duplicate drop, same file ${describeFileName(imageFile.name)} (${now - lastDropTime}ms since last matching drop)`
           );
           event.preventDefault();
           return true;

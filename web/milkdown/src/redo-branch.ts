@@ -29,6 +29,7 @@ import type { Node } from '@milkdown/kit/prose/model';
 import type { EditorState, Plugin, Transaction } from '@milkdown/kit/prose/state';
 import { type StepMap, Transform } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { describeError } from '../../shared/log-safe';
 
 /** prosemirror-history's `Branch` (the undo or the redo stack), as far as this file uses it. */
 export interface HistoryBranch {
@@ -238,7 +239,7 @@ export function carryRedoBranch(
       events: branch.eventCount,
     };
   } catch (e) {
-    return { carried: false, reason: `exception: ${e instanceof Error ? e.message : String(e)}` };
+    return { carried: false, reason: `exception: ${describeError(e)}` };
   }
 }
 
@@ -337,7 +338,7 @@ export function putBackSetAsideRedo(
     if (!reattachRedoBranch(view, record.branch, maps)) return { putBack: false, reason: 'no history plugin' };
     return { putBack: true, events: record.branch.eventCount };
   } catch (e) {
-    return { putBack: false, reason: `exception: ${e instanceof Error ? e.message : String(e)}` };
+    return { putBack: false, reason: `exception: ${describeError(e)}` };
   } finally {
     setAside.delete(opId);
   }

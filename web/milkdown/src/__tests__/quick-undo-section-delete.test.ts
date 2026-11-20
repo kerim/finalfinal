@@ -613,7 +613,8 @@ describe('quick undo of an editor-first section delete', () => {
 
     expect(thrown, 'the injected failure fired after the swap').toBe(true);
     expect(result.ok).toBe(false);
-    expect(result.reason).toContain('injected failure at the caret scroll');
+    expect(result.reason).toContain(`exception: Error(messageLen=${'injected failure at the caret scroll'.length})`); // the kind and the length, never the message (t-c151766b)
+    expect(result.reason).not.toContain('injected failure at the caret scroll');
     expect(view.state.doc.eq(docAfterDelete), 'the document is back to what the user had before the press').toBe(true);
     expect(idsInOrder(), 'and so are the block ids').toEqual(idsAfterDelete);
     expect(

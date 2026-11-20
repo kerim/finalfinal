@@ -11,6 +11,7 @@ import {
 import { ChangeSet, EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { escapeAltAttr } from '../../shared/image-caption-attrs';
+import { describeError, describeLabel } from '../../shared/log-safe';
 import { clearDocumentReadiness, markDocumentReady } from '../../shared/typewriter-scrolling';
 import { stripAnchors } from './anchor-plugin';
 import { installState, trace } from './api-structural-markdown';
@@ -57,7 +58,7 @@ import { dispatchAsTyping } from './typing-rebase';
 function syncLog(tag: string, ...args: unknown[]): void {
   const msg = args
     .map((a) => {
-      if (a instanceof Error) return `${a.message}\n${a.stack}`;
+      if (a instanceof Error) return describeError(a);
       if (typeof a === 'string') return a;
       try {
         return JSON.stringify(a);
@@ -1098,11 +1099,11 @@ export function findNotesRegion(content: string, notesHeaderName = 'Notes'): { s
  * `scrollToFootnoteDefinition`/`focusFootnoteDefinition`.
  */
 export function scrollToFootnoteDefinition(label: string, notesHeaderName = 'Notes'): void {
-  syncLog('Footnote:scroll', `entry label=${label}`);
+  syncLog('Footnote:scroll', `entry label=${describeLabel(label)}`);
 
   const view = getEditorView();
   if (!view) {
-    syncLog('Footnote:scroll', `label=${label} path=NOT_FOUND reason=no-view`);
+    syncLog('Footnote:scroll', `label=${describeLabel(label)} path=NOT_FOUND reason=no-view`);
     return;
   }
 
@@ -1120,12 +1121,12 @@ export function scrollToFootnoteDefinition(label: string, notesHeaderName = 'Not
     } else {
       syncLog(
         'Footnote:scroll',
-        `label=${label} path=region-miss regionStart=${region.start} regionEnd=${region.end} ` +
+        `label=${describeLabel(label)} path=region-miss regionStart=${region.start} regionEnd=${region.end} ` +
           `reason=not-found-in-region`
       );
     }
   } else {
-    syncLog('Footnote:scroll', `label=${label} path=region-miss reason=no-notes-region-found`);
+    syncLog('Footnote:scroll', `label=${describeLabel(label)} path=region-miss reason=no-notes-region-found`);
   }
 
   if (idx === -1) {
@@ -1148,7 +1149,7 @@ export function scrollToFootnoteDefinition(label: string, notesHeaderName = 'Not
   if (idx === -1) {
     syncLog(
       'Footnote:scroll',
-      `label=${label} path=NOT_FOUND idx=-1 occurrences=[${allOccurrences.join(',')}] docLen=${content.length}`
+      `label=${describeLabel(label)} path=NOT_FOUND idx=-1 occurrences=[${allOccurrences.join(',')}] docLen=${content.length}`
     );
     return;
   }
@@ -1157,7 +1158,7 @@ export function scrollToFootnoteDefinition(label: string, notesHeaderName = 'Not
   const cursorPos = Math.min(idx + searchText.length + 1, content.length);
   syncLog(
     'Footnote:scroll',
-    `label=${label} path=${path} idx=${idx} cursorPos=${cursorPos} occurrences=[${allOccurrences.join(',')}] ` +
+    `label=${describeLabel(label)} path=${path} idx=${idx} cursorPos=${cursorPos} occurrences=[${allOccurrences.join(',')}] ` +
       `docLen=${content.length} region=${region ? `[${region.start},${region.end})` : 'none'}`
   );
 
@@ -1278,9 +1279,7 @@ export function renumberFootnotes(mapping: Record<string, string>): void {
         if (back.carried) installState(view, back.state, { label: 'renumber-keep', keepScroll: true });
         else trace(`footnote renumber: the redo list was not kept: ${back.reason}`);
       } catch (error) {
-        trace(
-          `footnote renumber: keeping the redo list threw: ${error instanceof Error ? error.message : String(error)}`
-        );
+        trace(`footnote renumber: keeping the redo list threw: ${describeError(error)}`);
       }
     }
   }

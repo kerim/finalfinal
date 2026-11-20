@@ -9,6 +9,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import { type Align, formatTable, type ParsedTable } from '../../shared/format-table';
+import { describeError } from '../../shared/log-safe';
 import { getAllBlockIds, getBlockIdZoomMode, SYNC_DIAG_DETAIL } from './block-id-plugin';
 import type { CitationAttrs } from './citation-plugin';
 import { serializeCitation } from './citation-plugin';
@@ -779,7 +780,7 @@ export function blockMarkdownFragment(node: Node, listRunBefore: readonly Node[]
     syncLog(
       'BlockSync:serializerFallback',
       `${node.type.name}: stock serializer failed, using the hand converter`,
-      error
+      describeError(error)
     );
     return nodeToMarkdownFragment(node);
   }

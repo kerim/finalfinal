@@ -88,7 +88,7 @@ enum EditorFocusRestoration {
             // distinguish a real success from a no-op on a still-loading/detached page.
             let domFocused = (result as? Bool) ?? false
             if let error {
-                DebugLog.log(.undo, "[EditorFocusRestoration] context=\(context) JS focus() error: \(error)")
+                DebugLog.log(.undo, "[EditorFocusRestoration] context=\(context) JS focus() error: \(DebugLog.jsErrorSummary(error))")
             } else {
                 DebugLog.log(.undo, "[EditorFocusRestoration] context=\(context) JS focus() domFocused=\(domFocused)")
             }

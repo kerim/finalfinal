@@ -106,7 +106,7 @@ extension CodeMirrorEditor.Coordinator {
             "window.FinalFinal.insertImage({src: `\(escapedSrc)`, alt: `\(escapedAlt)`})"
         ) { _, error in
             if let error {
-                DebugLog.log(.editor, "[CodeMirrorEditor] insertImage JS error: \(error)")
+                DebugLog.log(.editor, "[CodeMirrorEditor] insertImage JS error: \(DebugLog.jsErrorSummary(error))")
             }
         }
     }

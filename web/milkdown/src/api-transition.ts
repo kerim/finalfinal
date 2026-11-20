@@ -34,6 +34,7 @@ import { editorViewCtx, parserCtx } from '@milkdown/kit/core';
 import type { Node as ProsemirrorNode } from '@milkdown/kit/prose/model';
 import { type EditorState, Selection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { describeError } from '../../shared/log-safe';
 import {
   blockScrollTargetTop,
   buildBlockLevelReplace,
@@ -170,7 +171,7 @@ export function beginTransition(): TransitionBeginResult {
     return { ok: true, token, batch };
   } catch (e) {
     endHold();
-    const message = e instanceof Error ? e.message : String(e);
+    const message = describeError(e);
     trace(`transition begin failed: ${message.slice(0, 200)}`);
     return { ok: false, reason: `exception: ${message}`.slice(0, 200) };
   }
@@ -220,7 +221,7 @@ export function takeTransitionBatch(
     trace(`transition take token=${token} batch ${sizeOf(batch)}`);
     return { ok: true, batch, cursor: cursor ? { line: cursor.line, column: cursor.column } : null };
   } catch (e) {
-    return { ok: false, reason: `exception: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+    return { ok: false, reason: `exception: ${describeError(e)}`.slice(0, 200) };
   }
 }
 
@@ -303,7 +304,7 @@ function putBack(view: EditorView, saved: PutBack): void {
     pointPluginStateAtLiveIds(view.state);
     view.dispatch(view.state.tr); // repaint the ids that were put back
   } catch (e) {
-    trace(`transition swap: could not put the live state back: ${String(e).slice(0, 200)}`);
+    trace(`transition swap: could not put the live state back: ${describeError(e)}`);
   }
   setSyncPaused(false);
   setIsSettingContent(false);
@@ -358,7 +359,7 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
   try {
     inspection = inspectPress(collector, token, view.state.doc);
   } catch (e) {
-    return refuse(`inspect: ${String(e).slice(0, 160)}`);
+    return refuse(`inspect: ${describeError(e)}`);
   }
   if (inspection.kind === 'changed') return refuse('changed');
   if (inspection.kind === 'typing' && zoomNotesChanged(inspection.docAtPress, view.state.doc))
@@ -369,7 +370,7 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
   try {
     doc = parser(options.markdown) ?? null;
   } catch (e) {
-    return refuse(`parse: ${String(e).slice(0, 160)}`);
+    return refuse(`parse: ${describeError(e)}`);
   }
   if (!doc) return refuse('parse');
   const targetIds = idsByOffsetFromPayload(doc, options.blockIds, options.expected ?? []);
@@ -487,7 +488,7 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
     return { ok: true, replayed, dropped, outside };
   } catch (e) {
     putBack(view, saved);
-    const message = e instanceof Error ? e.message : String(e);
+    const message = describeError(e);
     return refuse(`exception: ${message}`.slice(0, 200));
   }
 }

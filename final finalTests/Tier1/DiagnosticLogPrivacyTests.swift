@@ -15,6 +15,11 @@
 //  appears. The expected values here are worked out by hand from the rule (a length is the character count), never read
 //  back from the code.
 //
+//  Errors from a page call (t-c151766b) have their own two checks: a bare `\(error)` within `pageCallWindow` lines after an
+//  `evaluateJavaScript(` / `callAsyncJavaScript(` / `evaluateJS(` call or a `submission.result` switch, and any use of WebKit's
+//  `WKJavaScriptExceptionMessage` key outside `DebugLog.jsErrorSummary`. They do not see a page-call error that is logged from
+//  further away (passed up through a helper that throws, say): such a log line names the error through `jsErrorSummary` too.
+//
 
 import Foundation
 import Testing
@@ -120,7 +125,103 @@ struct DiagnosticLogPrivacyTests {
         #expect(offenders.isEmpty, "log messages built outside the call that put document text in the log: \(offenders)")
     }
 
+    // MARK: - Errors that came from a page call (t-c151766b)
+
+    /// The page-call scan itself works: a bare error interpolated within a few lines after a page call is flagged, in a log call or in
+    /// a reason string, while the summary helper, `localizedDescription`, a page call whose error is swallowed by `try?`, a mention in
+    /// a comment, and a bare error far from any page call are not.
+    @Test func scannerFlagsOnlyBareErrorsNearPageCalls() {
+        let flaggedSource = #"""
+        webView.evaluateJavaScript(script) { _, error in
+            DebugLog.log(.editor, "bad: \(error)")
+            DebugLog.log(.editor, "good: \(DebugLog.jsErrorSummary(error))")
+            DebugLog.log(.editor, "fine: \(error.localizedDescription)")
+            return .refused(reason: "the page call threw: \(error as NSError)")
+        }
+        """#
+        #expect(Self.bareErrorsNearPageCalls(in: flaggedSource).map { $0.line } == [2, 5])
+
+        let swallowedSource = #"""
+        _ = try? await webView.evaluateJavaScript(script)
+        DebugLog.log(.sync, "a database error: \(error)")
+        """#
+        #expect(Self.bareErrorsNearPageCalls(in: swallowedSource).isEmpty)
+
+        let commentedSource = #"""
+        // evaluateJavaScript(script) is only mentioned in this comment
+        DebugLog.log(.sync, "a database error: \(error)")
+        """#
+        #expect(Self.bareErrorsNearPageCalls(in: commentedSource).isEmpty)
+
+        let farSource = "webView.evaluateJavaScript(script) { _, _ in }\n"
+            + String(repeating: "let unrelated = 1\n", count: Self.pageCallWindow + 2)
+            + #"DebugLog.log(.sync, "a database error: \(error)")"#
+        #expect(Self.bareErrorsNearPageCalls(in: farSource).isEmpty)
+
+        let resultSource = #"""
+        switch submission.result {
+        case .failure(let error):
+            DebugLog.alwaysPersisted("the call threw (\(err))")
+        """#
+        #expect(Self.bareErrorsNearPageCalls(in: resultSource).map { $0.line } == [3])
+    }
+
+    /// No log line or reason string in the app interpolates a bare error within a few lines after a page call. A page call's error
+    /// (WebKit's `NSError`) prints its whole `userInfo` through `\(error)`, which holds the JavaScript exception's message, which can
+    /// quote document text. `DebugLog.jsErrorSummary(error)` writes the code, the line and the message's length instead.
+    @Test func noPageCallErrorIsLoggedWhole() throws {
+        var offenders: [String] = []
+        var pageCallCount = 0
+        for file in try Self.appSources() {
+            pageCallCount += file.source.components(separatedBy: "evaluateJavaScript(").count - 1
+            for hit in Self.bareErrorsNearPageCalls(in: file.source) {
+                offenders.append("\(file.name):\(hit.line): \(hit.text)")
+            }
+        }
+        #expect(pageCallCount > 50, "the scan saw only \(pageCallCount) evaluateJavaScript calls (the app has well over a hundred)")
+        #expect(offenders.isEmpty, "page-call errors logged whole (use DebugLog.jsErrorSummary): \(offenders)")
+    }
+
+    /// No app source names WebKit's exception-message key except `DebugLog.jsErrorSummary`, which writes only the message's length.
+    @Test func onlyTheSummaryHelperReadsTheJavaScriptExceptionMessage() throws {
+        var offenders: [String] = []
+        for file in try Self.appSources() where file.name != "DebugLog.swift" {
+            for (index, text) in file.source.components(separatedBy: "\n").enumerated()
+            where text.contains("WKJavaScriptExceptionMessage") {
+                offenders.append("\(file.name):\(index + 1)")
+            }
+        }
+        #expect(offenders.isEmpty, "sources that read the JavaScript exception's message (use DebugLog.jsErrorSummary): \(offenders)")
+    }
+
     // MARK: - Source scan helpers (UTF-16 throughout, so NSRange offsets and indices agree)
+
+    /// How many lines after a page call a bare error still counts as that call's error (the completion handler or catch block of a
+    /// call sits within a few lines of it; the widest in the app is about ten).
+    static let pageCallWindow = 14
+
+    /// Every line of `source` that interpolates a bare error (`\(error)`, `\(err)`, `\(error as NSError)`) within `pageCallWindow` lines
+    /// after a page call (`evaluateJavaScript(`, `callAsyncJavaScript(`, `evaluateJS(`, or a `submission.result` switch, whose failure
+    /// holds the page call's error) that does not swallow its own error with `try?`. Comment lines are skipped.
+    static func bareErrorsNearPageCalls(in source: String) -> [(line: Int, text: String)] {
+        let lines = source.components(separatedBy: "\n")
+        // swiftlint:disable:next force_try
+        let pageCall = try! NSRegularExpression(pattern: #"(evaluateJavaScript|callAsyncJavaScript|evaluateJS)\(|submission\.result"#)
+        // swiftlint:disable:next force_try
+        let bareError = try! NSRegularExpression(pattern: #"\\\(\s*(error|err|nsError)(\s+as\s+\w+)?\s*\)"#)
+        func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+            regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+        }
+        func isCode(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        var found: [(line: Int, text: String)] = []
+        for (index, text) in lines.enumerated() where isCode(text) && matches(bareError, text) {
+            let window = lines[max(0, index - pageCallWindow)...index]
+            if window.contains(where: { isCode($0) && !$0.contains("try?") && matches(pageCall, $0) }) {
+                found.append((index + 1, text.trimmingCharacters(in: .whitespaces)))
+            }
+        }
+        return found
+    }
 
     /// The expressions that carry document text into a log line (t-561c4083), by the names they had when the leaks were
     /// found. Exact identifiers only: a broad `title` would flag the project titles that are left in the log on purpose.
@@ -133,7 +234,8 @@ struct DiagnosticLogPrivacyTests {
         #"\b(head|tail)\.replacingOccurrences\b"#,         // LanguageToolProvider [LT] head / tail
         #"\$0\.word\b"#,                                   // SpellCheckService spellingBucket sample
         #"\bfrag\b"#,                                      // FootnoteSyncService orphan sweep: a trimmed block text
-        #"\bcurrentBlock\b"#                               // BlockParser+Splitting list-interruption guard: the block's text
+        #"\bcurrentBlock\b"#,                              // BlockParser+Splitting list-interruption guard: the block's text
+        #"\bpandocStderr\b"#                               // ExportService+PandocProcess citation-filter failure: pandoc quotes the text (t-c151766b)
     ]
 
     /// Names that are banned only inside a call whose own text carries the label (the least brittle form for a name as

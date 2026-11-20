@@ -33,6 +33,7 @@
 import { editorViewCtx } from '@milkdown/kit/core';
 import type { EditorState } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { describeError } from '../../shared/log-safe';
 import { getAllBlockIds, getAllBlockTypes, isTempBlockId, restoreBlockIdMaps } from './block-id-plugin';
 import {
   type BlockChanges,
@@ -237,7 +238,7 @@ export function runEditorFirstChange<T>(
     );
     return { ok: true, batch, value: mutation.value }; // (j)
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
+    const message = describeError(e);
     trace(
       `${label}-editor-first${traceTag} opId=${opId.slice(0, 8)} threw after dispatch=${dispatched}: ${message.slice(0, 200)}`
     );
@@ -249,7 +250,7 @@ export function runEditorFirstChange<T>(
           restoreBeforeChange(view, checkpoint, savedIds, savedTypes);
         } catch (e) {
           trace(
-            `${label}-editor-first${traceTag} opId=${opId.slice(0, 8)} could not restore the section: ${String(e).slice(0, 200)}`
+            `${label}-editor-first${traceTag} opId=${opId.slice(0, 8)} could not restore the section: ${describeError(e)}`
           );
         }
       }

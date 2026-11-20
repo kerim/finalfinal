@@ -7,6 +7,7 @@ import { Fragment, Slice } from '@milkdown/kit/prose/model';
 import { type Plugin, Selection, type Transaction } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { getMarkdown } from '@milkdown/kit/utils';
+import { describeError, describeFileName } from '../../shared/log-safe';
 import { clearDocumentReadiness, markDocumentReady } from '../../shared/typewriter-scrolling';
 import {
   alignTopLevelIds,
@@ -717,7 +718,7 @@ export function setContent(markdown: string, options?: { scrollToStart?: boolean
       if (savedFigures.length > 0) {
         syncLog(
           'API:setContent',
-          `figures before replace: ${savedFigures.map((f) => `src=${f.src.split('/').pop()} w=${f.width}`).join(', ')}`
+          `figures before replace: ${savedFigures.map((f) => `src=${describeFileName(f.src.split('/').pop())} w=${f.width}`).join(', ')}`
         );
       }
 
@@ -956,7 +957,7 @@ export function resetForProjectSwitch(cloakToken?: number): void {
     } catch (e) {
       // State reset failed -- log it (this exact silent swallow is why the pre-existing
       // selection bug above went unnoticed for as long as it did; don't repeat that).
-      syncLog('API:resetForProjectSwitch', `state reset failed: ${e instanceof Error ? e.message : e}`);
+      syncLog('API:resetForProjectSwitch', `state reset failed: ${describeError(e)}`);
       // Must-fix #4 (review round 2): post directly (no RAF/scroll -- there's no reliable
       // live `view.dom` to force-repaint here; the throw may have happened before `view` was
       // even bound), mirroring main.ts's initEditor() catch block. Without this, a failed

@@ -130,33 +130,7 @@ final class EditorPreloader: NSObject, WKNavigationDelegate, WKScriptMessageHand
         configuration.setURLSchemeHandler(MediaSchemeHandler.shared, forURLScheme: "projectmedia")
 
         let errorScript = WKUserScript(
-            source: """
-                window.onerror = function(msg, url, line, col, error) {
-                    console.error('[Milkdown JS ERROR]', msg, 'at', url, line, col, error);
-                    window.webkit?.messageHandlers?.errorHandler?.postMessage({
-                        type: 'error',
-                        message: '[Milkdown] ' + msg,
-                        url: url,
-                        line: line,
-                        column: col,
-                        error: error ? error.toString() : null,
-                        phase: 'preload'
-                    });
-                    return false;
-                };
-                window.addEventListener('unhandledrejection', function(e) {
-                    console.error('[Milkdown JS REJECTION]', e.reason);
-                    window.webkit?.messageHandlers?.errorHandler?.postMessage({
-                        type: 'unhandledrejection',
-                        message: '[Milkdown] Unhandled Promise Rejection: ' + e.reason,
-                        url: '',
-                        line: 0,
-                        column: 0,
-                        error: e.reason ? e.reason.toString() : null,
-                        phase: 'preload'
-                    });
-                });
-            """,
+            source: EditorErrorCapture.scriptSource(preloadLabel: "Milkdown"),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -201,33 +175,7 @@ final class EditorPreloader: NSObject, WKNavigationDelegate, WKScriptMessageHand
         configuration.setURLSchemeHandler(MediaSchemeHandler.shared, forURLScheme: "projectmedia")
 
         let errorScript = WKUserScript(
-            source: """
-                window.onerror = function(msg, url, line, col, error) {
-                    console.error('[CodeMirror JS ERROR]', msg, 'at', url, line, col, error);
-                    window.webkit?.messageHandlers?.errorHandler?.postMessage({
-                        type: 'error',
-                        message: '[CodeMirror] ' + msg,
-                        url: url,
-                        line: line,
-                        column: col,
-                        error: error ? error.toString() : null,
-                        phase: 'preload'
-                    });
-                    return false;
-                };
-                window.addEventListener('unhandledrejection', function(e) {
-                    console.error('[CodeMirror JS REJECTION]', e.reason);
-                    window.webkit?.messageHandlers?.errorHandler?.postMessage({
-                        type: 'unhandledrejection',
-                        message: '[CodeMirror] Unhandled Promise Rejection: ' + e.reason,
-                        url: '',
-                        line: 0,
-                        column: 0,
-                        error: e.reason ? e.reason.toString() : null,
-                        phase: 'preload'
-                    });
-                });
-            """,
+            source: EditorErrorCapture.scriptSource(preloadLabel: "CodeMirror"),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )

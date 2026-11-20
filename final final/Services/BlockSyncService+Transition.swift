@@ -147,7 +147,7 @@ extension BlockSyncService {
         case .failure(let error):
             ticket.settleIfOpen(.discarded(.bridgeFailed))
             await endTransition(token: nil) // the page may hold without Swift knowing its token
-            return .notStarted(reason: "the page call threw: \(error)")
+            return .notStarted(reason: "the page call threw: \(DebugLog.jsErrorSummary(error))")
         case .success(let value):
             json = value
         }
@@ -201,7 +201,7 @@ extension BlockSyncService {
             value = try await evaluateJS(script, in: webView) as? String
         } catch {
             await endTransition(token: token)
-            return .refused(reason: "the page call threw: \(error)", batch: BlockChanges())
+            return .refused(reason: "the page call threw: \(DebugLog.jsErrorSummary(error))", batch: BlockChanges())
         }
         guard let value, let data = value.data(using: .utf8), let reply = try? JSONDecoder().decode(TransitionSwapReply.self, from: data) else {
             await endTransition(token: token)

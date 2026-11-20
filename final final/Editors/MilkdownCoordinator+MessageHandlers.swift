@@ -544,7 +544,7 @@ extension MilkdownEditor.Coordinator {
             let script = "window.FinalFinal.citationPickerCallback(JSON.parse(`\(escapedCallback)`), JSON.parse(`\(escapedItems)`))"
             webView.evaluateJavaScript(script) { _, error in
                 if let error {
-                    DebugLog.log(.zotero, "[MilkdownEditor] citationPickerCallback error: \(error)")
+                    DebugLog.log(.zotero, "[MilkdownEditor] citationPickerCallback error: \(DebugLog.jsErrorSummary(error))")
                 } else {
                     DebugLog.log(.zotero, "[MilkdownEditor] citationPickerCallback succeeded")
                 }

@@ -30,22 +30,17 @@
 //       again with a FRESH request built from the rows as they are now (an editor-first Delete, `sendMarkdownDeleteWithRetry`, the quick
 //       redo's own call). Typing done while the press waited is NOT a refusal (t-d2061b27): the page checks the document AS IT WAS AT THE
 //       PRESS, swaps, and puts the typing back on top (`typingReplayed: true` in the reply; `preRaw` is then the document at the press,
-//       so the typing batch below finds nothing new, and step 8's live read saves the typing, once, unless the text still ends inside an
-//       open fence; the next save then writes it). A refusal (`changed`, `noEntry`,
+//       so the typing batch below finds nothing new, and step 8's live read saves the typing, once). A refusal (`changed`, `noEntry`,
 //       `midOp`, `unplaceable`: something that is not typing changed the document in the wait, the entry is gone, or a typed step has
 //       no place in the target document) changes nothing on the screen: the existing notice "Some undo or redo presses could not be
 //       carried out.", one fresh settle, `failed`; the typing stays;
 //    4. the reply turn, with no suspension after the writer's last write has been awaited: the typing batch up to the swap
-//       (`prepareStructuralClick`, which saves that typing only when it returns `.started`; the press does not inspect the answer: with
-//       an unclosed code fence, a refused or unreadable batch or no writer the typing is not saved before the swap, nothing is lost, and
-//       step 8's flush or the next save writes it), `noteQueuedStructuralJob`, the swapped-in text adopted (`adoptMarkdownPageText`), the
-//       sidebar swap (`showRestoreInSidebar`, the plan's leaders), a gate under the job's fresh key, and the job itself:
+//       (`prepareStructuralClick`), `noteQueuedStructuralJob`, the swapped-in text adopted (`adoptMarkdownPageText`), the sidebar swap
+//       (`showRestoreInSidebar`, the plan's leaders), a gate under the job's fresh key, and the job itself:
 //       `StructuralReplaceJob(kind: .snapshotUndo / .snapshotRedo)` from the plan the EXISTING code reads from the snapshot
 //       (`readSwapPlan`). The plan's Markdown text is not needed: the page swap has restored the editor, the job writes the rows;
 //    5. the hold goes to the step-8 continuation keyed by the job's key (`swapsBackOnFailure: false`: a failed swap job cannot swap the
-//       page back; the flush writes the page's text into the rows, so the editor and the rows agree, unless the text still ends inside an
-//       open fence: `MarkdownBlockWriter.checkOpenFence` skips the `.structuralFlush` then (`.skippedOpenFence`) and the next save writes
-//       it), and the timeline moves
+//       page back; the flush writes the page's text into the rows, so the editor and the rows agree), and the timeline moves
 //       (`moveEntryAfterSwap`, which also closes the quick path for the entry); when the page put typing back on top
 //       (`typingReplayed`), that typing then ends the redo branch (`endRedoAfterReplayedTyping`), still inside the gate.
 //
@@ -79,10 +74,10 @@ extension StructuralUndoController {
         // body, as before.
         guard await awaitMarkdownPageForStructuralCommand(label: "queued \(label)") else { return nil }
 
-        // A7: the previous Markdown job (a delete, a reinsert, another swap) finishes first; its step 8 has saved the typing, unless the
-        // text still ended inside an open fence (the next save then writes it). No notice of its own here (review DR-2): this route only
-        // runs inside `performUndo` / `performRedo`, whose "Undoing…" / "Redoing…" toast belongs to the whole press from its first line,
-        // and a second delayed toast would replace it and leave the slot empty when it stopped. One notice per press.
+        // A7: the previous Markdown job (a delete, a reinsert, another swap) finishes first; its step 8 has saved the typing. No notice of
+        // its own here (review DR-2): this route only runs inside `performUndo` / `performRedo`, whose "Undoing…" / "Redoing…" toast
+        // belongs to the whole press from its first line, and a second delayed toast would replace it and leave the slot empty when it
+        // stopped. One notice per press.
         await writer.awaitStructuralHoldReleased()
         // UI-test seam FF_UI_TESTING_SLOW_UNDO_PRESS_HOLD_MS (see TestMode; the Rich Text slow route has the same one): widens the wait in
         // which the user can type between the press and the page's swap. It stands for the wait above, so it sits BEFORE the guards that
@@ -139,8 +134,7 @@ extension StructuralUndoController {
         if reserved {
             startMarkdownHoldContinuation(hold: hold, opId: opId, jobKey: jobKey, swapsBackOnFailure: false)
         } else {
-            // No job will run, so no step 8 would flush: the flush alone makes the rows match the swapped-in page (unless the text still
-            // ends inside an open fence; the flush is skipped then, and the next save writes it).
+            // No job will run, so no step 8 would flush: the flush alone makes the rows match the swapped-in page.
             DebugLog.alwaysPersisted("[StructuralUndoController] markdown queued \(label) \(opId): the job could not be reserved")
             await runMarkdownStep8(opId: opId, jobKey: jobKey, hold: hold, outcome: .failed("swap job not reserved"), swapsBackOnFailure: false)
         }

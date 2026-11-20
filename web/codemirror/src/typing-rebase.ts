@@ -40,6 +40,7 @@ import {
   type TransactionSpec,
 } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import { derivedCorrection } from './derived-correction';
 import type { MovedRange } from './redo-branch';
 import { computeRefinedChanges } from './text-diff';
@@ -678,7 +679,7 @@ export function buildReplayDryRun(input: ReplayInput): ReplayPlan {
       return { ok: false, decision: 'unplaceable', reason: 'a filter changed the replay' };
     return { ok: true, decision: 'rebased', replaySpecs, dryState, rebasedSteps: rebased.steps, selection };
   } catch (error) {
-    return { ok: false, decision: 'unplaceable', reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, decision: 'unplaceable', reason: describeError(error) };
   }
 }
 
@@ -722,7 +723,7 @@ export function swapWithReplay(
       ok: false,
       decision: 'unplaceable',
       steps,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: describeError(error),
     };
   }
   return { ok: true, decision: plan.decision, steps, rebasedSteps: plan.rebasedSteps };

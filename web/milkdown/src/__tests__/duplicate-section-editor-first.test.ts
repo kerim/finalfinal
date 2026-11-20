@@ -373,7 +373,8 @@ describe('duplicateSectionEditorFirst', () => {
     const r = duplicateSectionEditorFirst(OP, 'a', []);
 
     expect(r.ok).toBe(false);
-    expect(r.reason).toContain('injected failure after the insertion');
+    expect(r.reason).toContain(`exception: Error(messageLen=${'injected failure after the insertion'.length})`); // the kind and the length, never the message (t-c151766b)
+    expect(r.reason).not.toContain('injected failure after the insertion');
     expect(r.copies).toEqual([]);
     expect(
       r.batch.updates.map((u) => u.id),

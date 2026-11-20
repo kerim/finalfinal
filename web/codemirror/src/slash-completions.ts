@@ -2,6 +2,7 @@
 // Uses shared slash-menu.css classes for consistent styling between editors
 
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import '../../shared/slash-menu.css';
 import { insertEquationDialog } from '../../shared/equation-dialog';
 import { recomputeAndPushWebPopupState } from '../../shared/escape-ladder';
@@ -14,7 +15,7 @@ import { dispatchAsTyping } from './typing-rebase';
 function slashLog(...args: unknown[]) {
   const msg = args
     .map((a) => {
-      if (a instanceof Error) return `${a.message}\n${a.stack}`;
+      if (a instanceof Error) return describeError(a);
       if (typeof a === 'string') return a;
       return JSON.stringify(a);
     })
@@ -299,7 +300,7 @@ class SlashMenuPlugin {
         this.hide();
       }
     } catch (e) {
-      slashLog('[SlashMenu] update error:', e);
+      slashLog('[SlashMenu] update error:', describeError(e));
     }
   }
 

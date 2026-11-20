@@ -111,7 +111,7 @@ extension MilkdownEditor.Coordinator {
             "{src: `\(src)`, alt: `\(escapedAlt)`, caption: '', width: null, blockId: '', origin: '\(origin)'})"
         webView?.evaluateJavaScript(script) { _, error in
             if let error {
-                DebugLog.log(.editor, "[MilkdownEditor] insertImage JS error: \(error)")
+                DebugLog.log(.editor, "[MilkdownEditor] insertImage JS error: \(DebugLog.jsErrorSummary(error))")
             }
         }
     }

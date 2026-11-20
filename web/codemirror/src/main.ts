@@ -1,4 +1,5 @@
 /// <reference types="../global" />
+
 import { defaultKeymap, history, redo, undo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
@@ -7,6 +8,7 @@ import { search } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { installEscapeLadder, registerWebPopupOpenCheck, setTestEscapeReportDelayMs } from '../../shared/escape-ladder';
+import { describeError } from '../../shared/log-safe';
 import { dismissMenu as dismissSpellcheckMenu, isMenuOpen as isSpellcheckMenuOpen } from '../../shared/spellcheck-menu';
 import {
   dismissPopover as dismissSpellcheckPopover,
@@ -167,7 +169,7 @@ export function buildExtensions(): Extension[] {
       console.error('[CM Plugin Error]', e);
       (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({
         type: 'plugin-error',
-        message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e),
+        message: describeError(e),
       });
     }),
     history(),

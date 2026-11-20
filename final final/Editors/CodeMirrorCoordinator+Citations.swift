@@ -73,7 +73,7 @@ extension CodeMirrorEditor.Coordinator {
             let script = "window.FinalFinal.citationPickerCallback(JSON.parse(`\(escapedCallback)`), JSON.parse(`\(escapedItems)`))"
             webView.evaluateJavaScript(script) { _, error in
                 if let error {
-                    DebugLog.log(.zotero, "[CodeMirrorEditor] citationPickerCallback error: \(error)")
+                    DebugLog.log(.zotero, "[CodeMirrorEditor] citationPickerCallback error: \(DebugLog.jsErrorSummary(error))")
                 } else {
                     DebugLog.log(.zotero, "[CodeMirrorEditor] citationPickerCallback succeeded")
                 }

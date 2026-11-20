@@ -17,30 +17,7 @@ private let sharedDataStore = WKWebsiteDataStore.default()
 /// native `errorHandler` message handler. Only ever needed for `MilkdownEditor`'s
 /// fresh-view path in `makeNSView` — the preloaded view already has it installed.
 private let errorCaptureScript = WKUserScript(
-    source: """
-        window.onerror = function(msg, url, line, col, error) {
-            window.webkit.messageHandlers.errorHandler.postMessage({
-                type: 'error',
-                message: msg,
-                url: url,
-                line: line,
-                column: col,
-                error: error ? error.toString() : null
-            });
-            return false;
-        };
-        window.addEventListener('unhandledrejection', function(e) {
-            window.webkit.messageHandlers.errorHandler.postMessage({
-                type: 'unhandledrejection',
-                message: 'Unhandled Promise Rejection: ' + e.reason,
-                url: '',
-                line: 0,
-                column: 0,
-                error: e.reason ? e.reason.toString() : null
-            });
-        });
-        console.log('[ErrorHandler] JS error capture installed');
-    """,
+    source: EditorErrorCapture.scriptSource(preloadLabel: nil),
     injectionTime: .atDocumentStart,
     forMainFrameOnly: true
 )

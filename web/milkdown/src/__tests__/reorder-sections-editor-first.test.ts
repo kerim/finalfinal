@@ -686,7 +686,8 @@ describe('reorderSectionsEditorFirst', () => {
     const r = reorderSectionsEditorFirst(OP, 'b', MANAGED, ord('b', 'a', 'c', 'notes'));
 
     expect(r.ok).toBe(false);
-    expect(r.reason).toContain('injected failure after the move');
+    expect(r.reason).toContain(`exception: Error(messageLen=${'injected failure after the move'.length})`); // the kind and the length, never the message (t-c151766b)
+    expect(r.reason).not.toContain('injected failure after the move');
     expect(r.moved).toBe(0);
     expect(
       r.batch.updates.map((u) => u.id),

@@ -573,7 +573,8 @@ describe('the carry is a guard, not a requirement', () => {
       })
     );
 
-    expectPlainSwap(run, 'exception: carry-boom');
+    // The trace line names the kind of error and the length of its message, never the message (t-c151766b).
+    expectPlainSwap(run, `exception: Error(messageLen=${'carry-boom'.length})`);
   });
 
   it('QU19j: steps that do not produce the restored document are not used either', async () => {

@@ -456,7 +456,8 @@ describe('typing across a waiting Cmd-Z: the quick undo', () => {
       try {
         const r = undoSectionDeleteEditorFirst(OP);
         expect(r.ok).toBe(false);
-        expect(r.reason).toMatch(/exception: the replay went wrong/);
+        expect(r.reason).toContain(`exception: Error(messageLen=${'the replay went wrong'.length})`); // never the message (t-c151766b)
+        expect(r.reason).not.toContain('the replay went wrong');
         expect(r.typingReplayed).toBeUndefined();
         expect(view.state.doc.eq(docBefore), 'the live document is back').toBe(true);
         expect(idsInOrder()).toEqual(idsBefore);

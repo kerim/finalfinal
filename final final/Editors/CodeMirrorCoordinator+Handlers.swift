@@ -275,20 +275,9 @@ extension CodeMirrorEditor.Coordinator {
             // switch's flip; the line above is written before the page has the text).
             DebugLog.log(.sync, "[CodeMirrorEditor] text in place (len=\(content.count))")
             if let error {
-                let nsError = error as NSError
-                DebugLog.log(.editor, "[CodeMirrorEditor] Initialize error: \(nsError.localizedDescription)")
-                if let message = nsError.userInfo["WKJavaScriptExceptionMessage"] {
-                    DebugLog.log(.editor, "[CodeMirrorEditor] JS Exception: \(message)")
-                }
-                if let line = nsError.userInfo["WKJavaScriptExceptionLineNumber"] {
-                    DebugLog.log(.editor, "[CodeMirrorEditor] JS Line: \(line)")
-                }
-                if let column = nsError.userInfo["WKJavaScriptExceptionColumnNumber"] {
-                    DebugLog.log(.editor, "[CodeMirrorEditor] JS Column: \(column)")
-                }
-                if let sourceURL = nsError.userInfo["WKJavaScriptExceptionSourceURL"] {
-                    DebugLog.log(.editor, "[CodeMirrorEditor] JS Source: \(sourceURL)")
-                }
+                // The exception's message is not logged (it can quote document text); `jsErrorSummary` gives the code, the line and
+                // column, and the message's length (t-c151766b).
+                DebugLog.log(.editor, "[CodeMirrorEditor] Initialize error: \(DebugLog.jsErrorSummary(error))")
                 // Reset so updateNSView can retry content push
                 self?.lastPushedContent = ""
             }
@@ -459,7 +448,7 @@ extension CodeMirrorEditor.Coordinator {
             "window.FinalFinal.setTypewriterConfig({enabled: \(enabled), lineOffset: \(lineOffset)})"
         ) { _, error in
             if let error {
-                DebugLog.log(.editor, "[CodeMirrorEditor] setTypewriterConfig JS error: \(error)")
+                DebugLog.log(.editor, "[CodeMirrorEditor] setTypewriterConfig JS error: \(DebugLog.jsErrorSummary(error))")
             }
         }
         return true
@@ -741,7 +730,7 @@ extension CodeMirrorEditor.Coordinator {
         // via the footnoteInserted message handler — no need to post from completion handler
         webView.evaluateJavaScript("window.FinalFinal.insertFootnote()") { _, error in
             if let error {
-                DebugLog.log(.editor, "[FootnoteSyncService] insertFootnote evaluateJavaScript error: \(error)")
+                DebugLog.log(.editor, "[FootnoteSyncService] insertFootnote evaluateJavaScript error: \(DebugLog.jsErrorSummary(error))")
             }
         }
     }

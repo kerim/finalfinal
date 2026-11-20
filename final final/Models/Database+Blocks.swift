@@ -446,8 +446,7 @@ extension ProjectDatabase {
         }
     }
 
-    /// Detects a paragraph → heading/section-break/horizontal-rule transition (a rule row still holding a rule stays one) and applies it.
-    /// Returns true if applied.
+    /// Detects a paragraph → heading/section-break/horizontal-rule transition and applies it. Returns true if applied.
     private func applyDetectedTypeFromContent(block: inout Block, trimmed: String, update: BlockUpdate) -> Bool {
         if let match = trimmed.range(of: "^(#{1,6})\\s+", options: .regularExpression),
            !MarkdownUtils.isGhostImageMarkdown(String(trimmed[match.upperBound...])) {
@@ -484,7 +483,7 @@ extension ProjectDatabase {
             block.recalculateWordCount()
             logWordCountChange(block: block, oldWordCount: oldWC, tag: "→sectionBreak")
             return true
-        } else if block.blockType == .paragraph || block.blockType == .horizontalRule,
+        } else if block.blockType == .paragraph,
                   trimmed.range(of: "^[-*_]{3,}$", options: .regularExpression) != nil {
             // paragraph → horizontal_rule in-place conversion (typing "---"
             // character-by-character into an EXISTING paragraph reaches here as
@@ -495,9 +494,8 @@ extension ProjectDatabase {
             // markdownFragment '---' and the next sync minted a duplicate hr insert.
             //
             // Scope:
-            // - Paragraph (or an existing rule row, which stays one; see the Markdown
-            //   bullet below) only, by construction (the `block.blockType` guard
-            //   above): a code_block's markdownFragment is always fence-wrapped
+            // - Paragraph-only by construction (the `block.blockType == .paragraph`
+            //   guard above): a code_block's markdownFragment is always fence-wrapped
             //   ("```lang\n…\n```", see nodeToMarkdownFragment in
             //   block-sync-plugin.ts) so it could never trim down to bare dashes
             //   even without this guard — the explicit check is defensive
@@ -520,12 +518,10 @@ extension ProjectDatabase {
             //   paragraphs by footnote slot, with no type check), and the parse types
             //   a lone all-dashes line a rule (BlockParser+Classification.swift), so
             //   that line ordinarily arrives as a delete plus an insert, not as this
-            //   update. The exception is a rule row edited into another rule line
-            //   ("---" into "-----", "***" or "___", or back): both lines are rules, so
-            //   they pair as an update of the existing row. The guard above takes a row
-            //   that is already a rule, so it stays a rule (no text, no words) and is not
-            //   handed to applyTypeReversionIfNoLongerMatches, which would retype it a
-            //   paragraph (t-fd0d907e). Front matter made only
+            //   update. Markdown mode reaches this branch when a stored paragraph row
+            //   is still recorded as a rule in the writer's baseline (t-fd0d907e:
+            //   editing an existing rule's dash count leaves the row a paragraph);
+            //   the row then ends up a rule, as the parse says. Front matter made only
             //   of `key: value` lines ("---", "key: value", "---") is one multi-line
             //   paragraph and does not match the anchored pattern, so its row keeps
             //   its text and type. Front matter with list values is split by the
@@ -661,9 +657,8 @@ extension ProjectDatabase {
 
     /// Paragraph ↔ horizontal-rule conversion plus image-meta re-derivation, shared by the
     /// merge/defensive update paths (their bodies were textually identical before this split).
-    /// A rule row whose fragment is still a rule stays one (t-fd0d907e, as in `applyDetectedTypeFromContent`).
     private func applyHorizontalRuleToggleAndImageMeta(block: inout Block, trimmed: String) {
-        if block.blockType == .paragraph || block.blockType == .horizontalRule,
+        if block.blockType == .paragraph,
            trimmed.range(of: "^[-*_]{3,}$", options: .regularExpression) != nil {
             block.blockType = .horizontalRule
             block.headingLevel = nil

@@ -59,6 +59,7 @@ import {
   type StepMap,
   Transform,
 } from '@milkdown/kit/prose/transform';
+import { describeError } from '../../shared/log-safe';
 import { getAllBlockIds, getAllBlockTypes, pointPluginStateAtLiveIds, restoreBlockIdMaps } from './block-id-plugin';
 import { setSyncPaused } from './block-sync-plugin';
 import { isRealUserEditTransaction } from './undo-coordinator';
@@ -842,7 +843,7 @@ export function rebaseTypingSteps(args: RebaseArgs): RebaseOutcome {
       try {
         transform.insert(ghost.gap, paragraph);
       } catch (error) {
-        return failed(`no paragraph fits at the gap of a removed block: ${String(error).slice(0, 120)}`);
+        return failed(`no paragraph fits at the gap of a removed block: ${describeError(error)}`);
       }
     }
     const ghostTag = steps[0].tag;
@@ -1047,6 +1048,6 @@ export function buildReplayDryRun(targetState: EditorState, args: ReplayArgs): R
       rebased: outcome.steps,
     };
   } catch (error) {
-    return refused(`exception: ${error instanceof Error ? error.message : String(error)}`.slice(0, 200));
+    return refused(`exception: ${describeError(error)}`.slice(0, 200));
   }
 }

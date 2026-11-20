@@ -1,0 +1,14 @@
+[
+  { "input": "new Error('abcde')", "expected": "Error(messageLen=5)" },
+  { "input": "new TypeError('abc')", "expected": "TypeError(messageLen=3)" },
+  { "input": "new RangeError('Invalid content for node paragraph: <paragraph(\"SECRET-DOC-TEXT-123\")>')", "expected": "RangeError(messageLen=70)" },
+  { "input": "'twelve chars'", "expected": "string(len=12)" },
+  { "input": "null", "expected": "null" },
+  { "input": "undefined", "expected": "undefined" },
+  { "input": "({ a: 1 })", "expected": "object" },
+  { "input": "({})", "expected": "object" },
+  { "input": "42", "expected": "number" },
+  { "input": "({ name: 'bad name!', message: 'xy' })", "expected": "Error(messageLen=2)" },
+  { "input": "({ name: 'Odd' })", "expected": "Odd(messageLen=0)" },
+  { "input": "({ message: 'only a message' })", "expected": "Error(messageLen=14)" }
+]

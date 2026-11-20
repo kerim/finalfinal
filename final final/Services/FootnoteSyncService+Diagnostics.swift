@@ -32,8 +32,8 @@ enum FootnoteDiag {
         DebugLog.log(.footnotes, "[FN-DIAG] t=\(nowMs()) \(event())")
     }
 
-    /// "2[1,2]": count and labels (digits only).
-    static func labels(_ refs: [String]) -> String { "\(refs.count)[" + refs.joined(separator: ",") + "]" }
+    /// "2[1,2]": count and labels (digits as they are; a label the writer chose appears as `custom(len=<n>)`, `DebugLog.footnoteLabel`).
+    static func labels(_ refs: [String]) -> String { "\(refs.count)[" + refs.map { DebugLog.footnoteLabel($0) }.joined(separator: ",") + "]" }
 
     /// Milliseconds from now until `deadline` (negative once it has passed); 0 when there is none.
     static func msUntil(_ deadline: ContinuousClock.Instant?) -> Int {

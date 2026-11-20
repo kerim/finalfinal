@@ -135,30 +135,7 @@ struct CodeMirrorEditor: NSViewRepresentable {
 
         // === Error handler script to capture JS errors ===
         let errorScript = WKUserScript(
-            source: """
-                window.onerror = function(msg, url, line, col, error) {
-                    window.webkit.messageHandlers.errorHandler.postMessage({
-                        type: 'error',
-                        message: msg,
-                        url: url,
-                        line: line,
-                        column: col,
-                        error: error ? error.toString() : null
-                    });
-                    return false;
-                };
-                window.addEventListener('unhandledrejection', function(e) {
-                    window.webkit.messageHandlers.errorHandler.postMessage({
-                        type: 'unhandledrejection',
-                        message: 'Unhandled Promise Rejection: ' + e.reason,
-                        url: '',
-                        line: 0,
-                        column: 0,
-                        error: e.reason ? e.reason.toString() : null
-                    });
-                });
-                console.log('[ErrorHandler] JS error capture installed');
-            """,
+            source: EditorErrorCapture.scriptSource(preloadLabel: nil),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )

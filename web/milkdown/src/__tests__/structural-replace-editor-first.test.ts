@@ -604,7 +604,8 @@ describe('replaceRangeEditorFirst: a payload the editor cannot take is refused (
     const r = replaceRangeEditorFirst(OP, { ...whole(), managedBlockIds: ['w2'] });
 
     expect(r.ok).toBe(false);
-    expect(r.reason).toContain('injected failure after the replace');
+    expect(r.reason).toContain(`exception: Error(messageLen=${'injected failure after the replace'.length})`); // the kind and the length, never the message (t-c151766b)
+    expect(r.reason).not.toContain('injected failure after the replace');
     expect(r.batch.updates.map((u) => u.id)).toEqual(['pb']);
     expect(view.state.doc.eq(docBefore)).toBe(true);
     expect(idsInOrder()).toEqual(DOC.map((s) => s.name));

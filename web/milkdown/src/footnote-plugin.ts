@@ -12,6 +12,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { $node, $prose, $remark, $view } from '@milkdown/kit/utils';
 import type { Root } from 'mdast';
 import { visit } from 'unist-util-visit';
+import { describeError, describeLabel } from '../../shared/log-safe';
 import { getAllBlockIds } from './block-id-plugin';
 import { getDocumentFootnoteCount, getEditorInstance, getIsZoomMode, setZoomFootnoteState } from './editor-state';
 import { dispatchDerivedCorrection } from './redo-branch';
@@ -715,17 +716,17 @@ export function insertFootnoteWithDelete(
  * create TextSelection after prefix, scrollIntoView, focus.
  */
 export function scrollToFootnoteDefinition(label: string): void {
-  syncLog('Footnote:scroll', `entry label=${label}`);
+  syncLog('Footnote:scroll', `entry label=${describeLabel(label)}`);
 
   const editorInstance = getEditorInstance();
   if (!editorInstance) {
-    syncLog('Footnote:scroll', `label=${label} path=NOT_FOUND reason=no-editor-instance`);
+    syncLog('Footnote:scroll', `label=${describeLabel(label)} path=NOT_FOUND reason=no-editor-instance`);
     return;
   }
 
   const view = editorInstance.ctx.get(editorViewCtx);
   if (!view) {
-    syncLog('Footnote:scroll', `label=${label} path=NOT_FOUND reason=no-view`);
+    syncLog('Footnote:scroll', `label=${describeLabel(label)} path=NOT_FOUND reason=no-view`);
     return;
   }
 
@@ -756,7 +757,7 @@ export function scrollToFootnoteDefinition(label: string): void {
   }
 
   if (targetPos === -1) {
-    syncLog('Footnote:scroll', `label=${label} path=NOT_FOUND targetPos=-1 docSize=${docSize}`);
+    syncLog('Footnote:scroll', `label=${describeLabel(label)} path=NOT_FOUND targetPos=-1 docSize=${docSize}`);
   }
 
   if (targetPos !== -1) {
@@ -781,7 +782,7 @@ export function scrollToFootnoteDefinition(label: string): void {
       }
       syncLog(
         'Footnote:scroll',
-        `label=${label} path=${usedTextFallback ? 'textFallback' : 'node'} targetPos=${targetPos} ` +
+        `label=${describeLabel(label)} path=${usedTextFallback ? 'textFallback' : 'node'} targetPos=${targetPos} ` +
           `cursorPos=${cursorPos} parentStart=${parentStart} parentEnd=${parentEnd} docSize=${docSize}`
       );
       const sel = TextSelection.create(view.state.doc, cursorPos);
@@ -808,8 +809,7 @@ export function scrollToFootnoteDefinition(label: string): void {
     } catch (e) {
       syncLog(
         'Footnote:scroll',
-        `label=${label} path=${usedTextFallback ? 'textFallback' : 'node'} EXCEPTION targetPos=${targetPos} ` +
-          `${e instanceof Error ? e.message : String(e)}`
+        `label=${describeLabel(label)} path=${usedTextFallback ? 'textFallback' : 'node'} EXCEPTION targetPos=${targetPos} ${describeError(e)}`
       );
     }
   }
@@ -837,7 +837,7 @@ export function scrollToFootnoteDefinition(label: string): void {
  * `setContentWithBlockIds`'s restoration left it at.
  */
 export function focusFootnoteDefinition(label: string, blockId?: string): void {
-  syncLog('Footnote:scroll', `entry(focus) label=${label} blockId=${blockId ?? 'none'}`);
+  syncLog('Footnote:scroll', `entry(focus) label=${describeLabel(label)} blockId=${blockId ?? 'none'}`);
 
   if (blockId) {
     const editorInstance = getEditorInstance();
@@ -862,7 +862,7 @@ export function focusFootnoteDefinition(label: string, blockId?: string): void {
             const cursorPos = Math.min(parentStart + 2, parentEnd);
             syncLog(
               'Footnote:scroll',
-              `label=${label} path=blockId blockId=${blockId} blockPos=${blockPos} ` +
+              `label=${describeLabel(label)} path=blockId blockId=${blockId} blockPos=${blockPos} ` +
                 `cursorPos=${cursorPos} parentStart=${parentStart} parentEnd=${parentEnd} docSize=${docSize}`
             );
             const sel = TextSelection.create(view.state.doc, cursorPos);
@@ -890,23 +890,25 @@ export function focusFootnoteDefinition(label: string, blockId?: string): void {
           }
           syncLog(
             'Footnote:scroll',
-            `label=${label} path=blockId-miss blockId=${blockId} blockPos=${blockPos} reason=not-a-textblock`
+            `label=${describeLabel(label)} path=blockId-miss blockId=${blockId} blockPos=${blockPos} reason=not-a-textblock`
           );
         } catch (e) {
           syncLog(
             'Footnote:scroll',
-            `label=${label} path=blockId-miss blockId=${blockId} EXCEPTION ` +
-              `${e instanceof Error ? e.message : String(e)}`
+            `label=${describeLabel(label)} path=blockId-miss blockId=${blockId} EXCEPTION ${describeError(e)}`
           );
         }
       } else {
         syncLog(
           'Footnote:scroll',
-          `label=${label} path=blockId-miss blockId=${blockId} reason=not-in-block-id-map mapSize=${blockIds.size}`
+          `label=${describeLabel(label)} path=blockId-miss blockId=${blockId} reason=not-in-block-id-map mapSize=${blockIds.size}`
         );
       }
     } else {
-      syncLog('Footnote:scroll', `label=${label} path=blockId-miss blockId=${blockId} reason=no-editor-or-view`);
+      syncLog(
+        'Footnote:scroll',
+        `label=${describeLabel(label)} path=blockId-miss blockId=${blockId} reason=no-editor-or-view`
+      );
     }
   }
 

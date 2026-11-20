@@ -23,6 +23,7 @@
 
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, type Transaction } from '@codemirror/state';
+import { describeError } from '../../shared/log-safe';
 import { getEditorView } from './editor-state';
 import { computeMinimalChanges } from './text-diff';
 import { holdTypingPushes, releaseTypingPushes } from './typing-push-hold';
@@ -139,7 +140,7 @@ export function applySwitchCarry(options: SwitchCarryOptions): SwitchCarryResult
     return { ok: true, spans: specs.length, mappedOverLocalTyping: typedHere, raw: view.state.doc.toString() };
   } catch (error) {
     applying = false;
-    return { ok: false, reason: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) };
+    return { ok: false, reason: describeError(error) };
   }
 }
 

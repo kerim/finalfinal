@@ -54,6 +54,7 @@
 
 import { editorViewCtx } from '@milkdown/kit/core';
 import type { EditorState } from '@milkdown/kit/prose/state';
+import { describeError } from '../../shared/log-safe';
 import { type DeleteSectionResult, leaderLevel, removeSectionInEditor } from './api-section-delete';
 import { getAllBlockIds, getAllBlockTypes, restoreBlockIdMaps } from './block-id-plugin';
 import {
@@ -411,7 +412,7 @@ export function undoSectionDeleteEditorFirst(opId: string): QuickUndoResult {
       ...(typingReplayed ? { typingReplayed: true } : {}),
     };
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
+    const message = describeError(e);
     return refuse(`exception: ${message}`);
   } finally {
     if (!completed) {
@@ -422,7 +423,7 @@ export function undoSectionDeleteEditorFirst(opId: string): QuickUndoResult {
           restoreBlockIdMaps(idsBefore, typesBefore);
           resetAndSnapshot(view.state.doc);
         } catch (e) {
-          trace(`quick-undo opId=${shortId} could not put the live state back: ${String(e).slice(0, 200)}`);
+          trace(`quick-undo opId=${shortId} could not put the live state back: ${describeError(e)}`);
         }
       }
       if (paused) setSyncPaused(false);
@@ -456,7 +457,7 @@ export function resumeSyncAfterQuickUndo(): QuickResumeResult {
     setSyncPaused(false);
     pausedEdits = detectEditsSinceSnapshot(view.state.doc);
   } catch (e) {
-    reason = `exception: ${e instanceof Error ? e.message : String(e)}`;
+    reason = `exception: ${describeError(e)}`;
   }
   scheduleContentChanged();
   const ms = performance.now() - start;
@@ -586,7 +587,7 @@ export function putBackAfterQuickRedo(opId: string, label: string, typingEndedIt
     }
     trace(`${label} opId=${shortId} redoPutBack=${outcome.events}`);
   } catch (e) {
-    trace(`${label} opId=${shortId} redo put-back skipped: exception: ${String(e).slice(0, 200)}`);
+    trace(`${label} opId=${shortId} redo put-back skipped: exception: ${describeError(e)}`);
   }
 }
 

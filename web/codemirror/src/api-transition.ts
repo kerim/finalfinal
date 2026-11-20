@@ -26,6 +26,7 @@
 
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, Text, type Transaction } from '@codemirror/state';
+import { describeError } from '../../shared/log-safe';
 import { setContent } from './api';
 import { getEditorView } from './editor-state';
 import { holdTypingPushes, releaseTypingPushes } from './typing-push-hold';
@@ -260,7 +261,7 @@ export function planCarry(
     }
     return { ok: true, changes: composed, replayed, expected, outside, selection };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: describeError(error) };
   }
 }
 

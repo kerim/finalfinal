@@ -328,7 +328,8 @@ describe('swapTransition refusals (the catch-up path)', () => {
       const result = swapTransition(token, zoomedTwo());
       expect(result.ok).toBe(false);
       if (result.ok) return;
-      expect(result.reason).toContain('a plugin failed after the replace');
+      expect(result.reason).toContain(`exception: Error(messageLen=${'a plugin failed after the replace'.length})`); // the kind and the length, never the message (t-c151766b)
+      expect(result.reason).not.toContain('a plugin failed after the replace');
       expect(view.state.doc.eq(before)).toBe(true);
       expect(idsInOrder()).toEqual(['h1', 'p1', 'h2', 'p2']);
       expect(result.batch.updates.map((update) => update.id).sort()).toEqual(['p1', 'p2']);

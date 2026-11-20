@@ -90,6 +90,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, Text, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import {
   ATX_HEADING,
   type DocumentScan,
@@ -447,7 +448,7 @@ function runReorder(view: EditorView, request: MarkdownReorderRequest): Markdown
   try {
     plan = planReorder(doc, view.state.selection, request);
   } catch (error) {
-    trace(`markdown-reorder plan threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-reorder plan threw: ${describeError(error)}`);
     return { ok: false, reason: 'badRequest', detail: 'planThrew' };
   }
   if (!plan.ok) return plan.failure;
@@ -461,7 +462,7 @@ function runReorder(view: EditorView, request: MarkdownReorderRequest): Markdown
       installState(view, trimmed.state, { label: 'drag-trim', keepScroll: true });
       trace(`markdown-reorder redo list trimmed dropped=${trimmed.dropped}`);
     } catch (error) {
-      trace(`markdown-reorder redo trim threw: ${error instanceof Error ? error.message : String(error)}`);
+      trace(`markdown-reorder redo trim threw: ${describeError(error)}`);
     }
   }
 
@@ -494,7 +495,7 @@ function runReorder(view: EditorView, request: MarkdownReorderRequest): Markdown
   } catch (error) {
     if (existing) setRegistryEntry(request.opId, { ...existing, midOp: false });
     else deleteRegistryEntry(request.opId);
-    trace(`markdown-reorder dispatch threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-reorder dispatch threw: ${describeError(error)}`);
     return { ok: false, reason: 'dispatchThrew' };
   } finally {
     const entry = registry.get(request.opId);

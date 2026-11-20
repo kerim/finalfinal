@@ -13,6 +13,7 @@ import {
   isInTable,
   selectedRect,
 } from 'prosemirror-tables';
+import { describeError } from '../../shared/log-safe';
 
 const tableToolbarKey = new PluginKey('table-toolbar');
 
@@ -217,9 +218,7 @@ export const tableToolsPlugin = $prose(() => {
         );
         log(`  cmd returned ${result}, dispatched=${dispatched}`);
       } catch (e) {
-        const err = e as Error;
-        log(`  cmd THREW: ${err?.name}: ${err?.message}`);
-        log(`  stack: ${err?.stack?.split('\n').slice(0, 5).join(' | ')}`);
+        log(`  cmd THREW: ${describeError(e)}`);
       }
       currentView.focus();
     });

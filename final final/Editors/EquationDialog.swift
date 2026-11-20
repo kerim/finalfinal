@@ -143,7 +143,7 @@ enum EquationDialog {
             let js = "window.FinalFinal.insertEquation(\(jsonString), \(isDisplay ? "true" : "false"))"
             webView?.evaluateJavaScript(js) { _, error in
                 if let error {
-                    DebugLog.log(.editor, "[\(logLabel)] insertEquation JS error: \(error)")
+                    DebugLog.log(.editor, "[\(logLabel)] insertEquation JS error: \(DebugLog.jsErrorSummary(error))")
                 }
             }
         }

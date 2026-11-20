@@ -181,7 +181,7 @@ final class FindBarState {
 
         webView.evaluateJavaScript(script) { [weak self] result, error in
             if let error = error {
-                DebugLog.log(.editor, "[FindBarState] find error: \(error)")
+                DebugLog.log(.editor, "[FindBarState] find error: \(DebugLog.jsErrorSummary(error))")
                 return
             }
 
@@ -211,7 +211,7 @@ final class FindBarState {
 
         webView.evaluateJavaScript(script) { [weak self] result, error in
             if let error = error {
-                DebugLog.log(.editor, "[FindBarState] findNext error: \(error)")
+                DebugLog.log(.editor, "[FindBarState] findNext error: \(DebugLog.jsErrorSummary(error))")
                 return
             }
 
@@ -241,7 +241,7 @@ final class FindBarState {
 
         webView.evaluateJavaScript(script) { [weak self] result, error in
             if let error = error {
-                DebugLog.log(.editor, "[FindBarState] findPrevious error: \(error)")
+                DebugLog.log(.editor, "[FindBarState] findPrevious error: \(DebugLog.jsErrorSummary(error))")
                 return
             }
 
@@ -292,7 +292,7 @@ final class FindBarState {
 
             webView.evaluateJavaScript(script) { [weak self] result, error in
                 if let error = error {
-                    DebugLog.log(.editor, "[FindBarState] replaceCurrent error: \(error)")
+                    DebugLog.log(.editor, "[FindBarState] replaceCurrent error: \(DebugLog.jsErrorSummary(error))")
                     return
                 }
 

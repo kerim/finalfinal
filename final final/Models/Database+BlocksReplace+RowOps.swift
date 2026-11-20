@@ -318,7 +318,7 @@ extension ProjectDatabase {
                 // copy-paste slip) — the first occurrence above already claimed this label
                 // (merged or inserted); drop this one rather than producing a second DB row
                 // with the same footnote label.
-                DebugLog.log(.data, "[replaceBlocksInRange] Skipping duplicate notes label in batch: \(label)")
+                DebugLog.log(.data, "[replaceBlocksInRange] Skipping duplicate notes label in batch: \(DebugLog.footnoteLabel(label))")
                 return true
             }
             notesState.claimedNotesLabels.insert(label)

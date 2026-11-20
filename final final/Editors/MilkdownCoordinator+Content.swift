@@ -176,7 +176,7 @@ extension MilkdownEditor.Coordinator {
         // via the footnoteInserted message handler — no need to post from completion handler
         webView.evaluateJavaScript("window.FinalFinal.insertFootnote()") { _, error in
             if let error {
-                DebugLog.log(.editor, "[FootnoteSyncService] insertFootnote evaluateJavaScript error: \(error)")
+                DebugLog.log(.editor, "[FootnoteSyncService] insertFootnote evaluateJavaScript error: \(DebugLog.jsErrorSummary(error))")
             }
         }
     }
@@ -513,7 +513,7 @@ extension MilkdownEditor.Coordinator {
             "window.FinalFinal.setTypewriterConfig({enabled: \(enabled), lineOffset: \(lineOffset)})"
         ) { _, error in
             if let error {
-                DebugLog.log(.editor, "[MilkdownEditor] setTypewriterConfig JS error: \(error)")
+                DebugLog.log(.editor, "[MilkdownEditor] setTypewriterConfig JS error: \(DebugLog.jsErrorSummary(error))")
             }
         }
         return true

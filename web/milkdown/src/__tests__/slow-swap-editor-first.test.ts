@@ -654,9 +654,11 @@ describe('R2b: typing just before the click, in a region the saved-copy comparis
       payload: managedPayload,
       // F13 (round 5): the press carries the user's typing (the late bibliography edit), so the page refuses with the notice
       // (`docChanged`) instead of `exception: ...`, which would make Swift run the old restore body and drop the typing. The exception
-      // text is in the trace line only.
+      // kind is in the trace line only.
       reason: (r) => r === 'docChanged',
-      trace: / ok=false reason=docChanged detail=exception: injected failure after the swap$/,
+      trace: new RegExp(
+        ` ok=false reason=docChanged detail=exception: Error\\(messageLen=${'injected failure after the swap'.length}\\)$`
+      ), // the kind and the length, never the message (t-c151766b)
     },
   ];
 

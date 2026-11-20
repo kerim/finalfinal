@@ -398,7 +398,11 @@ describe('typing across a waiting Cmd-Z: the slow route', () => {
         // F13: `exception: ...` would make Swift run the old restore body, which silently drops the typing. The press is refused with
         // the notice instead; the exception text is in the trace line only.
         expect(r.reason).toBe('docChanged');
-        expect(swapTraceLines(posted).pop()).toMatch(/reason=docChanged detail=exception: the replay went wrong/);
+        const lastTrace = swapTraceLines(posted).pop() ?? '';
+        expect(lastTrace).toContain(
+          `reason=docChanged detail=exception: Error(messageLen=${'the replay went wrong'.length})`
+        ); // never the message (t-c151766b)
+        expect(lastTrace).not.toContain('the replay went wrong');
         expect(r.typingReplayed).toBeUndefined();
         expect(view.state.doc.eq(docBefore), 'the live document is back').toBe(true);
         expect(idsInOrder()).toEqual(idsBefore);

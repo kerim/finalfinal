@@ -85,6 +85,7 @@ import { historyField, isolateHistory, redoDepth } from '@codemirror/commands';
 import { getSearchQuery, type SearchQuery, setSearchQuery } from '@codemirror/search';
 import { ChangeSet, type EditorSelection, type EditorState, type Text, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import type { MarkdownReorderRequest } from './api-structural-markdown-reorder';
 import { getEditorExtensions, getEditorView } from './editor-state';
 import { readImageMeta, setImageMeta } from './image-preview-plugin';
@@ -718,7 +719,7 @@ function runDelete(
   try {
     plan = planDelete(doc, request);
   } catch (error) {
-    trace(`markdown-delete plan threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-delete plan threw: ${describeError(error)}`);
     return { ok: false, reason: 'badRequest', detail: 'planThrew' };
   }
   if (!plan.ok) return plan.failure;
@@ -739,7 +740,7 @@ function runDelete(
       installState(view, trimmed.state, { label: 'delete-trim', keepScroll: true });
       trace(`markdown-delete redo list trimmed dropped=${trimmed.dropped}`);
     } catch (error) {
-      trace(`markdown-delete redo trim threw: ${error instanceof Error ? error.message : String(error)}`);
+      trace(`markdown-delete redo trim threw: ${describeError(error)}`);
     }
   }
 
@@ -772,7 +773,7 @@ function runDelete(
   } catch (error) {
     if (existing) setRegistryEntry(request.opId, { ...existing, midOp: false });
     else deleteRegistryEntry(request.opId);
-    trace(`markdown-delete dispatch threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-delete dispatch threw: ${describeError(error)}`);
     return { ok: false, reason: 'dispatchThrew' };
   } finally {
     const entry = registry.get(request.opId);
@@ -907,9 +908,7 @@ export function installState(view: EditorView, state: EditorState, options: Inst
     try {
       scroll = view.scrollSnapshot();
     } catch (error) {
-      trace(
-        `markdown-install[${label}] scroll snapshot threw: ${error instanceof Error ? error.message : String(error)}`
-      );
+      trace(`markdown-install[${label}] scroll snapshot threw: ${describeError(error)}`);
     }
   }
 
@@ -920,9 +919,7 @@ export function installState(view: EditorView, state: EditorState, options: Inst
     try {
       item.reapply(view, value);
     } catch (error) {
-      trace(
-        `markdown-install[${label}] re-apply ${item.name} threw: ${error instanceof Error ? error.message : String(error)}`
-      );
+      trace(`markdown-install[${label}] re-apply ${item.name} threw: ${describeError(error)}`);
     }
   }
   try {
@@ -930,7 +927,7 @@ export function installState(view: EditorView, state: EditorState, options: Inst
       effects: scroll ?? EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 50 }),
     });
   } catch (error) {
-    trace(`markdown-install[${label}] scroll threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-install[${label}] scroll threw: ${describeError(error)}`);
   }
 }
 
@@ -1022,7 +1019,7 @@ function putBackSetAsideRedo(view: EditorView, opId: string, depthBeforeRedo: nu
       `markdown-swap redo put-back events=${back.events} dropped=${back.dropped} ms=${Math.round(performance.now() - started)}`
     );
   } catch (error) {
-    trace(`markdown-swap redo put-back threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-swap redo put-back threw: ${describeError(error)}`);
   }
 }
 
@@ -1207,7 +1204,7 @@ export function markdownStructuralSwap(
     putBackSetAsideRedo(view, opId, depthBeforeRedo);
     return redone;
   } catch (error) {
-    trace(`markdown-swap ${direction} threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-swap ${direction} threw: ${describeError(error)}`);
     return { ok: false, reason: 'swapThrew' };
   } finally {
     const current = registry.get(opId);

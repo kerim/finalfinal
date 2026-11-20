@@ -25,8 +25,7 @@
 //       `planMismatch`, `managedMoved`, a second mismatch, a JavaScript error: nil (the old body runs; a refusal changed nothing; the
 //       page's live text is adopted into the content record first, because the old body flushes the record, which lags the page);
 //    9. the reply turn, one synchronous stretch after the writer's last write is awaited: the typing batch up to the click
-//       (`prepareStructuralClick`, never a whole-document write; it saves that typing only when it returns `.started`, see
-//       `markdownReorderReplyTurn`), `noteQueuedStructuralJob`, `adoptMarkdownPageText(postRaw)` (O11), the sidebar overlay
+//       (`prepareStructuralClick`), `noteQueuedStructuralJob`, `adoptMarkdownPageText(postRaw)` (O11), the sidebar overlay
 //       (`showReorderInSidebar`, with the page's `skippedIds`), the step-8 gate, the job (`startEditorFirstReorderJob`). ONLY when the
 //       job reserved its place is the hold handed to `startMarkdownHoldContinuation`, in the same synchronous turn (O21); otherwise
 //       the gate is finished and the `defer` releases the hold (A3 c);
@@ -240,12 +239,6 @@ extension StructuralUndoController {
     /// at once) and the job through `startEditorFirstReorderJob`. Once the starter has returned true the hold is HANDED OFF in the same
     /// synchronous turn (O21): a continuation Task takes it and releases it in its own `defer`. When the job did not reserve its place
     /// there is no continuation: the gate is finished and the click's `defer` releases the hold (A3 c).
-    ///
-    /// THE TYPING BATCH IS NOT ALWAYS SAVED BEFORE THE CLICK. `prepareStructuralClick` reserves it only when it returns `.started`. With
-    /// `.skippedOpenFence` (the text ends inside a code fence with no closing line), `.refused`, `.unreadable` or `.noWriter` it reserves
-    /// nothing, and the typing is not in the rows when the reorder's job runs. This turn does not inspect that answer, on purpose: nothing
-    /// is lost, because the typing is still in the page text (the page moved it with the section), and step 8's flush writes the live text
-    /// after the job. That flush is skipped too while the text still ends inside the open fence; the next save then writes it.
     private func markdownReorderReplyTurn( // swiftlint:disable:this function_parameter_count
         _ click: MarkdownReorderClick, skippedIds: Set<String>, preRaw: String, postRaw: String, context: MarkdownJobContext,
         hold: MarkdownStructuralHold, run: inout MarkdownDeleteRun

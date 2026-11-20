@@ -98,6 +98,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, type Text, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import {
   installState,
   leaderMismatchDetail,
@@ -305,7 +306,7 @@ function runRestore(view: EditorView, request: MarkdownRestoreRequest): Markdown
   try {
     plan = planRestore(view.state.doc, request);
   } catch (error) {
-    trace(`markdown-restore plan threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-restore plan threw: ${describeError(error)}`);
     return { ok: false, reason: 'badRequest', detail: 'planThrew' };
   }
   if (!plan.ok) return plan.failure;
@@ -320,7 +321,7 @@ function runRestore(view: EditorView, request: MarkdownRestoreRequest): Markdown
       installState(view, trimmed.state, { label: 'restore-trim', keepScroll: true });
       trace(`markdown-restore redo list trimmed dropped=${trimmed.dropped}`);
     } catch (error) {
-      trace(`markdown-restore redo trim threw: ${error instanceof Error ? error.message : String(error)}`);
+      trace(`markdown-restore redo trim threw: ${describeError(error)}`);
     }
   }
 
@@ -364,7 +365,7 @@ function runRestore(view: EditorView, request: MarkdownRestoreRequest): Markdown
   } catch (error) {
     if (existing) setRegistryEntry(request.opId, { ...existing, midOp: false });
     else deleteRegistryEntry(request.opId);
-    trace(`markdown-restore dispatch threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-restore dispatch threw: ${describeError(error)}`);
     return { ok: false, reason: 'dispatchThrew' };
   } finally {
     const entry = registry.get(request.opId);

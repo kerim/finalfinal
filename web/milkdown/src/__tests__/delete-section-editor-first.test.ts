@@ -730,7 +730,8 @@ describe('W10 failureAfterDispatchRestoresSection', () => {
     const result = deleteSectionEditorFirst(OP_ID, idOf.get('b') as string, []);
 
     expect(result.ok).toBe(false);
-    expect(result.reason).toContain('injected failure after the removal');
+    expect(result.reason).toContain(`exception: Error(messageLen=${'injected failure after the removal'.length})`); // the kind and the length, never the message (t-c151766b)
+    expect(result.reason).not.toContain('injected failure after the removal');
     // The batch is returned although the call failed: the typed edit was consumed and Swift must still apply it.
     expect(result.batch.updates.map((u) => u.textContent).join('|')).toContain('TYPED-W10');
     // The section is on screen again, exactly as it was (with the typed word), ids included.

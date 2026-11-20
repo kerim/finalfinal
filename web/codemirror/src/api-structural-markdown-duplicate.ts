@@ -82,6 +82,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, type Text, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import {
   ATX_HEADING,
   leaderMismatchDetail,
@@ -250,7 +251,7 @@ function runDuplicate(view: EditorView, request: MarkdownDuplicateRequest): Mark
   try {
     plan = planDuplicate(doc, request);
   } catch (error) {
-    trace(`markdown-duplicate plan threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-duplicate plan threw: ${describeError(error)}`);
     return { ok: false, reason: 'badRequest', detail: 'planThrew' };
   }
   if (!plan.ok) return plan.failure;
@@ -294,7 +295,7 @@ function runDuplicate(view: EditorView, request: MarkdownDuplicateRequest): Mark
   } catch (error) {
     if (existing) setRegistryEntry(request.opId, { ...existing, midOp: false });
     else deleteRegistryEntry(request.opId);
-    trace(`markdown-duplicate dispatch threw: ${error instanceof Error ? error.message : String(error)}`);
+    trace(`markdown-duplicate dispatch threw: ${describeError(error)}`);
     return { ok: false, reason: 'dispatchThrew' };
   } finally {
     const entry = registry.get(request.opId);

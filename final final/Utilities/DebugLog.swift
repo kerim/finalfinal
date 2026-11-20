@@ -97,6 +97,7 @@ enum DebugLog {
         }
         #if DEBUG
         if forwardToConsole { print(text) }
+        notifyLogObservers(text)
         #endif
     }
 
@@ -112,6 +113,38 @@ enum DebugLog {
     /// enforces). Call it INSIDE the log call's argument, never hoisted above it, so the work is skipped while logging is off.
     static func docText<S: StringProtocol>(_ text: S, developerDetail: Bool = DebugLog.developerDetailOn) -> String {
         developerDetail ? "\"\(text)\"" : "len=\(text.count)"
+    }
+
+    /// How a footnote label appears in a log line (t-c151766b): a numeric label (the usual kind) as it is, a label the writer chose
+    /// as `custom(len=<n>)`, or the quoted label itself while the developer-only switch is on. The web editors' log lines say the
+    /// same thing (`web/shared/log-safe.ts` `describeLabel`).
+    static func footnoteLabel(_ label: String, developerDetail: Bool = DebugLog.developerDetailOn) -> String {
+        if developerDetail { return "\"\(label)\"" }
+        let isNumeric = !label.isEmpty && label.count <= 6 && label.allSatisfy { $0.isASCII && $0.isNumber }
+        return isNumeric ? label : "custom(len=\(label.count))"
+    }
+
+    /// How a failed page call (`evaluateJavaScript`, `callAsyncJavaScript`) appears in a log line (t-c151766b): the error's domain and
+    /// code, the line and column of a JavaScript exception when WebKit gives them, and the LENGTH of the exception's message, never the
+    /// message. WebKit's error carries that message in its `userInfo` (`WKJavaScriptExceptionMessage`), and ProseMirror puts up to 50
+    /// characters of the node it choked on into its messages, so `\(error)` (which prints the whole `userInfo`) in a log line writes
+    /// pieces of the document to the diagnostic file. Every log line that names an error that came from a page call goes through this
+    /// (`DiagnosticLogPrivacyTests` fails a bare `\(error)` near a page call and any other use of that `userInfo` key). The message
+    /// itself appears only while the developer-only switch is on (`developerDetailOn`), as `docText` does.
+    static func jsErrorSummary(_ error: Error, developerDetail: Bool = DebugLog.developerDetailOn) -> String {
+        let nsError = error as NSError
+        var summary = "\(nsError.domain) code=\(nsError.code)"
+        if let line = (nsError.userInfo["WKJavaScriptExceptionLineNumber"] as? NSNumber)?.intValue {
+            summary += " line=\(line)"
+            if let column = (nsError.userInfo["WKJavaScriptExceptionColumnNumber"] as? NSNumber)?.intValue {
+                summary += " col=\(column)"
+            }
+        }
+        if let message = nsError.userInfo["WKJavaScriptExceptionMessage"] as? String {
+            summary += " messageLen=\(message.count)"
+            if developerDetail { summary += " message=\"\(message)\"" }
+        }
+        return summary
     }
 
     /// Check whether a category is currently logging. Use to short-circuit work
@@ -205,6 +238,34 @@ enum DebugLog {
         alwaysSinkLock.lock()
         _alwaysObservers[token] = nil
         alwaysSinkLock.unlock()
+    }
+
+    /// Test observers of the `log(...)` lines (t-c151766b), the counterpart of the always-observers above: a privacy test makes a real
+    /// failure path log and reads the line the app would have written. DEBUG builds only, and only for a line `log` actually builds
+    /// (a category in `enabled`, or the Diagnostics switch on), which is every line of the categories a test of that kind uses
+    /// (`.zotero`, `.editor`). Guarded by the same lock; called on whatever thread logged.
+    nonisolated(unsafe) private static var _logObservers: [UUID: (String) -> Void] = [:]
+
+    static func addLogObserver(_ observer: @escaping (String) -> Void) -> UUID {
+        let token = UUID()
+        alwaysSinkLock.lock()
+        _logObservers[token] = observer
+        alwaysSinkLock.unlock()
+        return token
+    }
+
+    static func removeLogObserver(_ token: UUID) {
+        alwaysSinkLock.lock()
+        _logObservers[token] = nil
+        alwaysSinkLock.unlock()
+    }
+
+    @inline(never)
+    private static func notifyLogObservers(_ text: String) {
+        alwaysSinkLock.lock()
+        let observers = Array(_logObservers.values)
+        alwaysSinkLock.unlock()
+        for observer in observers { observer(text) }
     }
     #endif
 }

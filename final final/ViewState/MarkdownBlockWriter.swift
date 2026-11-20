@@ -37,9 +37,10 @@
 //  is not `.idle` (bibliography or Notes rebuild, structural op, zoom) does not restart a scheduled re-parse, so a
 //  surviving schedule's captured text can be OLDER than the database.
 //
-//  C3/C4: the open-fence guard skips a DEBOUNCE FIRE and the two structural triggers and keeps the baseline (no whole-document fallback);
-//  inside `writeNow` a guard trip falls back to today's `flushContentToDatabase(overrideContent:)`, because the bibliography rebuild that
-//  follows reads the rows. A diff that is empty ONLY because the pre-filter dropped everything stays `.rows` and schedules nothing.
+//  C3/C4: the open-fence guard skips a DEBOUNCE FIRE and keeps the baseline (no whole-document fallback); inside
+//  `writeNow` a guard trip falls back to today's `flushContentToDatabase(overrideContent:)`, because the bibliography
+//  rebuild that follows reads the rows. A diff that is empty ONLY because the pre-filter dropped everything stays `.rows`
+//  and schedules nothing.
 //
 //  Retry: any non-clean outcome puts the baseline back to `.rows` and schedules a NORMAL debounce fire through the
 //  caller's `refire` closure (every gate runs again). There is no immediate re-fire inside the task. A second
@@ -167,10 +168,10 @@ final class MarkdownBlockWriter {
         version += 1
     }
 
-    /// t-4a8fd8af (plan A.3): a structural job (Delete Section, ...) was queued after the click asked for its typing batch. Every
-    /// caller calls this whatever `prepareStructuralClick` returned. The job changes the rows, so the baseline goes back to `.rows` and
-    /// the version moves: a batch's completion (`version == versionAtReservation` fails) then leaves it on `.rows`, and a `.text`
-    /// baseline (set by `.nothingToWrite`, or left by an earlier clean write) cannot go on naming rows the job deleted.
+    /// t-4a8fd8af (plan A.3): a structural job (Delete Section, ...) was queued after the click's typing batch was reserved.
+    /// The job changes the rows behind the batch, so the baseline goes back to `.rows` and the version moves: the batch's
+    /// completion (`version == versionAtReservation` fails) then leaves the baseline on `.rows` instead of installing a
+    /// `.text` baseline that names rows the job deleted.
     func noteQueuedStructuralJob() {
         guard isEnabled else { return }
         baseline = .rows
@@ -200,8 +201,7 @@ final class MarkdownBlockWriter {
         case nothingToWrite
         /// Nothing to send, but only because the pre-filter dropped every change (C4): the baseline stays `.rows`.
         case stayedRows
-        /// The text ends inside an open fence or `$$` block and the baseline did not: nothing reserved. Returned by the debounce fire, the
-        /// structural click's typing batch and step 8's flush; `writeNow` answers the same guard with `.guardTripped`.
+        /// Debounce fire only: the text ends inside an open fence or `$$` block and the baseline did not. Skipped.
         case skippedOpenFence
         /// `writeNow` only: the same guard tripped. The caller falls back to `flushContentToDatabase(overrideContent:)` (C3).
         case guardTripped
@@ -528,7 +528,7 @@ extension MarkdownBlockWriter {
         guard !baselineEndsOpen else { return (newEndsOpen, nil) }
         switch context.trigger {
         case .debounceFire, .structuralClick, .structuralFlush:
-            // The structural triggers reserve nothing here either (A17): the typing is not saved before the click; step 8's flush is skipped too.
+            // The two structural triggers reserve nothing here either (A17): the post-apply save writes the typing.
             DebugLog.log(.lifecycle, "[MdWrite] skipped: text ends inside an open code fence or $$ block")
             return (newEndsOpen, .skippedOpenFence)
         case .writeNow:

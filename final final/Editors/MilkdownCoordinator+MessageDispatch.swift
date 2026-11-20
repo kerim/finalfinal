@@ -485,7 +485,9 @@ extension MilkdownEditor.Coordinator {
             "window.FinalFinal.setSpellcheckResults(\(requestId), JSON.parse(`\(escaped)`))"
         ) { _, error in
             if let error {
-                DebugLog.log(.proofing, "[LT] DIAG delivery: evaluateJavaScript FAILED requestId=\(requestId) error=\(error)")
+                DebugLog.log(
+                    .proofing,
+                    "[LT] DIAG delivery: evaluateJavaScript FAILED requestId=\(requestId) error=\(DebugLog.jsErrorSummary(error))")
             } else {
                 DebugLog.log(.proofing, "[LT] DIAG delivery: evaluateJavaScript OK requestId=\(requestId)")
             }

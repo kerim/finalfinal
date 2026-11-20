@@ -60,6 +60,7 @@
 import { history, historyField, redo, redoDepth } from '@codemirror/commands';
 import { ChangeSet, EditorState, type Extension, type Text, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { describeError } from '../../shared/log-safe';
 import { computeMinimalChanges, computeRefinedChanges } from './text-diff';
 
 /** `dropped` is the number of redo events the carry left behind because they lie inside a span the undo removes: the moved range of a
@@ -208,7 +209,7 @@ export function carryRedoBranch(
     }
     return { carried: true, state, events: expected, dropped };
   } catch (error) {
-    return { carried: false, reason: `exception: ${error instanceof Error ? error.message : String(error)}` };
+    return { carried: false, reason: `exception: ${describeError(error)}` };
   }
 }
 
@@ -279,7 +280,7 @@ export function putBackRedo(
     }
     return redoListOnto(view.state, record.undone, record.doc, null, extensions);
   } catch (error) {
-    return { carried: false, reason: `exception: ${error instanceof Error ? error.message : String(error)}` };
+    return { carried: false, reason: `exception: ${describeError(error)}` };
   }
 }
 
@@ -380,7 +381,7 @@ export function keptRedoOnto(
   try {
     return redoListOnto(view.state, kept.undone, kept.doc, changes, extensions);
   } catch (error) {
-    return { carried: false, reason: `exception: ${error instanceof Error ? error.message : String(error)}` };
+    return { carried: false, reason: `exception: ${describeError(error)}` };
   }
 }
 

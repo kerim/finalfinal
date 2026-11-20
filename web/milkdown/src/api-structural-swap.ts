@@ -59,6 +59,7 @@
 import { editorViewCtx } from '@milkdown/kit/core';
 import type { Node as ProsemirrorNode } from '@milkdown/kit/prose/model';
 import type { EditorState } from '@milkdown/kit/prose/state';
+import { describeError } from '../../shared/log-safe';
 import { leaderLevel } from './api-section-delete';
 import { Laps, scheduleContentChanged } from './api-section-undo';
 import { alignmentProblem, idProblem, leadersOf, type ReplaceRangeResult } from './api-structural-replace';
@@ -378,7 +379,7 @@ export function structuralSwapEditorFirst(
       ...(typingReplayed ? { typingReplayed: true } : {}),
     };
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
+    const message = describeError(e);
     if (replay !== null) {
       // The user's typing is in play (F13): refuse with the notice and keep the typing; `exception: ...` would make Swift run the old
       // restore body, which silently drops it. The exception text goes to the trace line only.
@@ -399,7 +400,7 @@ export function structuralSwapEditorFirst(
         view.dispatch(view.state.tr); // repaint the ids that were put back
       } catch (e) {
         trace(
-          `swap-editor-first direction=${direction} opId=${shortId} could not put the live state back: ${String(e).slice(0, 200)}`
+          `swap-editor-first direction=${direction} opId=${shortId} could not put the live state back: ${describeError(e)}`
         );
       }
       setSyncPaused(false);

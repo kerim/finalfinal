@@ -260,8 +260,8 @@ extension StructuralUndoController {
         case .failure(let error):
             ticket.settleIfOpen(.discarded(.bridgeFailed))
             DebugLog.alwaysPersisted(
-                "[StructuralUndoController] editor-first \(logName): the JavaScript call threw (\(error)). Ticket settled as "
-                + "discarded(bridgeFailed); typing from the last two seconds may not be saved until the next edit.")
+                "[StructuralUndoController] editor-first \(logName): the JavaScript call threw (\(DebugLog.jsErrorSummary(error))). "
+                + "Ticket settled as discarded(bridgeFailed); typing from the last two seconds may not be saved until the next edit.")
             return nil
         case .success(let value):
             json = value
