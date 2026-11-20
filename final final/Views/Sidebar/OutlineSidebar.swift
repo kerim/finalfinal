@@ -60,7 +60,7 @@ struct OutlineSidebar: View {
     @Environment(ThemeManager.self) private var themeManager
     @State private var dropPosition: DropPosition?
     @State private var pendingDropId: UUID?  // Guards against race conditions in async drop handling
-    @State private var lastDropLocation: CGPoint?  // Deduplicates simultaneous delegate fires
+    @State private var lastDropLocation: CGPoint?  // Deduplicates simultaneous delegate fires; reset when a drag starts
     @State private var sidebarWidth: CGFloat = 300  // Track actual width for zone calculations
     @State private var isDragging: Bool = false  // Track drag state (hover/ghost handling in this view; it suppresses no sync)
     @State private var hoveredCardId: String?
@@ -450,6 +450,12 @@ struct OutlineSidebar: View {
             isActive: section.id == currentSectionId,
             structuralSignature: structuralSignature,
             onDragStarted: { draggedIds in
+                // The drop delegates' "same location = same drop event" dedupe only needs to
+                // remember the point of ONE drop (a duplicate performDrop for that same drop
+                // arrives while the drag is still ending). A new drag is a new drop event, so
+                // forget the last drop's point here; otherwise a drag that ends at exactly the
+                // same point inside its target card as an earlier drag was silently ignored.
+                lastDropLocation = nil
                 // Track subtree IDs for ghost state
                 draggingSubtreeIds = draggedIds
                 // Show hint for single-card drags on sections with children
