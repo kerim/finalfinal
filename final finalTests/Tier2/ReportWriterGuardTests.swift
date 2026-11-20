@@ -132,7 +132,7 @@ struct ReportWriterGuardTests {
             BlockUpdate(id: bravo, textContent: "X bravo.", markdownFragment: "X bravo.", headingLevel: nil, blockType: "paragraph")
         ])
         await rig.sync.applyFetchedBatch(ticket: ticketN, changes: batchN, stamp: stampN, webView: rig.view,
-                                         database: rig.db, projectId: rig.pid, force: false)
+                                         database: rig.db, projectId: rig.pid)
         #expect(try rig.text(alpha) == "Y alpha.", "the shared block keeps the newer text")
         #expect(try rig.text(bravo) == "X bravo.", "the block only N touched still lands")
         rig.post(2, rig.update(bravo, "Z bravo."))
@@ -201,7 +201,7 @@ struct ReportWriterGuardTests {
         let stale = BlockChanges(updates: [BlockUpdate(id: target.id, textContent: "stuck edit", markdownFragment: nil, headingLevel: nil)])
         let view = try #require(rig.webView)
         await rig.sync.applyFetchedBatch(ticket: ticketN, changes: stale, stamp: stampN, webView: view,
-                                         database: rig.db, projectId: rig.pid, force: false)
+                                         database: rig.db, projectId: rig.pid)
         #expect(try !rig.blocks().contains { $0.textContent == "stuck edit" })
     }
 }

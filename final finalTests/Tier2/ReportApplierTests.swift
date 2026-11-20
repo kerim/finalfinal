@@ -359,7 +359,7 @@ struct ReportApplierTests {
         let batch = try JSONDecoder().decode(BlockChanges.self, from: batchData)
         submission.ticket.noteFetched()
         await rig.sync.applyFetchedBatch(ticket: submission.ticket, changes: batch, stamp: submission.stamp, webView: rig.view,
-                                         database: rig.db, projectId: rig.pid, force: false)
+                                         database: rig.db, projectId: rig.pid)
         #expect(try await rig.waitUntil { rig.sync.reportApplier.testLedger("s1").waiting.isEmpty })
         // Report 2 had its own turn after N: with the cover it wrote nothing, so N's text stands.
         #expect(try rig.text(a) == "A123-click.")
@@ -391,7 +391,9 @@ struct ReportApplierTests {
         #expect(try await rig.waitUntil { rig.decided() == 1 })
         #expect(try rig.text(a) == "From the report.")
     }
+}
 
+extension ReportApplierTests {
     @Test("flushAndAck returns only after the writer has decided every report up to the page's answer")
     func flushAndAckWaitsForTheWriter() async throws {
         let rig = try ReportRig()
