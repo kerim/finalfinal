@@ -119,6 +119,8 @@ struct QuickUndoRefusalAndHygieneTests: QuickUndoFixtures {
 
     // t-43a510fa: the quick REDO's timeline check (its twin of the two cases above) answers a barrier the same way. The barrier lands
     // once the redo's delete job holds its place (the `quickRedoJobReserved` step), just before the redo's stack move.
+    // t-a8de5f18: and tells the Edit menu (the descriptor is pushed) and, with the gate open, the user (the notice), as the quick undo does.
+    // The Duplicate Section and Version History restore quick redos' twins are in QuickRedoTimelineChangeTests.
 
     @Test("U-Q33 (redo): a barrier that lands between the quick redo's delete job and its stack move replies cancelled, not failed")
     func testBarrierMidQuickRedoRepliesCancelled_book6() async throws {
@@ -132,16 +134,19 @@ struct QuickUndoRefusalAndHygieneTests: QuickUndoFixtures {
             rig?.unifiedUndo.invalidateAll(reason: "a barrier mid quick redo")
         }
 
+        let pushesBefore = rig.descriptorPushCount()
         let redo = rig.startPress(deleted.entry, .redo)
         #expect(await rig.awaitRuns([redo]))
 
         #expect(
             rig.replyWords() == ["undo performed", "redo cancelled"],
             "expected the redo's reply .cancelled when the structural gate is closed to new work, got \(rig.replyWords())")
+        rig.expectDescriptorPushedAfterHistoryReset(since: pushesBefore, "the delete's quick redo")
+        #expect(rig.toasts.current?.message != ToastFactory.undoQueueDropped().message, "a barrier is not a refusal: no notice")
         _ = await rig.waitUntilSettled()
     }
 
-    @Test("U-Q33 (redo, gate open): the same timeline change with the gate open is still a refusal: reply failed")
+    @Test("U-Q33 (redo, gate open): the same timeline change with the gate open is still a refusal: reply failed, the notice, the descriptor pushed")
     func testTimelineChangeMidQuickRedoWithTheGateOpenRepliesFailed_book6() async throws {
         let rig = try makeBookRig()
         let deleted = try await delete(rig)
@@ -150,10 +155,15 @@ struct QuickUndoRefusalAndHygieneTests: QuickUndoFixtures {
             if step == "quickRedoJobReserved" { rig?.unifiedUndo.invalidateAll(reason: "a barrier mid quick redo") }
         }
 
+        let pushesBefore = rig.descriptorPushCount()
         let redo = rig.startPress(deleted.entry, .redo)
         #expect(await rig.awaitRuns([redo]))
 
         #expect(rig.replyWords() == ["undo performed", "redo failed"], "got \(rig.replyWords())")
+        rig.expectDescriptorPushedAfterHistoryReset(since: pushesBefore, "the delete's quick redo")
+        #expect(
+            rig.toasts.current?.message == ToastFactory.undoQueueDropped().message,
+            "expected the notice for a refused redo, got \(rig.toasts.current?.message ?? "none")")
         _ = await rig.waitUntilSettled()
     }
 

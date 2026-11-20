@@ -501,10 +501,16 @@ extension StructuralUndoController {
         efRecordedStructGeneration[opId] = editorState.structuralOutOfQueueGeneration
 
         guard unifiedUndoService.generation == timelineEpoch, case .performed = unifiedUndoService.performRedo(opId: opId) else {
+            // t-0f9935e3 / t-a8de5f18: the exit of the Delete's quick redo (`performQuickRedoOfDelete`): a barrier is not a refusal
+            // (`.cancelled` when the gate is closed to new work), the Edit menu is told (the descriptor is pushed), and the notice shows
+            // unless the project is closing.
+            let closed = editorState.structuralGate.isClosedToNewWork
             DebugLog.log(
                 .undo, "[StructuralUndoController] quick redo \(opId): the timeline changed mid-sequence -- the restored text is on the "
-                + "screen and its restore job is queued; reporting .failed")
-            return .failed
+                + "screen and its restore job is queued; reporting \(closed ? ".cancelled" : ".failed")")
+            await pushDescriptor()
+            if !closed { showUndoQueueDroppedWarning() }
+            return closed ? .cancelled : .failed
         }
         await pushDescriptor()
         // t-d2061b27 (review F4, parity with Markdown; round 6): typing done in the redo's wait ends the older redo entries too, and the

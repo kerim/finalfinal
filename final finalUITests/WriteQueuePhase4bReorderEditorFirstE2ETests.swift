@@ -340,8 +340,8 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
 
     /// Drags the card `moved` and lets it go at `drop`, aiming at the horizontal zone of heading level `level` (see the file header). With
     /// `option` the sub-sections go with it. `dropY` is the height of the pointer inside the target title (the second and later drags of a
-    /// launch may use another value; the sidebar no longer needs it, since it forgets the last drop's point when a new drag starts,
-    /// t-15517e5d). The app-log index just before the press, nil after a reported failure. Prints what the outline did during the gesture.
+    /// launch use another value: the sidebar ignores a drop at exactly the same point as the one before). The app-log index just before the
+    /// press, nil after a reported failure. Prints what the outline did during the gesture.
     func rqDrag(_ moved: String, _ drop: Phase4bRqDrop, level: Int, option: Bool, dropY: CGFloat) -> Int? {
         var titles = [moved]
         let predecessorLevel: Int
@@ -1041,7 +1041,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
 
 extension WriteQueuePhase4bStructuralQueueE2ETests {
     /// "Drag twice, then press Cmd-Z twice." Chapter 4 is Option-dragged before Chapter 3, then Chapter 2 above Chapter 1 (the second drag of
-    /// the launch drops at another height, no longer needed: the sidebar forgets the last drop's point at each drag start). After EACH drag the block
+    /// the launch drops at another height: the sidebar ignores a drop at exactly the point of the one before). After EACH drag the block
     /// table, the sidebar and the editor agree on the order; each Cmd-Z undoes one drag (the second drag first); after both the document
     /// is the one before.
     func testReorderEFTwiceThenUndo_book6() {

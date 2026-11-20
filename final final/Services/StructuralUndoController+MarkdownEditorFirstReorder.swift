@@ -63,20 +63,14 @@ extension StructuralUndoController {
     func performMarkdownEditorFirstReorder(plan: [SectionViewModel], changedLevels: [String: Int], rootId: String) async -> StructuralOpOutcome? {
         guard MarkdownEditorFirstSwitch.enabled else { return nil }
         let outcome = await runMarkdownEditorFirstReorder(plan: plan, changedLevels: changedLevels, rootId: rootId)
-        guard outcome == nil else { return outcome }
-        // The click is over and its `defer` has released the hold. The click cancelled the pending re-parse
-        // (`prepareMarkdownPageForStructuralCommand`); if the old body then refuses before it flushes, the typing would sit only in the
-        // page, so the re-parse is scheduled again from the record, as the Duplicate's wrapper does (t-25733b48). The scheduler applies
-        // its own gates (a lifecycle, a zoom, the writer's hold).
-        rearmMarkdownReparseAfterRefusedPress()
-        // O20: a rebuild whose push the click's stamp skipped has left the Notes and Bibliography as they were; with no job coming to put
-        // them in, they are re-posted before the old body runs.
-        if let editorState, editorState.managedRegionsNeedRepush {
+        // O20: the click is over and its `defer` has released the hold. A rebuild whose push the click's stamp skipped has left the
+        // Notes and Bibliography as they were; with no job coming to put them in, they are re-posted before the old body runs.
+        if outcome == nil, let editorState, editorState.managedRegionsNeedRepush {
             editorState.managedRegionsNeedRepush = false
             NotificationCenter.default.post(name: .notesSectionChanged, object: nil)
             NotificationCenter.default.post(name: .bibliographySectionChanged, object: nil)
         }
-        return nil
+        return outcome
     }
 
     private func runMarkdownEditorFirstReorder(
