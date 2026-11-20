@@ -378,7 +378,9 @@ declare global {
       // synchronous turn, giving the new top-level blocks the payload's ids, and returns the pending-edit batch it consumed on every
       // path (Swift always applies it). A refusal (`ok: false`, e.g. 'idAlignment') leaves the document untouched. The quick UNDO
       // is `undoSectionDeleteEditorFirst` below (the generic checkpoint swap).
-      replaceRangeEditorFirst: (opId: string, payload: ReplaceRangePayload) => ReplaceRangeResult;
+      // The optional third argument is true only from the Version History click: the page then names the click the undo top itself
+      // (see `replaceRangeEditorFirst`'s comment). The slow-undo `noCheckpoint` fallback passes two arguments.
+      replaceRangeEditorFirst: (opId: string, payload: ReplaceRangePayload, isClick?: boolean) => ReplaceRangeResult;
       // The quick redo of a quick-undone replace: a fresh replace of the CURRENT document under the same opId, from the first click's
       // payload (the same ids); a re-check refusal reads `ok: false, reason: 'docChanged'`.
       redoReplaceRangeEditorFirst: (opId: string, payload: ReplaceRangePayload) => ReplaceRangeResult;

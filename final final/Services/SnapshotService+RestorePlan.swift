@@ -82,11 +82,16 @@ struct RestorePlan: Sendable {
 
     /// The editor's call for this plan: `JSON.stringify(window.FinalFinal.<function>("<opId>", {payload}))`. `function` is
     /// `replaceRangeEditorFirst` at the click and `redoReplaceRangeEditorFirst` at a quick redo (same payload, same ids).
+    ///
+    /// `isClick` adds the third argument `true`, which only the Version History click passes (`runEditorFirstRestoreClick`): the page
+    /// then names the click the undo top itself, before Swift's own push arrives. The slow-undo fallback that calls
+    /// `replaceRangeEditorFirst` under a fresh id (`StructuralUndoController+QueuedSnapshotUndo.swift`) must not pass it.
     @MainActor
-    func script(function: String, opId: UUID) -> String? {
+    func script(function: String, opId: UUID, isClick: Bool = false) -> String? {
         guard let opLiteral = StructuralUndoController.jsLiteral(opId.uuidString),
               let payloadLiteral = StructuralUndoController.jsLiteral(payload) else { return nil }
-        return "JSON.stringify(window.FinalFinal.\(function)(\(opLiteral), \(payloadLiteral)))"
+        let clickArgument = isClick ? ", true" : ""
+        return "JSON.stringify(window.FinalFinal.\(function)(\(opLiteral), \(payloadLiteral)\(clickArgument)))"
     }
 }
 

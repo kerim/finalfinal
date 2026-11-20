@@ -29,6 +29,13 @@ struct EditorFirstRestoreTests: QuickUndoFixtures {
         #expect(await rig.performRestore("project", from: version) == .performed)
 
         #expect(rig.scripts(containing: "replaceRangeEditorFirst").count == 1, "the editor was not asked exactly once")
+        // t-fa730ae3: the click tells the page it is the click (a third argument, `true`), so the page names it the undo top before
+        // Swift's push. The arguments are counted, not matched as text (RestorePlanScriptTests.swift).
+        let clickArguments = EditorCallScript.arguments(
+            of: "replaceRangeEditorFirst", in: try #require(rig.scripts(containing: "replaceRangeEditorFirst").first))
+        #expect(
+            clickArguments.count == 3 && clickArguments.last == "true",
+            "the click did not pass the click flag: \(clickArguments.count) arguments")
         #expect(rig.scripts(containing: "beginStructuralOp").isEmpty, "the old whole sequence ran")
         #expect(rig.pushes.filter { !$0.preserveUserBlocks }.isEmpty, "the restore pushed the whole document into the editor")
         let entry = try #require(rig.unifiedUndo.undoStack.last, "the restore was not recorded")

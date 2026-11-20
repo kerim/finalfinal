@@ -59,7 +59,7 @@ import type { BlockChanges } from './block-sync-plugin';
 import { runEditorFirstChange, trace } from './editor-first-op';
 import { getEditorInstance } from './editor-state';
 import type { ExpectedBlockMeta, ImageBlockMeta } from './types';
-import type { UndoRegistryEntry } from './undo-coordinator';
+import { setUndoDescriptor, type UndoRegistryEntry } from './undo-coordinator';
 
 export type ReplaceMode = 'whole' | 'section' | 'insertAfter';
 
@@ -535,9 +535,23 @@ function replaceInEditor(opId: string, payload: ReplaceRangePayload, options: Re
  * writer ticket for the returned batch, so reservation order equals execution order. See `ReplaceRangePayload` for the payload and
  * `ReplaceRangeResult` for the reply. On a refusal or a failure the document is exactly as it was, block-sync runs, no registry
  * entry is left, and the reply still carries the batch the call consumed.
+ *
+ * `isClick` is true only when Swift makes this call as the Version History click (`runEditorFirstRestoreClick`, which passes it as a
+ * third argument): on success the page then sets `{ undoTopOpId: opId }` itself, because Swift's push of the same value comes only
+ * after the batch is applied and the job's ticket is reserved, and a Cmd-Z in that gap would otherwise find an empty descriptor. The
+ * slow Cmd-Z / Cmd-Shift-Z of a structural operation whose editor has no saved state (`noCheckpoint`,
+ * StructuralUndoController+QueuedSnapshotUndo.swift) calls this too, under a fresh id Swift never records, to put the whole document
+ * back from the snapshot: it passes no flag, because a set there would name an entry that does not exist and wipe `redoTopOpId`
+ * mid-undo. For the same reason the set is not in `replaceInEditor`, which the quick redo runs as well.
  */
-export function replaceRangeEditorFirst(opId: string, payload: ReplaceRangePayload): ReplaceRangeResult {
-  return replaceInEditor(opId, payload, { label: 'replace' });
+export function replaceRangeEditorFirst(
+  opId: string,
+  payload: ReplaceRangePayload,
+  isClick = false
+): ReplaceRangeResult {
+  const result = replaceInEditor(opId, payload, { label: 'replace' });
+  if (isClick && result.ok) setUndoDescriptor({ undoTopOpId: opId });
+  return result;
 }
 
 /**

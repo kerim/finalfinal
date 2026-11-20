@@ -128,6 +128,13 @@ struct EditorFirstSlowUndoTests: QuickUndoFixtures {
         #expect(await rig.pressAndSettle(deleted.entry)); _ = await rig.waitUntilSettled()
 
         #expect(!rig.scripts(containing: "replaceRangeEditorFirst").isEmpty, "the whole replace did not run")
+        // t-fa730ae3: this call runs under a fresh id Swift never records, so it must NOT carry the click flag (the page would name it
+        // the undo top): exactly two arguments, counted (RestorePlanScriptTests.swift).
+        #expect(
+            rig.scripts(containing: "replaceRangeEditorFirst").allSatisfy {
+                EditorCallScript.arguments(of: "replaceRangeEditorFirst", in: $0).count == 2
+            },
+            "the fallback whole replace did not have exactly two arguments")
         #expect(rig.scripts(containing: "performStructuralSwap").isEmpty, "the old swap ran")
         #expect(try rig.blocks().contains { $0.textContent == "Section A" }, "Section A is not back")
         #expect(rig.replyWords() == ["undo performed"], "got \(rig.replyWords())")

@@ -32,7 +32,7 @@ import { checkQuickRedoAllowed, finishQuickRedoLine, putBackAfterQuickRedo } fro
 import { generateBlockId, isBlockType, setTopLevelIdsAt } from './block-id-plugin';
 import type { BlockChanges } from './block-sync-plugin';
 import { runEditorFirstChange, trace } from './editor-first-op';
-import type { UndoRegistryEntry } from './undo-coordinator';
+import { setUndoDescriptor, type UndoRegistryEntry } from './undo-coordinator';
 
 /** One copied top-level block: the id the SOURCE block had in the editor at the click (a temp id when Swift had not confirmed it
  * yet; '' only if the editor held none), and the permanent id the copy got. */
@@ -234,7 +234,12 @@ export function duplicateSectionEditorFirst(
   rootBlockId: string,
   managedIds: string[]
 ): DuplicateSectionResult {
-  return duplicateInEditor(opId, rootBlockId, managedIds, { label: 'duplicate' });
+  const result = duplicateInEditor(opId, rootBlockId, managedIds, { label: 'duplicate' });
+  // Swift pushes this same value only after the batch is applied and the job's ticket is reserved, so the page sets it now: a Cmd-Z in
+  // that gap finds this duplicate on top. A refusal sets nothing. Not in `duplicateInEditor`: the quick redo runs that too, and a set
+  // there would clear `redoTopOpId` while redo entries remain.
+  if (result.ok) setUndoDescriptor({ undoTopOpId: opId });
+  return result;
 }
 
 /**

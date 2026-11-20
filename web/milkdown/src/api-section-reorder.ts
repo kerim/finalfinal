@@ -42,7 +42,7 @@ import { isManagedEntry, type TopLevelEntry } from './api-section-delete';
 import { getAllBlockIds, setTopLevelIdsAt } from './block-id-plugin';
 import type { BlockChanges } from './block-sync-plugin';
 import { runEditorFirstChange } from './editor-first-op';
-import { markFootnoteRenumberAbsorbed } from './undo-coordinator';
+import { markFootnoteRenumberAbsorbed, setUndoDescriptor } from './undo-coordinator';
 
 /** One section leader of the final order. `level` is present only for a leader whose level the plan changed. */
 export interface ReorderOrderEntry {
@@ -429,5 +429,9 @@ export function reorderSectionsEditorFirst(
   }
   // The footnote renumber that follows a move is taken in by this entry's saved copy instead of becoming a text-undo step of its own.
   markFootnoteRenumberAbsorbed(opId);
+  // Swift pushes this same value only after the batch is applied and the job's ticket is reserved, so the page sets it now: a Cmd-Z in
+  // that gap finds this reorder on top. A refusal (the return above) sets nothing. Nothing else calls this function: the slow undo and
+  // redo of a reorder go through `structuralSwapEditorFirst`.
+  setUndoDescriptor({ undoTopOpId: opId });
   return { batch: result.batch, ok: true, ...result.value };
 }

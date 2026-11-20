@@ -23,7 +23,7 @@ import type { Node as ProsemirrorNode } from '@milkdown/kit/prose/model';
 import type { BlockChanges } from './block-sync-plugin';
 import { runEditorFirstChange } from './editor-first-op';
 import { noteRemovalForPaint } from './typing-trace';
-import type { UndoRegistryEntry } from './undo-coordinator';
+import { setUndoDescriptor, type UndoRegistryEntry } from './undo-coordinator';
 
 /** One section leader the removal took out, for Swift's sidebar bookkeeping. */
 export interface RemovedSectionSnapshot {
@@ -257,5 +257,10 @@ export function removeSectionInEditor(
  * `managedIds` is the list of block ids Swift's database flags Notes or Bibliography (never empty on a real document).
  */
 export function deleteSectionEditorFirst(opId: string, rootBlockId: string, managedIds: string[]): DeleteSectionResult {
-  return removeSectionInEditor(opId, rootBlockId, managedIds, { label: 'delete' });
+  const result = removeSectionInEditor(opId, rootBlockId, managedIds, { label: 'delete' });
+  // Swift pushes this same value only after the batch is applied and the job's ticket is reserved (over a second on a long book), so
+  // the page sets it now: a Cmd-Z in that gap finds this delete on top, not an empty descriptor. A refusal sets nothing. Not in
+  // `removeSectionInEditor`: the quick redo runs that too, and a set there would clear `redoTopOpId` while redo entries remain.
+  if (result.ok) setUndoDescriptor({ undoTopOpId: opId });
+  return result;
 }

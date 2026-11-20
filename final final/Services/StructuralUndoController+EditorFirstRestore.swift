@@ -157,7 +157,7 @@ extension StructuralUndoController {
         let kind = plan.opKind
         let opId = UUID()
         efOpEpoch[opId] = 1   // the per-op epoch starts at the click, as the delete's
-        guard let script = plan.script(function: "replaceRangeEditorFirst", opId: opId) else {
+        guard let script = plan.script(function: "replaceRangeEditorFirst", opId: opId, isClick: true) else {
             efOpEpoch[opId] = nil
             return nil
         }
