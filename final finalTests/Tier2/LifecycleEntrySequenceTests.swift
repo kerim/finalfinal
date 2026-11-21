@@ -9,7 +9,7 @@
 //      barrier is held; the tail follows; everything is released after
 //    - a cancelled sequence (a section operation that never clears) means `perform` is NOT called, `run` returns
 //      `.cancelled`, the cancel notice is shown, the sync services are live again and nothing is left held. The
-//      abort routine's own behaviour (restart polling, re-push ids, re-post deferred rebuilds) is pinned in
+//      abort routine's own behaviour (let the reports flow again, re-push ids, re-post deferred rebuilds) is pinned in
 //      `LifecycleAbortTests` / `LifecycleAbortRestoreTests` (round C5a)
 //    - writer nil (a launch straight into Markdown, #2): the barrier is skipped and `perform` still runs
 //    - a throwing `perform` leaves no barrier and no suspended service (through the abort routine)
@@ -75,11 +75,11 @@ extension LifecycleEntryStatic {
             #expect(inside.texts.contains("fresh Y paragraph."), "FB must have landed before perform ran; got \(inside.texts)")
             #expect(inside.barrierRecorded, "the barrier is held while perform runs (N9: recorded in lifecycleBarrier)")
             #expect(inside.writerBarrier != nil, "and open on the writer")
-            let poll = try #require(rig.log.firstIndex(of: "flush"))
+            let flushStep = try #require(rig.log.firstIndex(of: "flush"))
             let fetch = try #require(rig.log.firstIndex(of: "fetch"))
             let perform = try #require(rig.log.firstIndex(of: "perform"))
             let tail = try #require(rig.log.firstIndex(of: "tail:close"))
-            #expect(poll < fetch && fetch < perform && perform < tail, "log: \(rig.log)")
+            #expect(flushStep < fetch && fetch < perform && perform < tail, "log: \(rig.log)")
             // Released after every outcome (N9) and the token cleared.
             #expect(rig.editorState.lifecycleBarrier == nil)
             #expect(rig.sync.testWriterHandle?.testOpenBarrierSeq == nil, "no barrier may be left open after the run")

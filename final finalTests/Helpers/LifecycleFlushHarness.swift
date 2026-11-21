@@ -7,7 +7,7 @@
 //  Later rounds' tests (C3b onward) reuse it.
 //
 //  What it wires: a temporary project database, a REAL `BlockSyncService` whose JavaScript goes through
-//  `testJSEvaluator` (the BlockSyncPollWatchdogTests pattern: no run loop, no WebView load), a stub
+//  `testJSEvaluator` (the ScriptedJSSupport.swift pattern: no run loop, no WebView load), a stub
 //  `WKWebView` that is never loaded, an `EditorViewState` pointing at both, and a `StructuralUndoController`
 //  the sequence reads for its section-operation guard. Every observable step appends a short tag to `log`,
 //  in order, so a test can assert event ORDER ("the rebuild push landed before F").
@@ -15,7 +15,7 @@
 //  Round C5a additions: the host records every `repostDeferredRebuilds` / `scheduleSourceModeReparse` call (and
 //  whether a token was still armed when it was made), `reparseHandler` lets a test install the REAL scheduler
 //  behind the recording closure, and `recordPushes()` replaces `pushBlockIds`'s JavaScript call with a recorder
-//  (ids, whether the poll timer was armed, `isResettingContent`) that a test can park to stand in for a wedge.
+//  (ids, whether the editor's reports had been let flow again, `isResettingContent`) that a test can park to stand in for a wedge.
 //
 //  Round C3b additions: `run` now plays `LifecycleEntry.execute`'s part after the sequence, releasing the
 //  writer barrier the sequence leaves held (and recording what was held at return), `attachFootnoteService` /

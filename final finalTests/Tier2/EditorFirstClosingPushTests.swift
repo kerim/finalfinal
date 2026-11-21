@@ -8,18 +8,20 @@
 //  numbers and definitions 46 to 54 blank, so the notes' texts sat on the wrong numbers.
 //
 //  The mechanism: the delete's footnote resync renumbers the references IN THE EDITOR (28-54 become 19-45) with the content push
-//  suppressed, so the renumber is an UNSENT edit to the editor's own blocks that only a poll carries to the database; lifecycle
-//  step 0 has already stopped the routine poll. Round 4's closing push (`pushManagedRegionsWhileClosing`) then read the whole
+//  suppressed, so the renumber is an UNSENT edit to the editor's own blocks that only the editor's next report carries to the
+//  database (then it was the 2-second poll); lifecycle step 0 had already stopped that poll. Round 4's closing push
+//  (`pushManagedRegionsWhileClosing`) then read the whole
 //  document from the DATABASE (old reference numbers, already-renumbered Notes), assigned it to `editorState.content` without
 //  `isResettingContent` (so the view pushed that stale text into the editor while the merge push was awaited), and the whole-document
 //  save wrote the old numbers back; step 7 reconciled the Notes against them and blanked the rest.
 //
-//  The fix does what the normal Notes rebuild does, in its order: the ORDERED forced poll first (the editor's pending changes reach
-//  the database), then the database read, with `isResettingContent` set from the `content` assignment until the merge push returns.
+//  The fix does what the normal Notes rebuild does, in its order: the ORDERED flush first (`flushAndAck`, once the forced poll;
+//  the editor's pending changes reach the database), then the database read, with `isResettingContent` set from the `content`
+//  assignment until the merge push returns.
 //
 //  The rig models the editor with `EditorFirstRig.editorText` and the view's push of `content` with `modelsViewPushOfContent`
 //  (`content` reaches the editor when a merge push runs while `isResettingContent` is false). The unsent edits are what the editor's
-//  `getBlockChanges` answers, exactly the batch a poll would carry.
+//  `flushReports` posts, exactly the batch a report would carry.
 //
 //  NOT RUN by the coder: the driver builds and runs every Swift test.
 //
@@ -43,13 +45,13 @@ struct EditorFirstClosingPushTests {
 
     /// book6 with footnotes, the third chapter (references 19 to 27) deleted, its job ended and the follow-up work held. The editor
     /// holds what it holds by then and has not yet sent: with `renumber`, the references renumbered 1 to 45 (and the Notes it
-    /// renumbered half-way); with `typing`, a sentence typed in the first chapter. A poll would carry exactly those edits.
+    /// renumbered half-way); with `typing`, a sentence typed in the first chapter. A report would carry exactly those edits.
     ///
     /// `contentEchoesTyping`: `editorState.content` (the mirror the editor's own echo keeps) already holds the typed sentence, as it
     /// does after the editor's 50 ms push. `fetchFails`: the save's fetch of the editor's live text gets no answer, so it falls back to
-    /// `editorState.content`. `wedgePoll`: the page does not answer the closing push's `flushReports`, so its flush does not complete.
+    /// `editorState.content`. `wedgeFlush`: the page does not answer the closing push's `flushReports`, so its flush does not complete.
     private func setUp(
-        renumber: Bool, typing: Bool, contentEchoesTyping: Bool = false, fetchFails: Bool = false, wedgePoll: Bool = false
+        renumber: Bool, typing: Bool, contentEchoesTyping: Bool = false, fetchFails: Bool = false, wedgeFlush: Bool = false
     ) async throws -> Scenario {
         let rig = try EditorFirstRig(markdown: EditorFirstFootnoteLifecycleTests.markedBook6, lifecycleServices: true)
         rig.modelsViewPushOfContent = true
@@ -96,7 +98,7 @@ struct EditorFirstClosingPushTests {
         rig.typingQueue.append(BlockChanges(updates: updates))   // the page reports them when Swift asks (`flushReports`)
         if contentEchoesTyping { rig.editorState.content = editorText }
         if fetchFails { rig.fetchAnswerProvider = { nil } }
-        if wedgePoll {
+        if wedgeFlush {
             rig.sync.testRebuildFlushBound = 0.3
             rig.wedgeNextFlushReports = true
         }
@@ -145,9 +147,9 @@ struct EditorFirstClosingPushTests {
         #expect(blank.isEmpty, "no definition is blank: \(blank)")
     }
 
-    // MARK: - Typing the poll has not carried yet
+    // MARK: - Typing no report has carried yet
 
-    @Test("The closing push does not revert typing the poll has not carried yet: it reaches the database first and is saved")
+    @Test("The closing push does not revert typing no report has carried yet: it reaches the database first and is saved")
     func testClosingPushKeepsPendingTyping_book6() async throws {
         let scenario = try await setUp(renumber: true, typing: true)
         let rig = scenario.rig
@@ -157,7 +159,7 @@ struct EditorFirstClosingPushTests {
         #expect(result.outcome == .flushed, "the close completed: \(result.outcome)")
         let closing = try #require(rig.pushes.first { $0.preserveUserBlocks })
         let typed = Self.typedMarker.trimmingCharacters(in: .whitespaces)
-        #expect(closing.markdown.contains(typed), "the closing push read the typing: the poll carried it first")
+        #expect(closing.markdown.contains(typed), "the closing push read the typing: the flush carried it first")
         let stored = try rig.assembledMarkdown()
         #expect(stored.contains(Self.typedAnchor + Self.typedMarker), "the typed sentence is in the saved document")
         let notes = EditorFirstFootnoteLifecycleTests.footnoteLabels(in: stored)
@@ -166,14 +168,14 @@ struct EditorFirstClosingPushTests {
             "and the Notes still match the references: \(notes.definitions.count) definitions")
     }
 
-    // MARK: - F6: the forced poll did not complete
+    // MARK: - F6: the flush did not complete
 
-    @Test("F6: when the forced poll does not complete, the closing push does nothing and the save falls back to content with the typing")
+    @Test("F6: when the flush (`flushAndAck`) does not complete, the closing push does nothing and the save falls back to content with the typing")
     func testClosingPushIsSkippedWhenThePollDidNotComplete_book6() async throws {
-        // The editor holds typing that is not in the database yet (the poll is wedged, so it cannot carry it); `content` has it (the
-        // editor's echo), and the save's fetch fails, so the save falls back to `content`. Reading the database after a poll that did
+        // The editor holds typing that is not in the database yet (the flush is wedged, so it cannot carry it); `content` has it (the
+        // editor's echo), and the save's fetch fails, so the save falls back to `content`. Reading the database after a flush that did
         // not complete would hand `content` an OLDER document and the save would write that.
-        let scenario = try await setUp(renumber: false, typing: true, contentEchoesTyping: true, fetchFails: true, wedgePoll: true)
+        let scenario = try await setUp(renumber: false, typing: true, contentEchoesTyping: true, fetchFails: true, wedgeFlush: true)
         let rig = scenario.rig
         defer { rig.js.releaseWedge() }
 
@@ -181,7 +183,7 @@ struct EditorFirstClosingPushTests {
 
         #expect(
             !rig.pushes.contains { $0.preserveUserBlocks },
-            "no closing push may be made after a poll that did not complete: \(rig.pushes.count) pushes")
+            "no closing push may be made after a flush that did not complete: \(rig.pushes.count) pushes")
         #expect(!rig.editorState.isResettingContent, "and nothing is left set")
         let stored = try rig.assembledMarkdown()
         #expect(stored.contains(Self.typedAnchor + Self.typedMarker), "the typed sentence is in the saved document (written from `content`)")

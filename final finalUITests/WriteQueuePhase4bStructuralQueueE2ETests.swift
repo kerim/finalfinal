@@ -3585,8 +3585,8 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
     /// section than the one restored) and a sentence typed; the window is brought to the front again and the 1.1 row of the version gets
     /// Replace Current Section, confirmed. Afterwards: the sentence typed while the window was open is in the document (database and
     /// screen), once, in the Anchor05 line; section 1.1 is the version's again (EDITEDSQ gone); one `replace-editor-first mode=section
-    /// ... ok=true` line and no fallback line. How long the typing was before the restore click is printed (the poll may or may not
-    /// have saved it by then; the test cannot choose).
+    /// ... ok=true` line and no fallback line. How long the typing was before the restore click is printed (the page's report may or may not
+    /// have reached the database by then; the test cannot choose).
     func testTypeWhileVersionHistoryOpenThenReplace_article() {
         let size = Phase4bDelSize.article
         let title = Phase4bDelSize.restoreSectionTitle

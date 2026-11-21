@@ -8,10 +8,10 @@
 //  preserves bold, italic, inline code, links, and highlights inside table
 //  cells. Each mark type has its own test because failures are independent.
 //
-//  Timing: ≥600ms sleep after setContent ensures at least one full 500ms
-//  block-sync poll fires before asserting. Using 300ms (the existing
-//  EditorBridgeTests pattern) is shorter than the poll cycle and would
-//  produce flaky failures on slow hardware.
+//  Timing: ≥600ms sleep after setContent gives the page time to post its block
+//  report (at most 250 ms after the change settles; a lost one is re-sent after 2 s)
+//  before asserting. Using 300ms (the existing EditorBridgeTests pattern) leaves
+//  too little margin over that and would produce flaky failures on slow hardware.
 //
 
 import XCTest

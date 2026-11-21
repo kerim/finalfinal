@@ -9,7 +9,7 @@
 //  A failure of that write is logged and NON-FATAL: it must not stop the range replace (N33), and its own
 //  partial work must not survive (it runs in a savepoint).
 //
-//  Shares `makeStack` / `TestStack` (BlockSyncPollWatchdogTests.swift) with the other FB tests.
+//  Shares `makeStack` / `TestStack` (ScriptedJSSupport.swift) with the other FB tests.
 //
 
 import Foundation

@@ -149,11 +149,11 @@ struct BlockInsertHeadingParagraphOrderTests {
     // guard). Swift's insert branch (Database+Blocks.swift ~408-411) then falls back to
     // the shared `nextSortOrder` counter, which is seeded from MAX(sortOrder) at the START
     // of ITS OWN transaction — i.e. AFTER the paragraph's insert already committed in an
-    // earlier, separate poll cycle. The heading is placed immediately after the paragraph
+    // earlier, separate report batch. The heading is placed immediately after the paragraph
     // it was meant to introduce.
     //
     // This is deliberately modeled as TWO SEPARATE applyBlockChangesFromEditor calls
-    // (two poll cycles), not one batch — see the comment inline for why a single batch
+    // (two editor reports), not one batch — see the comment inline for why a single batch
     // does NOT reproduce this (the shared in-batch counter assigns position-order-correct
     // values to same-batch nil-anchor inserts).
 
@@ -166,7 +166,7 @@ struct BlockInsertHeadingParagraphOrderTests {
         let pid = try TestFixtureFactory.getProjectId(from: db)
         let existingParagraph = try TestFixtureFactory.fetchBlocks(from: db).first!
 
-        // Cycle 1 (earlier poll): user types a brand-new paragraph at the very end of
+        // Cycle 1 (earlier report): user types a brand-new paragraph at the very end of
         // the document (a real, resolvable anchor — nothing unusual about this insert).
         let cycle1 = BlockChanges(inserts: [
             BlockInsert(tempId: "temp-p", blockType: "paragraph", textContent: "New body paragraph.",
@@ -177,7 +177,7 @@ struct BlockInsertHeadingParagraphOrderTests {
         let paragraphId = mapping1["temp-p"]!
         let paragraphSO = try TestFixtureFactory.fetchBlocks(from: db).first { $0.id == paragraphId }!.sortOrder
 
-        // Cycle 2 (later, separate poll — the paragraph above is now a committed,
+        // Cycle 2 (later, separate report — the paragraph above is now a committed,
         // permanent-id row): user goes back to the very start of the new paragraph and
         // prepends a heading for it. From the JS doc's perspective this heading is at
         // position 0 (nothing precedes it), so detectChanges emits afterBlockId: nil.

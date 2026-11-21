@@ -2566,7 +2566,7 @@ extension WriteQueuePhase4bDeleteFlowE2ETests {
 
     /// How long the footnote write's Notes notification is delayed after the write committed in the `_renumberFirst_` tests
     /// (`FF_UI_TESTING_FOOTNOTE_WRITE_HOLD_MS`; nothing is blocked: the database writer stays free, so typing saves and the bibliography
-    /// rebuild still go through). The Notes push into the editor lands about that long (plus the forced poll and the push, about 0.6 s on
+    /// rebuild still go through). The Notes push into the editor lands about that long (plus the rebuild's flush and the push, about 0.6 s on
     /// the article) after the renumber, and it must land after the first typed key. The typing starts when the renumber has been seen or the
     /// click back into the paragraph has finished, whichever is later, and the typing itself takes time that grows with the document. VM
     /// figures, in seconds after the renumber: six-chapter book, the first typed character reached the app at +8.9 (renumber 16:15:19.2,

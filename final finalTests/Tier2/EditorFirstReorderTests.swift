@@ -135,7 +135,7 @@ struct EditorFirstReorderTests: QuickUndoFixtures {
 
     // MARK: - U4
 
-    // U4: keystrokes made in the instant after the drop (the click is over and the job is reserved, no poll has run) are kept. The user
+    // U4: keystrokes made in the instant after the drop (the click is over and the job is reserved, no report has run) are kept. The user
     // types into Bravo, a paragraph the move does not touch the text of, and the typing reaches the database and stays on the screen.
     //
     // What this test can and cannot say: the rig answers the editor's JavaScript with a script, so it cannot reproduce WebKit's
@@ -439,7 +439,7 @@ extension EditorFirstReorderTests {
 
     // Binding extras 8: in Markdown mode the drop keeps the old whole-document body (the editor is never asked), it still counts as an
     // out-of-queue write, the entry carries its own snapshot id, and the content state is idle afterwards so typing straight after is
-    // polled and saved.
+    // reported and saved.
     //
     // t-4a8fd8af slice 2 (Markdown drag, round 3a): a Markdown drag now goes editor-first when `MarkdownEditorFirstSwitch` is on (the
     // default). This test is about the OLD body, which the switch still gives (the kill switch, and a refused or twice-mismatched press),
@@ -462,7 +462,7 @@ extension EditorFirstReorderTests {
         #expect(r.clicks.isEmpty, "the Rich Text editor was asked to move sections in Markdown mode")
         #expect(
             r.rig.editorState.contentState == .idle,
-            "the content state is \(r.rig.editorState.contentState): typing straight after would not be polled")
+            "the content state is \(r.rig.editorState.contentState): typing straight after would not be reported")
         #expect(r.rig.editorState.structuralOutOfQueueGeneration > before, "the old body no longer counts as an out-of-queue write")
         let entry = try #require(r.rig.unifiedUndo.undoStack.last)
         #expect(entry.kind == .sectionReorder && !entry.isEditorFirst && entry.undoSnapshotId != nil, "got \(entry)")

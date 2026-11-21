@@ -13,7 +13,7 @@
 //  inherit `.serialized`/`.timeLimit(.minutes(1))` and share `makeWriterStack`/`stamp`
 //  (widened from `private` to internal in that file for exactly this reason) and
 //  `WriterEventSignal`/`WriterEventRecorder`, same precedent as
-//  `BlockSyncPollWatchdogTests+RebuildSettle.swift`'s R1/R2 for the sibling suite.
+//  the deleted `BlockSyncPollWatchdogTests+RebuildSettle.swift`'s R1/R2 for the sibling suite.
 //
 //  Most of these use a simpler pattern than W2/W3/W4/W7's Task-plus-waitForTurn dance:
 //  where a test only needs a later sequence admitted AFTER an earlier one has already
@@ -55,7 +55,7 @@ extension DocumentWriterTests {
         // own turn-stall timer would never arm and this test would hang forever.
         // A keep-alive ticket parked on seq 2 (discarded once it resolves) is the
         // same precedent every pre-addendum expiry test (W7/W11-W14) already
-        // establishes via a real second poll cycle.
+        // establishes via a real second writer turn.
         let keepAlive = writer.reserve()
         Task { _ = await keepAlive.waitForTurn() }
         await abandoned1.wait()
