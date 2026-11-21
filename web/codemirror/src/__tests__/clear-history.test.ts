@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Proof-obligation tests for clearHistory() (api.ts) -- the CodeMirror analog of Milkdown's
+// Proof-obligation tests for clearHistory() (state-install.ts) -- the CodeMirror analog of Milkdown's
 // clearEditorHistory() fix. Uses the same real-EditorView harness pattern as
 // set-content-selection.test.ts (which already covers this module's beforeAll jsdom
 // Range.getBoundingClientRect polyfill needed by installLineHeightFix()).
@@ -9,8 +9,8 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { clearHistory } from '../api';
 import { setEditorExtensions, setEditorView } from '../editor-state';
+import { clearHistory } from '../state-install';
 
 // jsdom has no real layout engine and doesn't implement Range.prototype.getBoundingClientRect.
 // clearHistory() calls installLineHeightFix(), which measures dummy elements via the Range API

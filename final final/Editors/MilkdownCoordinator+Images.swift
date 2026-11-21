@@ -42,7 +42,7 @@ extension MilkdownEditor.Coordinator {
             // same `pasteImage` message channel (see handlePaste/handleDrop in image-plugin.ts).
             insertImageBlock(src: relativePath, alt: suggestedName ?? "", origin: "clipboard")
         } catch {
-            ImageImportErrorPresenter.logFailure(error, editor: "MilkdownEditor", action: "paste")
+            DebugLog.log(.editor, "[MilkdownEditor] Image paste failed: \(error.localizedDescription)")
             ImageImportErrorPresenter.present(error, restoringFocusTo: webView, context: "MilkdownEditor paste-image-error alert dismiss")
         }
     }
@@ -68,7 +68,7 @@ extension MilkdownEditor.Coordinator {
             let alt = (url.lastPathComponent as NSString).deletingPathExtension
             insertImageBlock(src: relativePath, alt: alt, origin: "picker")
         } catch {
-            ImageImportErrorPresenter.logFailure(error, editor: "MilkdownEditor", action: "import")
+            DebugLog.log(.editor, "[MilkdownEditor] Image import failed: \(error.localizedDescription)")
             ImageImportErrorPresenter.present(error, restoringFocusTo: webView, context: "MilkdownEditor image-picker-error alert dismiss")
         }
     }

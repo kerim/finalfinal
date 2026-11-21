@@ -100,18 +100,17 @@ import { ChangeSet, EditorSelection, type Text, Transaction } from '@codemirror/
 import type { EditorView } from '@codemirror/view';
 import { describeError } from '../../shared/log-safe';
 import {
-  installState,
   leaderMismatchDetail,
   type MarkdownRestoreRequest,
   type MarkdownStructuralFailure,
   type MarkdownStructuralResult,
   parseRequest,
   scanDocument,
-  trace,
 } from './api-structural-markdown';
 import { getEditorExtensions, getEditorView } from './editor-state';
 import { clearRecentUserEditSpan } from './recent-edit-span';
 import { type MovedRange, removedSpans, withoutRedoEventsTouching } from './redo-branch';
+import { installState, trace } from './state-install';
 import { computeRefinedChanges } from './text-diff';
 import { withAppOrigin } from './typewriter-plugin';
 import { deleteRegistryEntry, getRegistry, setRegistryEntry, setUndoDescriptor } from './undo-coordinator';

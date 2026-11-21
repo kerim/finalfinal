@@ -24,12 +24,12 @@
 import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { type EditorState, type Text, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { clearHistory } from './api';
 import type { MarkdownEntryExtras } from './api-structural-markdown';
 import { derivedCorrection } from './derived-correction';
 import { explainTextDifference } from './derived-equivalence';
 import { getEditorView } from './editor-state';
 import { resetSetAsideRedo } from './redo-branch';
+import { clearHistory } from './state-install';
 import { discardOwedTypingPush, holdTypingPushes, releaseTypingPushes } from './typing-push-hold';
 import { docAtPress, TypingCollector, typingReplay } from './typing-rebase';
 
@@ -210,7 +210,7 @@ export function clearStructuralUndoRegistry(): void {
 
 /** Eviction mini-barrier (see docs/architecture/unified-undo.md's Eviction section): the
  * oldest structural entry just fell off the undo
- * stack at capacity. Clears this editor's OWN text-undo history (`clearHistory`, `./api.ts`)
+ * stack at capacity. Clears this editor's OWN text-undo history (`clearHistory`, `./state-install.ts`)
  * AND removes just that ONE evicted entry from the registry -- pre-boundary text steps must not
  * stay reachable past a boundary the timeline no longer guards against (H1/H2). Note: Markdown structural entries DO swap their
  * `checkpoint` back in (api-structural-markdown.ts), so after this rebuild another entry's checkpoint still carries its own

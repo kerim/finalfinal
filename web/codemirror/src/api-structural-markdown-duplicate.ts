@@ -91,11 +91,11 @@ import {
   type MarkdownStructuralResult,
   parseRequest,
   scanDocument,
-  trace,
 } from './api-structural-markdown';
 import { getEditorView } from './editor-state';
 import { clearRecentUserEditSpan } from './recent-edit-span';
 import type { MovedRange } from './redo-branch';
+import { trace } from './state-install';
 import { withAppOrigin } from './typewriter-plugin';
 import { deleteRegistryEntry, getRegistry, setRegistryEntry, setUndoDescriptor } from './undo-coordinator';
 

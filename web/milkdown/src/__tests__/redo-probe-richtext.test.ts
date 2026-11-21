@@ -47,7 +47,11 @@ import { setContentWithBlockIds } from '../api-content';
 import { deleteSectionEditorFirst } from '../api-section-delete';
 import { duplicateSectionEditorFirst, redoSectionDuplicateEditorFirst } from '../api-section-duplicate';
 import { reorderSectionsEditorFirst } from '../api-section-reorder';
-import { redoSectionDeleteEditorFirst, undoSectionDeleteEditorFirst } from '../api-section-undo';
+import {
+  clearStructuralUndoRegistryAndRedoRecords,
+  redoSectionDeleteEditorFirst,
+  undoSectionDeleteEditorFirst,
+} from '../api-section-undo';
 import {
   type ReplaceRangePayload,
   redoReplaceRangeEditorFirst,
@@ -58,7 +62,13 @@ import { bibliographyEndMarkerPlugin } from '../bibliography-end-marker-plugin';
 import { bibliographyPlugin } from '../bibliography-plugin';
 import { getAllBlockIds } from '../block-id-plugin';
 import { footnotePlugin, renumberFootnotes } from '../footnote-plugin';
-import { redoBranchOf, setAsideRedoBranch, setAsideRedoOf } from '../redo-branch';
+import {
+  putBackSetAsideRedo,
+  redoBranchOf,
+  type SetAsideRedo,
+  setAsideRedoBranch,
+  setAsideRedoOf,
+} from '../redo-branch';
 import { getRegistry, receiveUndoOutcome, setUndoDescriptor } from '../undo-coordinator';
 import {
   endOfNthParagraph,
@@ -1520,5 +1530,66 @@ describe('RR17: the put-back is invisible to Swift', () => {
         .map((p) => p.handler),
       'nothing the put-back did reaches Swift'
     ).toEqual([]);
+  });
+});
+
+// ================================================================================================================
+// RR19-RR21: how the set-aside records are kept and dropped (t-1ea8e72b). Three behaviours with no test of their own until now:
+// a record for an operation that has left the registry does not outlive the next store (memory only), the barrier clear takes the
+// records with the registry, and a put-back that refuses still uses up its record, so no later redo can take it.
+// ================================================================================================================
+
+describe('RR19: a stored record prunes the records of operations that have left the registry', () => {
+  // Break patch (RR19.patch): in `setAsideRedoBranch` (redo-branch.ts) delete the `for (const key of Array.from(setAside.keys())) { ... }` loop.
+  // Predicted failure: `the record of an operation that left the registry was kept`.
+  it('RR19: storing a record for B while only B is live forgets the record kept for A', () => {
+    // Stubs: the store never looks inside a record.
+    const recordA = { depthAfterUndo: 0 } as unknown as SetAsideRedo;
+    const recordB = { depthAfterUndo: 0 } as unknown as SetAsideRedo;
+    setAsideRedoBranch('A', recordA, ['A']);
+    expect(setAsideRedoOf('A'), 'PREMISE: the record for A is kept').toBe(recordA);
+
+    setAsideRedoBranch('B', recordB, ['B']); // the registry holds only B now: A's entry is gone
+
+    expect(setAsideRedoOf('A'), 'the record of an operation that left the registry was kept').toBeUndefined();
+    expect(setAsideRedoOf('B'), 'the new record is kept').toBe(recordB);
+  });
+});
+
+describe('RR20: the barrier clear takes the set-aside records with the registry', () => {
+  // Break patch (RR20.patch): in `clearStructuralUndoRegistryAndRedoRecords` (api-section-undo.ts) delete the `resetSetAsideRedo();` line.
+  // Predicted failure: `the barrier clear left the set-aside record`.
+  it('RR20: after a Duplicate, a typed sentence undone and a quick undo, clearStructuralUndoRegistry forgets the record', async () => {
+    const { view, record } = await duplicateTypedTwiceThenUndone(); // PREMISE inside: the quick undo kept a record for OP aside
+    expect(getRegistry().has(OP), 'PREMISE: the operation is in the registry').toBe(true);
+    expect(redoDepth(view.state), 'PREMISE: the typing waits in the redo list').toBeGreaterThan(0);
+    expect(record.branch.eventCount, 'PREMISE: the record holds that redo list').toBeGreaterThan(0);
+
+    clearStructuralUndoRegistryAndRedoRecords(); // what a barrier (zoom, project switch, mode switch) does through window.FinalFinal
+
+    expect(getRegistry().has(OP), 'the barrier clear kept the registry entry').toBe(false);
+    expect(setAsideRedoOf(OP), 'the barrier clear left the set-aside record').toBeUndefined();
+  });
+});
+
+describe('RR21: a put-back that refuses still uses up its record', () => {
+  // Break patch (RR21.patch): in `putBackSetAsideRedo` (redo-branch.ts) delete the `finally { setAside.delete(opId); }` block.
+  // Predicted failure: `the refused put-back left its record`.
+  it('RR21: a record whose redo list has changed since the undo is refused, forgotten, and leaves the live list as it was', async () => {
+    const { view, record } = await duplicateTypedTwiceThenUndone();
+    // The same record, as if the list had held 999 events when the undo kept it aside: the live list does not, so the put-back refuses.
+    setAsideRedoBranch(OP, { ...record, depthAfterUndo: 999 }, [OP]);
+    const liveDepth = redoDepth(view.state);
+    const stateBefore = view.state;
+
+    const outcome = putBackSetAsideRedo(view, OP, getAllBlockIds());
+
+    expect(outcome, 'the put-back was not refused').toMatchObject({ putBack: false });
+    expect((outcome as { reason: string }).reason).toContain('the redo list changed since the undo');
+    expect(setAsideRedoOf(OP), 'the refused put-back left its record').toBeUndefined();
+    expect(redoDepth(view.state), 'a refused put-back changed the live redo list').toBe(liveDepth);
+    expect(view.state, 'a refused put-back changed the editor state').toBe(stateBefore);
+    // A second press has nothing to take: null, not a second refusal.
+    expect(putBackSetAsideRedo(view, OP, getAllBlockIds())).toBeNull();
   });
 });

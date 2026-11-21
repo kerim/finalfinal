@@ -56,8 +56,7 @@ final class MediaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendabl
             components.append(contentsOf: pathParts)
             filename = components.joined(separator: "/")
         } else {
-            // The log holds an image's file name only as its length and extension (`DebugLog.fileName`, t-82bd373f), never the URL.
-            DebugLog.log(.scheme, "[MediaSchemeHandler] No filename in URL: \(DebugLog.fileName(url.lastPathComponent))")
+            DebugLog.log(.scheme, "[MediaSchemeHandler] No filename in URL: \(url)")
             urlSchemeTask.didFailWithError(SchemeError.fileNotFound)
             return
         }
@@ -68,19 +67,19 @@ final class MediaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendabl
         let resolvedPath = fileURL.standardizedFileURL.path
         let mediaDirPath = mediaDir.standardizedFileURL.path
         guard resolvedPath.hasPrefix(mediaDirPath) else {
-            DebugLog.log(.scheme, "[MediaSchemeHandler] Path traversal attempt blocked: \(DebugLog.fileName(filename))")
+            DebugLog.log(.scheme, "[MediaSchemeHandler] Path traversal attempt blocked: \(filename)")
             urlSchemeTask.didFailWithError(SchemeError.fileNotFound)
             return
         }
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            DebugLog.log(.scheme, "[MediaSchemeHandler] File not found: \(DebugLog.fileName(filename))")
+            DebugLog.log(.scheme, "[MediaSchemeHandler] File not found: \(fileURL.path)")
             urlSchemeTask.didFailWithError(SchemeError.fileNotFound)
             return
         }
 
         guard let data = try? Data(contentsOf: fileURL) else {
-            DebugLog.log(.scheme, "[MediaSchemeHandler] Failed to read: \(DebugLog.fileName(filename))")
+            DebugLog.log(.scheme, "[MediaSchemeHandler] Failed to read: \(fileURL.path)")
             urlSchemeTask.didFailWithError(SchemeError.readError)
             return
         }

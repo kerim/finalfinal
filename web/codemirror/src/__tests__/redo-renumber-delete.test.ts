@@ -401,7 +401,7 @@ describe('P1 an install that keeps the document keeps the scroll position', () =
   // Code review BR-F1: `view.setState` rebuilds the DocView and loses the scroll position; a scroll-to-caret afterwards would pull the
   // page back to the caret when Swift's timer lands a renumber while the user is looking elsewhere. jsdom has no layout, so the test pins
   // the mechanism: the installs that keep the document take `scrollSnapshot()` before the swap, the structural undo swap does not.
-  // Break patch (P1.patch): in `installState` (api-structural-markdown.ts) make `if (keepScroll)` read `if (keepScroll && false)`.
+  // Break patch (P1.patch): in `installState` (state-install.ts) make `if (keepScroll)` read `if (keepScroll && false)`.
   // Predicted failure: `the renumber-keep took no scroll snapshot`.
   it('the renumber-keep and the Delete click trim take a scroll snapshot; the structural undo swap does not', () => {
     load(FOOTNOTED);
@@ -487,7 +487,7 @@ describe('P4b the two forms of a renumber give one document', () => {
 describe('P2 the search query survives a state install', () => {
   // Code review BR-F2: the new state initialises the CodeMirror search field empty while api.ts keeps its own module copy of the query,
   // so Find Next / Find Previous found nothing after any install. The query is carried across through `CARRIED_STATE`.
-  // Break patch (P2.patch): in `CARRIED_STATE` (api-structural-markdown.ts) make `if (query.search !== '')` read
+  // Break patch (P2.patch): in `CARRIED_STATE` (state-install.ts) make `if (query.search !== '')` read
   // `if (query.search !== '' && false)`. Predicted failure: `the search query was lost by the install`.
   it('a query set before the renumber-keep is still the query afterwards', () => {
     load(FOOTNOTED);

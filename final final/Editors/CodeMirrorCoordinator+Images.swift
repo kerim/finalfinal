@@ -38,7 +38,7 @@ extension CodeMirrorEditor.Coordinator {
 
             insertImageBlock(src: relativePath, alt: suggestedName ?? "")
         } catch {
-            ImageImportErrorPresenter.logFailure(error, editor: "CodeMirrorEditor", action: "paste")
+            DebugLog.log(.editor, "[CodeMirrorEditor] Image paste failed: \(error.localizedDescription)")
             ImageImportErrorPresenter.present(error, restoringFocusTo: webView, context: "CodeMirrorEditor paste-image-error alert dismiss")
         }
     }
@@ -66,7 +66,7 @@ extension CodeMirrorEditor.Coordinator {
             let alt = (url.lastPathComponent as NSString).deletingPathExtension
             insertImageBlock(src: relativePath, alt: alt)
         } catch {
-            ImageImportErrorPresenter.logFailure(error, editor: "CodeMirrorEditor", action: "import")
+            DebugLog.log(.editor, "[CodeMirrorEditor] Image import failed: \(error.localizedDescription)")
             ImageImportErrorPresenter.present(error, restoringFocusTo: webView, context: "CodeMirrorEditor image-picker-error alert dismiss")
         }
     }

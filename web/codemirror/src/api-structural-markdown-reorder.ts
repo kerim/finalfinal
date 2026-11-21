@@ -94,7 +94,6 @@ import { describeError } from '../../shared/log-safe';
 import {
   ATX_HEADING,
   type DocumentScan,
-  installState,
   isRecord,
   type LeaderCandidate,
   leaderMismatchDetail,
@@ -104,10 +103,10 @@ import {
   parseLeaders,
   scanDocument,
   stripLeadingHidden,
-  trace,
 } from './api-structural-markdown';
 import { getEditorExtensions, getEditorView } from './editor-state';
 import { type MovedRange, removedSpans, withoutRedoEventsTouching } from './redo-branch';
+import { installState, trace } from './state-install';
 import { withAppOrigin } from './typewriter-plugin';
 import { deleteRegistryEntry, getRegistry, setRegistryEntry, setUndoDescriptor } from './undo-coordinator';
 

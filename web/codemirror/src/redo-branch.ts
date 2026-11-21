@@ -260,7 +260,7 @@ export type RedoPutBack =
  * The state to install after the structural redo has landed: the live document, selection and DONE branch, plus the redo branch that
  * was set aside at the undo, mapped from the document it belonged to onto the document that is now on the screen. `depthBeforeRedo` is
  * the redo depth read BEFORE the redo's own dispatch. Returns null when nothing was set aside for `opId`; takes (removes) the record
- * either way. Never throws. The caller installs `state` (api-structural-markdown.ts `installState`); the document is not touched.
+ * either way. Never throws. The caller installs `state` (state-install.ts `installState`); the document is not touched.
  */
 export function putBackRedo(
   view: EditorView,
@@ -371,7 +371,7 @@ export function keepRedoList(state: EditorState): KeptRedo | null {
 
 /** The state to install after the recorded change has landed: the live document, selection and DONE branch, with the kept redo list
  * mapped onto the live document through `changes`, the change set of that very transaction (`tr.changes`: `kept.doc` -> live). The
- * caller installs `state` (api-structural-markdown.ts `installState`); the document is not touched. Never throws. */
+ * caller installs `state` (state-install.ts `installState`); the document is not touched. Never throws. */
 export function keptRedoOnto(
   view: EditorView,
   kept: KeptRedo,

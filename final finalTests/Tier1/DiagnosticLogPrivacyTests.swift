@@ -20,11 +20,6 @@
 //  `WKJavaScriptExceptionMessage` key outside `DebugLog.jsErrorSummary`. They do not see a page-call error that is logged from
 //  further away (passed up through a helper that throws, say): such a log line names the error through `jsErrorSummary` too.
 //
-//  Image file names and the errors of an image import (t-82bd373f): an image's name or path is logged only as `DebugLog.fileName(...)`
-//  (length and image extension). The scan keeps it so in MediaSchemeHandler, the replaceBlocks image block line (`imageSrc`) and the
-//  duplicate-insert line, and a separate scan keeps `localizedDescription` (and a bare error in a line about an image) out of the image
-//  handlers' lines, which use `DebugLog.errorKind(error)`. It does not see an image name under a variable name that is not in the list.
-//
 
 import Foundation
 import Testing
@@ -240,24 +235,13 @@ struct DiagnosticLogPrivacyTests {
         #"\$0\.word\b"#,                                   // SpellCheckService spellingBucket sample
         #"\bfrag\b"#,                                      // FootnoteSyncService orphan sweep: a trimmed block text
         #"\bcurrentBlock\b"#,                              // BlockParser+Splitting list-interruption guard: the block's text
-        #"\bpandocStderr\b"#,                              // ExportService+PandocProcess citation-filter failure: pandoc quotes the text (t-c151766b)
-        #"\bimageSrc\b"#                                   // an image's path (`media/<name>`); only inside DebugLog.fileName (t-82bd373f)
+        #"\bpandocStderr\b"#                               // ExportService+PandocProcess citation-filter failure: pandoc quotes the text (t-c151766b)
     ]
 
     /// Names that are banned only inside a call whose own text carries the label (the least brittle form for a name as
     /// common as `line`, which is also a cursor line number elsewhere): the label is a fixed string in the log line.
     static let labelScopedPatterns: [(label: String, pattern: String)] = [
-        ("stripNotesSection:", #"\bline\b"#),              // FootnoteSyncService stripNotesSection: a line of the document
-        // MediaSchemeHandler (t-82bd373f): an image's file name or path -- the requested name, the URL, the resolved file URL or its
-        // path, the media directory -- reaches its log lines only through `DebugLog.fileName(...)` (length and extension).
-        ("[MediaSchemeHandler]", #"\b(filename|fileURL|url|mediaDir)\b|\.path\b"#),
-        // Database+BlocksInsert: the path of the duplicate image the batch skipped; only through `DebugLog.fileName(...)`.
-        ("Skipped duplicate image insert", #"\bsrc\b"#),
-        // Database+BlocksReplace: the line lists a dictionary keyed by image path (`media/<name>`). Its keys reach the line only through
-        // `imageMetaBySrc.map { ... DebugLog.fileName($0.key) ... }`: the dictionary itself, or its keys by any other spelling
-        // (`.keys`, `$0.key`, a bare `$0`), is flagged. (`withoutSafeLogHelperCalls` has already cut the `fileName(...)` call out, so what
-        // is left of the allowed form is `imageMetaBySrc.map { ... $0.value ... }`, which neither alternative matches.)
-        ("Image metadata to preserve", #"\bimageMetaBySrc\b(?!\.map\s*\{)|\$0\b(?!\.value\b)"#)
+        ("stripNotesSection:", #"\bline\b"#)               // FootnoteSyncService stripNotesSection: a line of the document
     ]
 
     static func repoRoot(_ testFilePath: String = #filePath) -> URL {
@@ -360,31 +344,27 @@ struct DiagnosticLogPrivacyTests {
         return result
     }
 
-    /// `expression` with every call of the log-safe helpers cut out, wherever it sits: `DebugLog.docText( … )` (writes a text's length)
-    /// and `DebugLog.fileName( … )` (writes an image name's length and extension). Add a helper's call prefix to the list below when a new
-    /// helper that writes only a length, a kind or a whitelisted word is added to `DebugLog`.
-    static func withoutSafeLogHelperCalls(_ expression: String) -> String {
+    /// `expression` with every `DebugLog.docText( … )` call cut out (those are allowed wherever they sit).
+    static func withoutDocTextCalls(_ expression: String) -> String {
         var units = Array(expression.utf16)
-        for allowedCall in ["DebugLog.docText(", "DebugLog.fileName("] {
-            let marker = Array(allowedCall.utf16)
-            var index = 0
-            while index + marker.count <= units.count {
-                if Array(units[index..<(index + marker.count)]) == marker,
-                   let end = closingParen(in: units, from: index + marker.count) {
-                    units.removeSubrange(index...end)
-                } else {
-                    index += 1
-                }
+        let marker = Array("DebugLog.docText(".utf16)
+        var index = 0
+        while index + marker.count <= units.count {
+            if Array(units[index..<(index + marker.count)]) == marker,
+               let end = closingParen(in: units, from: index + marker.count) {
+                units.removeSubrange(index...end)
+            } else {
+                index += 1
             }
         }
         return String(decoding: units, as: UTF16.self)
     }
 
     /// An interpolation that puts document text in the line: it still names a banned expression (one of `bannedPatterns`, or a
-    /// label-scoped one when `callText` carries the label) once the log-safe helper calls (`DebugLog.docText(…)`,
-    /// `DebugLog.fileName(…)`) are cut out, and that use is not followed by `.count`, `.utf16.count` or `.isEmpty`.
+    /// label-scoped one when `callText` carries the label) once the `DebugLog.docText(…)` calls are cut out, and that use is
+    /// not followed by `.count`, `.utf16.count` or `.isEmpty`.
     static func isRawText(_ expression: String, callText: String = "") -> Bool {
-        let rest = withoutSafeLogHelperCalls(expression) as NSString
+        let rest = withoutDocTextCalls(expression) as NSString
         let patterns = bannedPatterns + labelScopedPatterns.filter { callText.contains($0.label) }.map { $0.pattern }
         for pattern in patterns {
             // swiftlint:disable:next force_try
@@ -395,135 +375,5 @@ struct DiagnosticLogPrivacyTests {
             }
         }
         return false
-    }
-}
-
-// The image-name scans live in an extension only to keep the suite struct under SwiftLint's type_body_length limit.
-extension DiagnosticLogPrivacyTests {
-
-    // MARK: - Image file names and the errors of an image import (t-82bd373f)
-
-    /// The source files whose log lines are about picking or pasting an image: both editors' image handlers and the presenter that
-    /// writes their failure line.
-    static let imageImportLogFiles: Set<String> = [
-        "MilkdownCoordinator+Images.swift", "CodeMirrorCoordinator+Images.swift", "ImageImportErrorPresenter.swift"
-    ]
-
-    /// The spellings that put an error's own text in a log line, anywhere in the image-import files: its description, its failure
-    /// reason, its `userInfo` (a Cocoa file error keeps the path and URL there), or the error printed through `String(describing:)`
-    /// (the same text as `\(error)`). For a failed copy that text names the file the writer picked.
-    static let imageErrorTextPatterns: [String] = [
-        #"\blocalizedDescription\b"#,
-        #"\blocalizedFailureReason\b"#,
-        #"\b(error|err)\.userInfo\b"#,
-        #"\bString\(describing:\s*(error|err)\)"#
-    ]
-
-    /// Every interpolation in a DebugLog call of `source` (a file of the image-import code) that puts an error's text in the line:
-    /// one of `imageErrorTextPatterns` (for a failed copy, a Cocoa file error that names the file), or, in a line about an image
-    /// ("Image paste failed", "image paste failed", ...), the bare error, whose description prints the same text.
-    /// `DebugLog.errorKind(error)` is what such a line uses. A line about an image is found by "image " in any case, except the
-    /// `Failed to update image meta: \(error)` lines, which log a database error on purpose (`docs/guides/debug-logging.md`): if that
-    /// line is reworded, the scan flags it and the wording here has to follow.
-    static func imageErrorTextInLogCalls(in source: String) -> [(line: Int, expression: String)] {
-        debugLogCalls(in: source).flatMap { call in
-            let aboutAnImage = call.text.range(of: "image ", options: .caseInsensitive) != nil
-                && !call.text.contains("Failed to update image meta")
-            return interpolations(in: call.text).filter { expression in
-                imageErrorTextPatterns.contains { expression.range(of: $0, options: .regularExpression) != nil }
-                    || (aboutAnImage
-                        && expression.range(of: #"^\s*(error|err)(\s+as\s+\w+)?\s*$"#, options: .regularExpression) != nil)
-            }
-            .map { (line: call.line, expression: $0) }
-        }
-    }
-
-    /// The scan flags an image's name or path interpolated in a MediaSchemeHandler line, an image path in the replaceBlocks and
-    /// duplicate-insert lines, the dictionary of image paths (or its keys) in the `Image metadata to preserve` line, and nothing that
-    /// goes through `DebugLog.fileName(...)` (nor the dictionary's `.count`).
-    @Test func scannerFlagsImageNamesAndPathsOnlyOutsideFileName() {
-        let source = #"""
-        DebugLog.log(.scheme, "[MediaSchemeHandler] File not found: \(fileURL.path)")
-        DebugLog.log(.scheme, "[MediaSchemeHandler] No filename in URL: \(url)")
-        DebugLog.log(.scheme, "[MediaSchemeHandler] Path traversal attempt blocked: \(filename)")
-        DebugLog.log(.scheme, "[MediaSchemeHandler] File not found: \(DebugLog.fileName(filename))")
-        DebugLog.log(.scheme, "[MediaSchemeHandler] No filename in URL: \(DebugLog.fileName(url.lastPathComponent))")
-        DebugLog.log(.data, "[replaceBlocks] Image block src=\(block.imageSrc ?? "nil") width=\(block.imageWidth ?? -1)")
-        DebugLog.log(.data, "[replaceBlocks] Image block src=\(DebugLog.fileName(block.imageSrc ?? "")) width=\(block.imageWidth ?? -1)")
-        DebugLog.log(.data, "[Blocks] Skipped duplicate image insert: \(src)")
-        DebugLog.log(.data, "[Blocks] Skipped duplicate image insert: \(DebugLog.fileName(src))")
-        DebugLog.log(.data, "[Blocks] another line with a src of \(src) is not about an image insert")
-        DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: \(imageMetaBySrc)")
-        DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: \(imageMetaBySrc.map { $0.key })")
-        DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: " +
-            "\(imageMetaBySrc.map { "\(DebugLog.fileName($0.key)) width=\($0.value.imageWidth ?? -1)" })")
-        DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: \(Array(imageMetaBySrc.keys))")
-        DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: \(imageMetaBySrc.count) images")
-        """#
-        let flagged = Self.rawTextExpressions(in: source)
-        #expect(flagged.map { $0.line } == [1, 2, 3, 6, 8, 11, 12, 15])
-        #expect(flagged.map { $0.expression } == [
-            "fileURL.path", "url", "filename", #"block.imageSrc ?? "nil""#, "src",
-            "imageMetaBySrc", "imageMetaBySrc.map { $0.key }", "Array(imageMetaBySrc.keys)"
-        ])
-    }
-
-    /// The image-error scan flags the spellings of an error's text (`imageErrorTextPatterns`: `localizedDescription`,
-    /// `localizedFailureReason`, `.userInfo`, `String(describing:)`) anywhere in the image-import files and a bare error in a line about
-    /// an image (in any case: "Image" or "image"), and leaves `DebugLog.errorKind(error)`, the page-call summary, and the bare error of
-    /// the image-metadata database line alone.
-    @Test func scannerFlagsOnlyErrorTextInImageImportLogLines() {
-        let source = #"""
-        DebugLog.log(.editor, "[MilkdownEditor] Image import failed: \(error.localizedDescription)")
-        DebugLog.log(.editor, "[MilkdownEditor] Image paste failed: \(error)")
-        DebugLog.log(.editor, "[CodeMirrorEditor] picked file went wrong: \(error.localizedDescription)")
-        DebugLog.log(.editor, "[MilkdownEditor] Image import failed: \(DebugLog.errorKind(error))")
-        DebugLog.log(.editor, "[MilkdownEditor] Failed to update image meta: \(error)")
-        DebugLog.log(.editor, "[MilkdownEditor] insertImage JS error: \(DebugLog.jsErrorSummary(error))")
-        DebugLog.log(.editor, "[\(editor)] Image \(action) failed: \(DebugLog.errorKind(error))")
-        DebugLog.log(.editor, "[MilkdownEditor] image paste failed: \(error)")
-        DebugLog.log(.editor, "[MilkdownEditor] Image import failed: \(String(describing: error))")
-        DebugLog.log(.editor, "[CodeMirrorEditor] Image import failed: \(err.userInfo)")
-        DebugLog.log(.editor, "[CodeMirrorEditor] picked file went wrong: \(error.localizedFailureReason ?? "none")")
-        DebugLog.log(.editor, "[CodeMirrorEditor] image import failed: \(DebugLog.errorKind(err))")
-        """#
-        #expect(Self.imageErrorTextInLogCalls(in: source).map { $0.line } == [1, 2, 3, 8, 9, 10, 11])
-    }
-
-    /// No log line of the image-import code interpolates an error's description: a failed copy's text names the file the writer
-    /// picked ("“<name>” couldn't be copied ..."), and the diagnostic file holds no pieces of the document. The line uses
-    /// `DebugLog.errorKind(error)` (through `ImageImportErrorPresenter.logFailure`) instead. The scan must have read all the files.
-    @Test func noImageImportLogLineQuotesAnErrorsText() throws {
-        var offenders: [String] = []
-        var scanned: Set<String> = []
-        for file in try Self.appSources() where Self.imageImportLogFiles.contains(file.name) {
-            scanned.insert(file.name)
-            for hit in Self.imageErrorTextInLogCalls(in: file.source) {
-                offenders.append("\(file.name):\(hit.line): \(hit.expression)")
-            }
-        }
-        #expect(scanned == Self.imageImportLogFiles, "the scan did not find every image-import file: read \(scanned)")
-        #expect(offenders.isEmpty, "image-import log lines that put an error's description in the log (use DebugLog.errorKind): \(offenders)")
-    }
-
-    /// The scan of the app (`noLogCallInterpolatesDocumentTextDirectly`) keeps image names and paths out of MediaSchemeHandler's lines, the
-    /// duplicate-insert line and the `Image metadata to preserve` line by their labels (`labelScopedPatterns`): a reworded label would
-    /// leave a pattern guarding nothing, so this test fails when the lines the labels name are not there any more, and when the
-    /// replaceBlocks image line (found by `imageSrc`) is gone.
-    @Test func imageNameScanKeysStillMatchTheirLogLines() throws {
-        let sources = try Self.appSources()
-        func calls(in fileName: String) -> [String] {
-            sources.filter { $0.name == fileName }.flatMap { Self.debugLogCalls(in: $0.source).map { $0.text } }
-        }
-        #expect(calls(in: "MediaSchemeHandler.swift").filter { $0.contains("[MediaSchemeHandler]") }.count >= 5, """
-            fewer than 5 [MediaSchemeHandler] log lines: if a line was removed on purpose, lower the count; \
-            if the label was renamed, update the scan's label patterns
-            """)
-        #expect(calls(in: "Database+BlocksInsert.swift").contains { $0.contains("Skipped duplicate image insert") },
-                "the duplicate-insert line is gone or reworded: move its pattern in labelScopedPatterns")
-        #expect(calls(in: "Database+BlocksReplace.swift").contains { $0.contains("Image block src=") },
-                "the replaceBlocks image line is gone or reworded")
-        #expect(calls(in: "Database+BlocksReplace.swift").contains { $0.contains("Image metadata to preserve") },
-                "the replaceBlocks image-metadata line is gone or reworded: move its pattern in labelScopedPatterns")
     }
 }

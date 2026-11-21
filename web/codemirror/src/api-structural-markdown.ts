@@ -82,15 +82,11 @@
 //   start of the next heading line, so the click first takes such events out of the redo list (`withoutRedoEventsTouching`, step 1b).
 
 import { historyField, isolateHistory, redoDepth } from '@codemirror/commands';
-import { getSearchQuery, type SearchQuery, setSearchQuery } from '@codemirror/search';
 import { ChangeSet, type EditorSelection, type EditorState, type Text, Transaction } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import type { EditorView } from '@codemirror/view';
 import { describeError } from '../../shared/log-safe';
 import type { MarkdownReorderRequest } from './api-structural-markdown-reorder';
 import { getEditorExtensions, getEditorView } from './editor-state';
-import { readImageMeta, setImageMeta } from './image-preview-plugin';
-import { installLineHeightFix } from './line-height-fix';
-import { clearRecentUserEditSpan } from './recent-edit-span';
 import {
   carryRedoBranch,
   clearSetAsideRedo,
@@ -100,7 +96,7 @@ import {
   setAsideRedo,
   withoutRedoEventsTouching,
 } from './redo-branch';
-import { resetSpellcheckAfterStateSwap } from './spellcheck-plugin';
+import { installState, trace } from './state-install';
 import { computeRefinedChanges } from './text-diff';
 import { withAppOrigin } from './typewriter-plugin';
 import { releaseTypingPushes } from './typing-push-hold';
@@ -257,20 +253,6 @@ export type MarkdownEntryExtras =
   | MarkdownReorderEntryExtras
   | MarkdownDuplicateEntryExtras
   | MarkdownRestoreEntryExtras;
-
-// === Diagnostics ===
-
-/** A diagnostic must never break the operation it observes. Counts, ids and timings only, never document text. */
-export function trace(message: string): void {
-  try {
-    (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({
-      type: 'debug',
-      message: `[STRUCT-TRACE] ${message}`,
-    });
-  } catch {
-    // Swallowed on purpose: see the comment above.
-  }
-}
 
 // === The line rule and the scan ===
 
@@ -804,47 +786,6 @@ export function markdownStructuralEditorFirst(json: string | object): MarkdownSt
 
 // === The undo / redo turn ===
 
-/** A carried-over piece of the live state that a wholesale state swap would otherwise lose, and how to put it back (O5). */
-interface CarriedState {
-  name: string;
-  /** Read from the LIVE state, before the swap. */
-  capture(state: EditorState): unknown;
-  /** Put back on the swapped-in view. */
-  reapply(view: EditorView, captured: unknown): void;
-}
-
-/**
- * Everything the swap must re-apply. There are no CodeMirror Compartments in this editor's extension set (the plan assumed some):
- * the settings live either in module state, which a state swap does not touch, or in a StateField, which the swapped-in state
- * brings back at the VALUE it had when the checkpoint was taken. What really needs help:
- *   * the image widths (a StateField, pushed by Swift as images are resized after the checkpoint);
- *   * the spellcheck results (module state, but their positions belong to the document just replaced);
- *   * the line-height patch (installed on the view's DocView, which `setState` replaces);
- *   * the search query (a library StateField that the new state initialises empty, while api.ts keeps its own module copy of the query:
- *     without this, Find Next / Find Previous after an install would find nothing).
- */
-const CARRIED_STATE: CarriedState[] = [
-  // First: it patches the view's NEW DocView, which every dispatch below measures with.
-  { name: 'lineHeightFix', capture: () => null, reapply: (view) => installLineHeightFix(view) },
-  {
-    name: 'imageMeta',
-    capture: (state) => readImageMeta(state),
-    reapply: (_view, captured) => setImageMeta(captured as Array<{ src: string; width: number }>),
-  },
-  { name: 'spellcheck', capture: () => null, reapply: () => resetSpellcheckAfterStateSwap() },
-  // The span the user last typed in was never remapped through the swap (a swap has no transaction): left alone, a Swift-derived
-  // `setContent` landing in the next 2.5 s can be classed as overlapping the typing and become its own undo step (L-1).
-  { name: 'recentEditSpan', capture: () => null, reapply: () => clearRecentUserEditSpan() },
-  {
-    name: 'searchQuery',
-    capture: (state) => getSearchQuery(state),
-    reapply: (view, captured) => {
-      const query = captured as SearchQuery;
-      if (query.search !== '') view.dispatch({ effects: setSearchQuery.of(query) });
-    },
-  },
-];
-
 /**
  * The state the undo installs (O24): the pre-op checkpoint with its own text history -- and the LIVE redo branch carried across,
  * mapped onto the checkpoint document (redo-branch.ts), so what the user typed after the command and then took back can still be
@@ -865,70 +806,6 @@ function buildSwappedState(entry: UndoRegistryEntry, live: EditorState, setAside
   }
   trace(`markdown-swap redo carry events=${carry.events} dropped=${carry.dropped} setAside=${setAsideCount}`);
   return carry.state;
-}
-
-export interface InstallOptions {
-  /** Which caller installs: 'swap' | 'put-back' | 'renumber-keep' | 'drag-trim' | 'delete-trim' | 'restore-trim'. Only for the trace. */
-  label: string;
-  /** Keep the scroll position instead of scrolling the caret into view. For installs that keep the document. */
-  keepScroll?: boolean;
-}
-
-/**
- * Puts `state` on the view in place of the current one, the way every swap here does: the wholesale `setState` (CodeMirror refuses it
- * during an update, and it throws before it changes anything), then the carried pieces of the old state that a swap would lose
- * (`CARRIED_STATE`), then the scroll. From the `setState` on nothing below may turn the swap into a failure.
- *
- * Every state install is EVERYDAY with benign effects: the height map is re-estimated, spellcheck underlines are reset and re-requested,
- * the status bar's selection count and the floating toolbar are cleared until the next selection change, and the typewriter reserve is
- * rebuilt. Callers (named in the trace by `label`): the structural undo ('swap'), the redo's put-back ('put-back'), the footnote renumber
- * that keeps a waiting redo list (api.ts, 'renumber-keep'), and the three clicks that first trim the redo list, the reorder
- * ('drag-trim', api-structural-markdown-reorder.ts), the Delete ('delete-trim') and the restore ('restore-trim',
- * api-structural-markdown-restore.ts).
- *
- * The scroll. The swaps bring back another document (or the checkpoint's view of it), so they scroll the caret into view ('nearest').
- * An install that KEEPS the document (`keepScroll`: the put-back, the renumber-keep, the two trims) must not move the page: it takes
- * `scrollSnapshot()` before the `setState` (which rebuilds the DocView and loses the scroll position) and dispatches it afterwards. The
- * renumber-keep is triggered by Swift's timer, not by the user, who may have scrolled away to look at the copy.
- *
- * Measured in the real app (VM, books of six and twelve chapters; a user who had scrolled away from the caret presses Cmd-Shift-Z to redo
- * a Duplicate): with the put-back install the page ends about 130 pt (about 6 lines) from where it was, and stays there; without the
- * put-back the structural redo alone moves the page off the screen, because the redo restores the selection and CodeMirror scrolls it
- * into view. So the install already keeps the page much closer than the redo does. Two attempts to remove the remaining 130 pt were
- * measured and dropped: a correction that puts a reference line a third of the way down the page back where it was made it worse (the
- * lines between the reference and the text being read keep changing height after the install), and parsing the new state up to the end
- * of the old viewport before the install changed nothing. An install with nothing else moving (the renumber-keep, triggered by Swift's
- * timer) has not been measured in the real app: the renumber is too rarely on time for the test to meet it.
- */
-export function installState(view: EditorView, state: EditorState, options: InstallOptions): void {
-  const { label, keepScroll = false } = options;
-  const captured = CARRIED_STATE.map((item) => ({ item, value: item.capture(view.state) }));
-  let scroll: ReturnType<EditorView['scrollSnapshot']> | null = null;
-  if (keepScroll) {
-    try {
-      scroll = view.scrollSnapshot();
-    } catch (error) {
-      trace(`markdown-install[${label}] scroll snapshot threw: ${describeError(error)}`);
-    }
-  }
-
-  // The only step that can throw, and it throws before it changes anything (CodeMirror refuses a swap during an update).
-  view.setState(state);
-
-  for (const { item, value } of captured) {
-    try {
-      item.reapply(view, value);
-    } catch (error) {
-      trace(`markdown-install[${label}] re-apply ${item.name} threw: ${describeError(error)}`);
-    }
-  }
-  try {
-    view.dispatch({
-      effects: scroll ?? EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 50 }),
-    });
-  } catch (error) {
-    trace(`markdown-install[${label}] scroll threw: ${describeError(error)}`);
-  }
 }
 
 function swapUndo(view: EditorView, entry: UndoRegistryEntry, opId: string): MarkdownStructuralResult {

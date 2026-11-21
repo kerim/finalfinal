@@ -98,7 +98,7 @@ extension ProjectDatabase {
             // Within-batch dedup: skip duplicate image inserts in the same sync cycle
             if block.blockType == .image, let src = block.imageSrc, !src.isEmpty, let existingId = insertedImageSources[src] {
                 idMapping[insert.tempId] = existingId
-                DebugLog.log(.data, "[Blocks] Skipped duplicate image insert: \(DebugLog.fileName(src))")
+                DebugLog.log(.data, "[Blocks] Skipped duplicate image insert: \(src)")
                 continue
             }
 

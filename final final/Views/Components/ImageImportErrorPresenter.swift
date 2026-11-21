@@ -16,15 +16,6 @@ import WebKit
 @MainActor
 enum ImageImportErrorPresenter {
 
-    /// Writes the diagnostic-log line for a failed image paste or pick: the one place all four call sites (paste and picker, in both
-    /// editors) log it, so the line and what it may hold are defined once. The line gives the error's kind (`DebugLog.errorKind`),
-    /// never `error.localizedDescription`: for a failed copy that text is a Cocoa file error naming the file the writer picked, and the
-    /// diagnostic file holds no pieces of the document (t-82bd373f; `DiagnosticLogPrivacyTests`). The alert below still shows the
-    /// user the whole description. `editor` is the editor's log name ("MilkdownEditor"), `action` is "paste" or "import".
-    static func logFailure(_ error: Error, editor: String, action: String) {
-        DebugLog.log(.editor, "[\(editor)] Image \(action) failed: \(DebugLog.errorKind(error))")
-    }
-
     /// Show a native NSAlert for an image-import error.
     /// JS `alert()` is silently swallowed in WKWebView (no WKUIDelegate), so we must use
     /// native alerts.

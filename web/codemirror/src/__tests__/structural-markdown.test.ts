@@ -1948,7 +1948,7 @@ describe('W-M5 the region comparison uses one normal form on both sides (L-5)', 
 });
 
 describe('W-L1 the recent-edit span is cleared by the swap', () => {
-  // Break patch: delete the `recentEditSpan` item of CARRIED_STATE (api-structural-markdown.ts).
+  // Break patch: delete the `recentEditSpan` item of CARRIED_STATE (state-install.ts).
   // Predicted failure: `a Swift-derived push after the swap became its own undo step: undoDepth 1`.
   it('Cmd-Z twice within the span window, then a derived setContent over the typed spot: no extra undo step', () => {
     const built = docA();
