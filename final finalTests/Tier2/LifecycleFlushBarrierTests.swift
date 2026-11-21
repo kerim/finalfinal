@@ -251,7 +251,7 @@ struct LifecycleFlushBarrierTests {
         #expect(result.fbTask == nil, "no FB")
         #expect(result.footnoteRefresh == .notRun, "no step 7 either")
         #expect(result.bibliographyRefresh == .notRun)
-        #expect(rig.log.contains("flush"), "F still ran; log: \(rig.log)")
+        #expect(rig.log.contains("poll"), "F still ran; log: \(rig.log)")
         #expect(try rig.notesDefinitions().keys.sorted() == ["1"], "step 7 must not have added a definition for [^2]")
         #expect(rig.sync.testWriterLedger.lifecycleWholeDocumentApplied == 0)
         #expect(result.barrier == .waited(.reached), "the barrier is taken whatever happened before it")

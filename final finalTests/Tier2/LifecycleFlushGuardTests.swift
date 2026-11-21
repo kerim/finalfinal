@@ -97,7 +97,7 @@ struct LifecycleFlushGuardTests {
         #expect(cleared < captured, "N24: the editor is captured only AFTER the guard cleared; log: \(rig.log)")
     }
 
-    @Test("Step 1: a section operation that never clears makes a close return cancelled, with nothing flushed, fetched or reserved",
+    @Test("Step 1: a section operation that never clears makes a close return cancelled, with nothing polled, fetched or reserved",
           arguments: OperationSignal.allCases)
     func closeIsCancelled_whenTheOperationNeverClears(signal: OperationSignal) async throws {
         let rig = try LifecycleFlushHarness()
@@ -141,7 +141,7 @@ struct LifecycleFlushGuardTests {
         #expect(result.opStillRunning)
         #expect(result.fbStatus == .skippedOpStillRunning, "FB would undo the running operation")
         #expect(result.fbTask == nil)
-        #expect(rig.log.contains("flush"), "F must still send the user's typing; log: \(rig.log)")
+        #expect(rig.log.contains("poll"), "F must still send the user's typing; log: \(rig.log)")
         #expect(rig.sync.testWriterLedger.lifecycleWholeDocumentApplied == 0)
         #expect(rig.sync.testWriterLedger.lifecycleWholeDocumentLost == 0, "skipping FB for a running operation is not a loss")
         #expect(try rig.paragraphTexts().contains("one two three."), "FB did not run, so the database keeps the operation's rows")
@@ -171,7 +171,7 @@ struct LifecycleFlushGuardTests {
 
     // MARK: - Step 3: running rebuilds
 
-    @Test("Step 3: a rebuild task running at arm is awaited, and its push lands BEFORE F's first flush")
+    @Test("Step 3: a rebuild task running at arm is awaited, and its push lands BEFORE F's first poll")
     func runningRebuild_isAwaited_andLandsBeforeF() async throws {
         let rig = try LifecycleFlushHarness()
         rig.js.answer("flushPendingBlockChanges", true)
@@ -186,14 +186,14 @@ struct LifecycleFlushGuardTests {
         let sequence = Task { @MainActor in await rig.run() }
         // The rebuild holds the sequence: give it ample time to wrongly go ahead.
         try await Task.sleep(for: .milliseconds(150))
-        #expect(!rig.log.contains("flush"), "F must not start while a rebuild is still running; log: \(rig.log)")
+        #expect(!rig.log.contains("poll"), "F must not start while a rebuild is still running; log: \(rig.log)")
         gate.open()
         let result = await sequence.value
 
         #expect(result.outcome == .flushed)
         #expect(!result.rebuildWaitTimedOut)
         let push = try #require(rig.log.firstIndex(of: "rebuild push landed"))
-        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
+        let firstPoll = try #require(rig.log.firstIndex(of: "poll"))
         #expect(push < firstPoll, "the rebuild's push must land before F; log: \(rig.log)")
         #expect(rig.editorState.runningRebuildTasks.isEmpty, "a finished rebuild removes itself from the collection")
         #expect(result.fbOutcome == .applied)
@@ -214,12 +214,12 @@ struct LifecycleFlushGuardTests {
         try await Task.sleep(for: .milliseconds(50))
         gateA.open()
         try await Task.sleep(for: .milliseconds(100))
-        #expect(!rig.log.contains("flush"), "one rebuild is still running, so F must still be waiting; log: \(rig.log)")
+        #expect(!rig.log.contains("poll"), "one rebuild is still running, so F must still be waiting; log: \(rig.log)")
         gateB.open()
         let result = await sequence.value
 
         #expect(result.outcome == .flushed)
-        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
+        let firstPoll = try #require(rig.log.firstIndex(of: "poll"))
         #expect(try #require(rig.log.firstIndex(of: "rebuild A landed")) < firstPoll)
         #expect(try #require(rig.log.firstIndex(of: "rebuild B landed")) < firstPoll)
     }
@@ -237,7 +237,7 @@ struct LifecycleFlushGuardTests {
 
         #expect(result.rebuildWaitTimedOut)
         #expect(result.outcome == .flushed, "an overrunning rebuild is accepted as an orphan, the save goes on")
-        #expect(rig.log.contains("flush"), "F must run after the bound; log: \(rig.log)")
+        #expect(rig.log.contains("poll"), "F must run after the bound; log: \(rig.log)")
         neverOpened.open()
     }
 }

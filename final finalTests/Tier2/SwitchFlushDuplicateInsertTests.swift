@@ -22,7 +22,7 @@
 //
 //  What this test does NOT prove: that step 3 awaits a running rebuild BEFORE F. That order is proven by
 //  `LifecycleFlushGuardTests.runningRebuild_isAwaited_andLandsBeforeF` (Tier2), which records the rebuild's push and
-//  F's first page flush (`flushAndAck`; that harness's log calls it "flush") in one log and compares their positions.
+//  F's first page flush (`flushAndAck`; that harness's log calls it "poll") in one log and compares their positions.
 //  This test would not necessarily fail with step 3's wait removed, because FB plus the epoch stamp already prevent
 //  the duplicate row on their own. The plan's other candidate, a "post-poll abort check" (the plan's name for
 //  abandoning the switch if a rebuild's flush lands during it), is deliberately NOT built (round C4: it conflicts
@@ -118,14 +118,14 @@ final class SwitchFlushDuplicateInsertTests: XCTestCase {
             "[U4] pinned: FB plus the epoch stamp left one marker row (fb=\(result.fbStatus), marker rows=\(markerRows); " +
             "rebuilds running at arm=\(rebuildsRunningAtArm), after=\(rebuildsRunningAfter), waitTimedOut=\(result.rebuildWaitTimedOut)). " +
             "Step 3's order is proven by LifecycleFlushGuardTests.runningRebuild_isAwaited_andLandsBeforeF. " +
-            "NOT proven: an abort check after the rebuild's flush (not built, round C4)."
+            "NOT proven: a post-poll abort (not built, round C4)."
         )
 
         XCTAssertEqual(
             markerRows, 1,
             "A switch must leave the old project holding the paragraph exactly once; found \(markerRows) rows containing " +
-            "'\(Self.marker)' (2+ means the running Notes rebuild's flush inserted the paragraph again: the page posted the still-pending " +
-            "edit and the writer applied it after the whole-document save, the mechanism of t-e3ec2e7b)"
+            "'\(Self.marker)' (2+ means the running Notes rebuild's forced poll re-inserted the still-pending edit " +
+            "after the whole-document save, the mechanism of t-e3ec2e7b)"
         )
     }
 }

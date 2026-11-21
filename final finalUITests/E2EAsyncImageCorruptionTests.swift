@@ -259,8 +259,8 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
 
         app.typeText("Z")
 
-        // Let the JS-side 100ms debounce (block-sync-plugin.ts) and the page's
-        // report (at most one per 250ms, report-outbox.ts) both land, with margin.
+        // Let the JS-side 100ms debounce (block-sync-plugin.ts) and Swift's
+        // 2s poll (BlockSyncService.pollInterval) both land, with margin.
         Thread.sleep(forTimeInterval: 4.0)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())

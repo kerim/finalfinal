@@ -14,9 +14,9 @@
 //
 //  This test proves the real, character-by-character typing path end-to-end:
 //  create a fresh paragraph live, let it flush and confirm as a real DB row
-//  (matching the real async debounce/report timing that a synthetic single-shot
+//  (matching the real async debounce/poll timing that a synthetic single-shot
 //  test would collapse away), THEN type "-", "-", "-" as separate keystrokes
-//  into that existing row, wait for the real debounce + report cycle again, and
+//  into that existing row, wait for the real debounce + poll cycle again, and
 //  verify via direct DB read that the row now has blockType='horizontal_rule'
 //  — then relaunch and confirm it visually re-renders as a rule, not stranded
 //  text.
@@ -64,9 +64,9 @@ final class HrTypedConversionE2ETests: XCTestCase {
         // id before we touch it again — this is exactly the async gap the
         // review found: converting a block before its own insert has been
         // confirmed produces different behavior than converting an
-        // already-settled block. Same debounce+report wait NestedListE2ETests
-        // uses for this codebase's real timing (~100ms JS debounce, then the
-        // page's report, at most one per 250ms, and Swift's save; generous margin).
+        // already-settled block. Same debounce+poll wait NestedListE2ETests
+        // uses for this codebase's real timing (~100ms JS debounce + 2s Swift
+        // poll, generous margin).
         Thread.sleep(forTimeInterval: 4.0)
 
         let beforeBlocks = try Self.queryAllBlocks(fixturePath: TestFixtureHelper.fixturePath)
@@ -87,7 +87,7 @@ final class HrTypedConversionE2ETests: XCTestCase {
         afterTypeAttachment.lifetime = .keepAlways
         add(afterTypeAttachment)
 
-        // Wait for the real debounce + report cycle to persist the conversion.
+        // Wait for the real debounce + poll cycle to persist the conversion.
         Thread.sleep(forTimeInterval: 4.0)
 
         let afterBlocks = try Self.queryAllBlocks(fixturePath: TestFixtureHelper.fixturePath)
@@ -96,15 +96,13 @@ final class HrTypedConversionE2ETests: XCTestCase {
         let hrFragments = try Self.queryBlockMarkdownFragments(fixturePath: TestFixtureHelper.fixturePath, blockType: "horizontal_rule")
         XCTAssertEqual(
             hrFragments.count, 1,
-            "BUG: typing '---' into an existing paragraph should produce exactly one horizontal_rule row. Got \(hrFragments.count). " +
-            "All blocks: \(afterBlocks)"
+            "BUG: typing '---' into an existing paragraph should produce exactly one horizontal_rule row. Got \(hrFragments.count). All blocks: \(afterBlocks)"
         )
 
         let staleParagraphs = try Self.queryBlockMarkdownFragments(fixturePath: TestFixtureHelper.fixturePath, blockType: "paragraph")
         XCTAssertFalse(
             staleParagraphs.contains("---"),
-            "BUG: a stale paragraph row still holds the literal '---' text — the row was not converted, only a duplicate hr was inserted. " +
-            "All blocks: \(afterBlocks)"
+            "BUG: a stale paragraph row still holds the literal '---' text — the row was not converted, only a duplicate hr was inserted. All blocks: \(afterBlocks)"
         )
 
         // Relaunch against the same mutated fixture and confirm the rule
@@ -116,11 +114,7 @@ final class HrTypedConversionE2ETests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
 
         let strandedDashText = app.staticTexts["---"]
-        XCTAssertFalse(
-            strandedDashText.exists,
-            "The literal text '---' should NOT appear as plain text after reload — " +
-            "it should have rendered as a rule"
-        )
+        XCTAssertFalse(strandedDashText.exists, "The literal text '---' should NOT appear as plain text after reload — it should have rendered as a rule")
 
         let postReopenAttachment = XCTAttachment(screenshot: app.screenshot())
         postReopenAttachment.name = "after-reopen"

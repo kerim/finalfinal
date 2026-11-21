@@ -352,8 +352,8 @@ Intro paragraph for section A.
             "-- it likely never reached the editor"
         )
 
-        // Let SectionSyncService's 500ms debounce (on top of the page's own
-        // report to Swift, at most one per 250ms) settle and write the reconciled
+        // Let SectionSyncService's 500ms debounce (on top of the editor's own
+        // content-polling bridge to Swift) settle and write the reconciled
         // `section` rows -- generous margin, matching this suite's
         // established ~4s convention for this class of async settle.
         Thread.sleep(forTimeInterval: 4.0)
