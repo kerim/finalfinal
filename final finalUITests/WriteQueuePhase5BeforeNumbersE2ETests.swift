@@ -437,9 +437,9 @@ extension WriteQueuePhase5BeforeNumbersE2ETests {
         return Phase5Parse.ms(from: last, to: Date())
     }
 
-    /// As `waitForLogQuiet`, but the high-volume polling categories (`noisyLogCategories`) do not count as activity: in Rich Text the app's
-    /// block poll writes a line every 2 s for as long as the editor is open, so the plain wait ran to its 60 s cap after every action (first
-    /// article run, run-1793601843-4229). Returns false when `cap` ran out first.
+    /// As `waitForLogQuiet`, but the high-volume categories (`noisyLogCategories`) do not count as activity: in Rich Text the app's
+    /// block poll (removed in Phase 5 B4) wrote a line every 2 s for as long as the editor was open, so the plain wait ran to its
+    /// 60 s cap after every action (first article run, run-1793601843-4229). Returns false when `cap` ran out first.
     func waitForQuietLog(quiet: TimeInterval, cap: TimeInterval) -> Bool {
         let noisyTags = Self.noisyLogCategories.map { " [\($0)] " }
         let deadline = Date(timeIntervalSinceNow: cap)
@@ -1299,7 +1299,7 @@ extension WriteQueuePhase5BeforeNumbersE2ETests {
     }
 }
 
-// MARK: - Job B2: the editor's shadow block reports agree with the poll, and cost no typing speed (b2-b4-design.md section 2)
+// MARK: - Job B2: the editor's shadow block reports agree with the old poll (removed in B4), and cost no typing speed (b2-b4-design.md section 2)
 
 /// What the app's `[PUSH-CMP]` verdict lines in one window said (ReportIntake.swift).
 struct Phase5PushVerdicts {
@@ -1422,11 +1422,11 @@ extension WriteQueuePhase5BeforeNumbersE2ETests {
         guard startScenario(method: method, size: size, preloader: false, lossLines: true) else { return }
         let from = tail.lines.count
         firstTriggerIndex = from
-        // 1. Typing through several polls.
+        // 1. Typing through several report intervals.
         guard placeCaretAtAnchorEnd(paragraph: "Loss01", exactLine: Self.lossLine(1)) else { return }
         let first = typeAtPersonPace(seconds: 8, prefix: "a")
         guard let rows = b2StructuralSteps(size: size) else { return }
-        // 5. More typing elsewhere, then two more polls with nothing typed.
+        // 5. More typing elsewhere, then two more re-post periods (2 s each) with nothing typed.
         guard placeCaretAtAnchorEnd(paragraph: "Loss02", exactLine: Self.lossLine(2)) else { return }
         let last = typeAtPersonPace(seconds: 8, prefix: "c")
         pollTail(until: Date(timeIntervalSinceNow: 5))
@@ -1474,7 +1474,7 @@ extension WriteQueuePhase5BeforeNumbersE2ETests {
         assertCheck(verdicts.disagree.isEmpty && push.disagree.isEmpty,
                     "no DISAGREE: \((verdicts.disagree + push.disagree).joined(separator: " | "))")
         assertCheck(verdicts.gaps.isEmpty, "no unexplained gap: \(verdicts.gaps.joined(separator: " | "))")
-        assertCheck(saved.0 == 1 && saved.1 == 1, "the typing was saved by the poll as before (first word \(saved.0), last word \(saved.1))")
+        assertCheck(saved.0 == 1 && saved.1 == 1, "the typing was saved by the reports as before (first word \(saved.0), last word \(saved.1))")
         assertCheck(restored == before, "the Cmd-Z put the deleted chapter back (\(restored) of \(before) heading rows)")
     }
 
@@ -1494,7 +1494,7 @@ extension WriteQueuePhase5BeforeNumbersE2ETests {
         let words = typeAtPersonPace(seconds: 60, prefix: "r", perKey: false)
         let typedSeconds = Date().timeIntervalSince(started)
         _ = waitForQuietLog(quiet: 1.5, cap: 30)   // every echo of the typing has arrived
-        pollTail(until: Date(timeIntervalSinceNow: 6))   // the sampler's last 5 s histogram and the last poll's verdict line
+        pollTail(until: Date(timeIntervalSinceNow: 6))   // the sampler's last 5 s histogram and the last report's log line
         _ = measureProbes(label: "after")
 
         let lines = logTexts(from: from)

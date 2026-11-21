@@ -129,7 +129,7 @@ struct BlockInsertAnchorTests {
 
     @Test("Insert anchored to a since-deleted row is rejected, not appended at document end")
     func staleAnchorInsertIsRejected() throws {
-        // t-3904c457: a background poll's diff can straddle a structural rewrite
+        // t-3904c457: a background report's diff can straddle a structural rewrite
         // (the mode-toggle's `replaceBlocks` deletes and re-creates every row). The
         // straddling insert then anchors to a row that no longer exists. Before the
         // guard, it fell through to the shared counter and materialized a duplicate

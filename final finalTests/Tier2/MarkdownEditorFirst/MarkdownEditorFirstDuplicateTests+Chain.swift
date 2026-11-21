@@ -2,7 +2,7 @@
 //  MarkdownEditorFirstDuplicateTests+Chain.swift
 //  final finalTests
 //
-//  t-4a8fd8af slice 3, round C2: what is pressed AT ONCE after a Markdown Duplicate (its job is still held), and what a poll, a save or
+//  t-4a8fd8af slice 3, round C2: what is pressed AT ONCE after a Markdown Duplicate (its job is still held), and what a re-parse, a save or
 //  a flush does while it is held. An extension of the class in MarkdownEditorFirstDuplicateTests.swift. Real page, real rows, real writer.
 //  The tests prove "held, then acts", never "refused": the second command waits for the first job's apply (the gate holds every next
 //  command), with typing made in between, and then does what it says. Needs `cd web && pnpm build` first.
@@ -240,7 +240,7 @@ extension MarkdownEditorFirstDuplicateTests {
         try await finishReparse()
         _ = rig.writerRig.fire(rig.editorState.content)
         try await settleWriter()
-        XCTAssertEqual(try rowSnapshot(), rowsBefore, "a poll or a save changed the rows while the job was held")
+        XCTAssertEqual(try rowSnapshot(), rowsBefore, "a re-parse or a save changed the rows while the job was held")
 
         hold.release()
         try await settleAll()

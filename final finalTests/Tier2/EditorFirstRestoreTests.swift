@@ -73,9 +73,9 @@ struct EditorFirstRestoreTests: QuickUndoFixtures {
         let plan = try #require(rig.controller.testLastRestorePlan)
         let payloadId = try #require(plan.rows.first { $0.textContent == "The A body." }?.id)   // the id the editor now holds
         rig.typingQueue.append(typing(id: payloadId, to: "The A body typed."))
-        let poll = rig.startReport()
+        let report = rig.startReport()
         rig.release(hold)
-        #expect(await rig.awaitRuns([poll]))
+        #expect(await rig.awaitRuns([report]))
         _ = await rig.waitUntilSettled()
 
         let kept = try rig.blocks().contains { $0.id == payloadId && $0.textContent == "The A body typed." }
@@ -186,10 +186,10 @@ struct EditorFirstRestoreTests: QuickUndoFixtures {
         let range = try #require(screenBefore.range(of: "The A body."), "the restored text is not on the screen")
         rig.editorText = screenBefore.replacingCharacters(in: range, with: typed)
         rig.typingQueue.append(typing(restoredBody, to: typed))
-        let poll = rig.startReport()
-        #expect(await gateWaitUntil({ rig.typingQueue.isEmpty }), "the poll did not fetch the typing")
+        let report = rig.startReport()
+        #expect(await gateWaitUntil({ rig.typingQueue.isEmpty }), "the report did not take the typing")
         jobMayRun.signal()
-        #expect(await rig.awaitRuns([poll]))
+        #expect(await rig.awaitRuns([report]))
         _ = await rig.waitUntilSettled()
 
         let screen = try #require(rig.editorText)

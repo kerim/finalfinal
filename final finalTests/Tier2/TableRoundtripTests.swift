@@ -12,7 +12,7 @@
 //  - Export verification: DOCX output contains bold/italic/link XML elements
 //    (skipped if Pandoc is not installed)
 //
-//  Timing: ≥700ms sleep covers the 500ms block-sync poll cycle.
+//  Timing: ≥700ms sleep covers the page's block report (at most 250 ms after the change settles).
 //
 
 import XCTest

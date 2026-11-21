@@ -16,7 +16,7 @@
 //            the batch (the typing reaches the rows once) and shows the existing notice
 //    - TA-6  a quick redo that runs after typing elsewhere (`ok: true`, the typing as batch N, no `typingReplayed`) is performed and
 //            the typing reaches the rows once
-//    - D1    a close releases the typing the editor held for a waiting Cmd-Z BEFORE its drain and forced poll
+//    - D1    a close releases the typing the editor held for a waiting Cmd-Z BEFORE its flush of the page's reports
 //
 //  Break patches (1 to 5 lines in production code that must make the test fail) are in .claude/superdev/cmdz-waits-through-typing/
 //  break-patches/SW-<test id>.patch. NOT RUN by the coder: the driver builds and runs every Swift test.
@@ -206,26 +206,30 @@ struct TypingAcrossUndoSwiftTests: QuickUndoFixtures {
 
     // MARK: - D1: the lifecycle releases the held typing
 
-    // D1 (judge round 3): while a Cmd-Z waits, the Rich Text page holds the typing it would report to the polls. A close (or quit, or
-    // project switch) must release that hold BEFORE its drain and forced poll, or the typing done during the wait would miss the closing
-    // save through the poll. The scripted editor records the call; the order is what is asserted.
+    // D1 (judge round 3): while a Cmd-Z waits, the Rich Text page holds the typing it would report. A close (or quit, or
+    // project switch) must release that hold BEFORE its flush (step F, `flushAndAck`, which asks the page `flushReports`), or the typing
+    // done during the wait would miss the closing save through the flush. The scripted editor counts the `flushReports` calls it had been
+    // asked at the moment the release arrived; that count is what is asserted. (It is not read from `rig.js.scripts`: the rig answers
+    // `flushReports` itself and never passes it on to that list, and the old search for "BlockChanges" matched only the removed poll's
+    // `hasBlockChanges` / `getBlockChanges` scripts, so after Phase 5 B4 it found nothing and the ordering check silently never ran.)
     // Predicted failure with the release taken out of `forceSendForLifecycle`: "the lifecycle never asked the editor to release the held typing".
-    @Test("D1: a close asks the editor to release the typing it held for a waiting Cmd-Z before it drains and polls")
+    // Predicted failure with the release moved after step F: "the release came after the flush".
+    @Test("D1: a close asks the editor to release the typing it held for a waiting Cmd-Z before it asks the page to flush its reports")
     func testCloseReleasesTheHeldTypingPushesBeforeTheForcedPoll() async throws {
         let rig = try EditorFirstRig(markdown: Self.fourSections)
         rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
+        var flushesAskedWhenReleased: Int?
+        rig.releaseHeldPushesHold = { [unowned rig] in flushesAskedWhenReleased = rig.flushReportsCalls }
 
         let result = await rig.runLifecycle(.close, bounds: .production)
 
         #expect(result.outcome == .flushed, "premise: the close ran to the end: \(result.outcome)")
         let scripts = rig.js.scripts
-        let release = scripts.firstIndex { $0.contains("releaseHeldTypingPushes") }
-        #expect(release != nil, "the lifecycle never asked the editor to release the held typing")
-        let firstPoll = scripts.firstIndex { $0.contains("BlockChanges") }
-        if let release, let firstPoll {
-            #expect(release < firstPoll, "the release came after the forced poll (script \(release) vs \(firstPoll))")
-        }
+        #expect(scripts.contains { $0.contains("releaseHeldTypingPushes") }, "the lifecycle never asked the editor to release the held typing")
+        let flushesAsked = try #require(flushesAskedWhenReleased, "the lifecycle never asked the editor to release the held typing")
+        #expect(flushesAsked == 0, "the release came after the flush (the page had already been asked flushReports \(flushesAsked) time(s))")
+        #expect(rig.flushReportsCalls >= 1, "premise: the close never asked the page to flush its reports (step F, flushAndAck)")
         #expect(scripts.filter { $0.contains("releaseHeldTypingPushes") }.count == 1, "the release must be asked for once")
     }
 }

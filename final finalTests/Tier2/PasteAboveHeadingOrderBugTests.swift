@@ -39,7 +39,7 @@
 //  native paste handling produces before Milkdown's clipboard plugin sees it).
 //
 //  Diagnostics are captured at multiple points: raw ProseMirror DOM structure
-//  immediately after paste (before any poll), then the full on-disk block
+//  immediately after paste (before any report), then the full on-disk block
 //  table after each forced sync flush.
 //
 
@@ -284,7 +284,7 @@ final class PasteAboveHeadingOrderBugTests: XCTestCase {
         // No assertions — this variant is purely diagnostic. Report only.
     }
 
-    // MARK: - Race variant: confirm-in-flight — force a poll right after the split
+    // MARK: - Race variant: confirm-in-flight — force a flush right after the split
     // (committing the empty leading paragraph to a PERMANENT id), then immediately
     // (no settle time) fill it via paste AND start step 2's heading-add, so JS's
     // temp->permanent confirmation for the empty node has minimal time to apply
@@ -308,7 +308,7 @@ final class PasteAboveHeadingOrderBugTests: XCTestCase {
         try pressEnter(window: window)
         try await Task.sleep(nanoseconds: 150_000_000)
 
-        // Force a poll RIGHT NOW — commits the empty paragraph to a permanent id
+        // Force a flush RIGHT NOW — commits the empty paragraph to a permanent id
         // (atDocumentStart) before its content is filled. Minimal settle time
         // after this, unlike the clean reproduction test above.
         _ = await stack.sync.flushForDatabaseRebuild()
@@ -729,7 +729,7 @@ extension PasteAboveHeadingOrderBugTests {
     /// Dumps the REAL live ProseMirror DOM: top-level children's tag name,
     /// data-block-id (assigned by block-id-plugin's decorations), and textContent.
     /// This observes paste's raw structural effect directly, independent of (and
-    /// prior to) any block-sync poll/flush.
+    /// prior to) any block-sync report/flush.
     @MainActor
     private func domDump(_ webView: WKWebView) async throws -> String {
         let result = try await webView.evaluateJavaScript(

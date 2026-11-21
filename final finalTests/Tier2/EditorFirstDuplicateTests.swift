@@ -154,13 +154,13 @@ struct EditorFirstDuplicateTests: QuickUndoFixtures {
     private static let failedDuplicateMessage =
         "The duplicate couldn't be saved, so the section is back as it was. Anything you typed into the copy was removed with it."
 
-    /// Waits for the job and the put-back to end, then polls until the rig's typing queue is empty (a poll carries one batch per
+    /// Waits for the job and the put-back to end, then reports until the rig's typing queue is empty (a report carries one batch per
     /// cycle; the put-back's own push may queue keystrokes made while it was in flight).
     private func settleThenCarryTyping(_ rig: EditorFirstRig) async {
         _ = await rig.waitUntilSettled()
         var cycles = 0
         repeat {
-            #expect(await rig.awaitRuns([rig.startReport()]), "a poll did not end")
+            #expect(await rig.awaitRuns([rig.startReport()]), "a report did not end")
             cycles += 1
         } while !rig.typingQueue.isEmpty && cycles < 6
         _ = await rig.waitUntilSettled()
@@ -172,8 +172,8 @@ struct EditorFirstDuplicateTests: QuickUndoFixtures {
     //   - the typing up to the click (the click's batch) was applied before the job, so the put-back's push carries it;
     //   - keystrokes made while the put-back's push is in flight stay on the screen only because that push asks for
     //     `detectPausedEdits` (the rig's editor keeps them as pending changes when the option is there and drops them when it is not),
-    //     and a poll afterwards carries them to the database;
-    //   - typing made after the click and carried by a poll reaches the database (as before);
+    //     and a report afterwards carries them to the database;
+    //   - typing made after the click and carried by a report reaches the database (as before);
     //   - the copy is gone from the editor, the table and the sidebar.
     @Test func testFailedDuplicatePutBackKeepsTyping() async throws {
         let rig = try EditorFirstRig(markdown: Self.fourSections)
@@ -233,10 +233,10 @@ struct EditorFirstDuplicateTests: QuickUndoFixtures {
         let copyBody = try #require(screenBefore.range(of: "The C body.", options: .backwards), "no paragraph in the copy")
         rig.editorText = screenBefore.replacingCharacters(in: copyBody, with: typed)
         rig.typingQueue.append(BlockChanges(updates: [BlockUpdate(id: copyBodyId, textContent: typed, markdownFragment: typed, headingLevel: nil)]))
-        let poll = rig.startReport()
-        #expect(await gateWaitUntil({ rig.typingQueue.isEmpty }), "the poll did not fetch the typing")
+        let report = rig.startReport()
+        #expect(await gateWaitUntil({ rig.typingQueue.isEmpty }), "the report did not take the typing")
         jobMayRun.signal()
-        #expect(await rig.awaitRuns([poll]))
+        #expect(await rig.awaitRuns([report]))
         _ = await rig.waitUntilSettled()
 
         let screen = try #require(rig.editorText)

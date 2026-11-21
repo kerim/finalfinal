@@ -54,7 +54,7 @@ struct TypingAcrossUndoReviewTests: QuickUndoFixtures {
     // MARK: - F7: the old body
 
     // The editor-first route hands the press to the old body (here `testForceLegacyStructural`, as a zoomed press or a missing plan does).
-    // The page is still holding the user's typing back from the polls, so the controller releases it and sends the batch it takes FIRST,
+    // The page is still holding the user's typing back from its reports, so the controller releases it and sends the batch it takes FIRST,
     // once, before the old body's first call.
     // What the redo snapshot holds (found by the first run, S3): the old body's own flush (`flushLiveContentToDatabase`) writes the
     // editor's LIVE text (`getContent()`) into the rows before it takes its undo-point snapshot (the redo's). The real editor's live text
@@ -277,9 +277,9 @@ struct TypingAcrossUndoReviewTests: QuickUndoFixtures {
         return rig
     }
 
-    // T-a: the page holds the user's typing for a waiting Cmd-Z. A close asks it to release the hold (once) before it drains and polls; the
-    // forced poll then finds the typing and the close saves it: it is in the rows EXACTLY ONCE (the poll writes it, the whole-document write
-    // after it finds the rows already equal).
+    // T-a: the page holds the user's typing for a waiting Cmd-Z. A close asks it to release the hold (once) before it drains and flushes; the
+    // flush (`flushAndAck`) then finds the typing and the close saves it: it is in the rows EXACTLY ONCE (the flush writes it, the
+    // whole-document write after it finds the rows already equal).
     // Predicted failure with the release taken out (`SW-D1-release-removed.patch`): `("0") is not equal to ("1")` on the row count.
     @Test("T-a: a close releases the typing the page held for a waiting Cmd-Z, and the typing is in the rows exactly once")
     func testCloseSavesTheHeldTypingExactlyOnce() async throws {
@@ -296,9 +296,9 @@ struct TypingAcrossUndoReviewTests: QuickUndoFixtures {
     }
 
     // T-c: the page does not answer the release in time (a busy or wedged editor). The close does not wait for it: the release is bounded
-    // by the forced-poll bound, and the drain and the forced poll still run after it.
+    // by the flush bound (`forcedPoll`), and the drain and the flush still run after it.
     // Predicted failure with the bound taken away (`SW-D1-release-unbounded.patch`): "the close waited for an editor that did not answer".
-    @Test("T-c: a page that does not answer the release in time does not hold the close up; the forced poll still runs")
+    @Test("T-c: a page that does not answer the release in time does not hold the close up; the flush still runs")
     func testCloseDoesNotWaitForAPageThatNeverAnswersTheRelease() async throws {
         let rig = try closeRig()
         rig.releaseHeldPushesHold = { try? await Task.sleep(for: .seconds(30)) }   // cancelled by the caller's bound

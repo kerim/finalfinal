@@ -49,7 +49,7 @@ struct DocumentWriterBarrierTests {
 
     /// Same fixture as `DocumentWriterTests.makeWriterStack` (internal, shared by
     /// `DocumentWriterSystemWriteTests` the same way). Named distinctly from
-    /// BlockSyncPollWatchdogTests.swift's top-level `makeStack()` to avoid shadowing it.
+    /// ScriptedJSSupport.swift's top-level `makeStack()` to avoid shadowing it.
     func makeBarrierStack() throws -> (db: ProjectDatabase, pid: String, writer: DocumentWriter) { // swiftlint:disable:this large_tuple
         let helper = DocumentWriterTests()
         let (db, pid, writer, _, _) = try helper.makeWriterStack()

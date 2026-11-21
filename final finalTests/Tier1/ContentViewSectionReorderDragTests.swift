@@ -4,7 +4,7 @@
 //
 //  Tier 1 (t-0b70d1e9, plan U10 and review items G11 and C4): the START and the END of a sidebar card drag, and the drop's own
 //  short-circuits. The drag start used to set a drag-time `contentState` (a case that no longer exists), and that write bumped
-//  `contentGeneration`, which discards a typing batch a routine poll had already fetched (finding M1: type, then drag straight away, and
+//  `contentGeneration`, which, with the 2-second poll, discarded a batch it had fetched (finding M1: type, then drag straight away, and
 //  the typing is lost). The editor-first reorder it precedes needs no such state, so the drag start now only cancels the debounced
 //  section sync, and the drag end and every drop exit that runs no reorder give it back (G11). A drop made while another structural
 //  command holds the gate or waits for it is not judged against the sidebar's list, which is the one from before that command (C4).
