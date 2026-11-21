@@ -2409,7 +2409,7 @@ final class StructuralUndoController {
         // resolve the violation (e.g. a persist failure logged-and-swallowed inside
         // `persistEnforcedSections`, or a pass count that didn't converge), this sequence still
         // proceeds to record()/refreshSectionsAwaiting() and eventually returns to
-        // `contentState == .idle`. The NEXT live section-observation tick could then see the
+        // `contentState == .idle`. The NEXT outline snapshot tick could then see the
         // still-present violation and reschedule its own `enforceHierarchyAsync` OUTSIDE this
         // op's `isPerforming` window -- at which point `persistEnforcedSections`'s MF-1 guard
         // no longer protects this op's already-recorded entry from that later pass's

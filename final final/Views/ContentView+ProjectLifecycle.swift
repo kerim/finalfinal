@@ -282,7 +282,7 @@ extension ContentView {
             }
 
             // Skip hierarchy enforcement while zoomed to prevent feedback loop:
-            // User adds headings → DB observation fires → enforcement modifies levels →
+            // User adds headings → an outline snapshot is shown → enforcement modifies levels →
             // rebuilds content → content change triggers block reparse → loop.
             // After zoom-out, zoomedSectionIds is nil so enforcement resumes naturally.
             guard editorState.zoomedSectionIds == nil else { return }

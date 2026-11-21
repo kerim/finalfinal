@@ -337,7 +337,7 @@ final class ProjectDatabase: Sendable {
 
         // Section hierarchy persistence: a section's parent heading was purely a derived
         // in-memory value (EditorViewState.recalculateParentRelationships(), recomputed every
-        // observation tick) with nothing persisting it -- anything reading parent relationships
+        // outline snapshot tick) with nothing persisting it -- anything reading parent relationships
         // straight from the database got stale/wrong answers. Additive, nullable, no FK/cascade
         // (a section's parent is another block row, but this column is kept up to date by
         // recomputation rather than DB-enforced referential integrity -- see

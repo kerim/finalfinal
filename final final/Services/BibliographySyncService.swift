@@ -526,8 +526,8 @@ final class BibliographySyncService {
             lastKnownCitekeys = Set(uniqueCitekeys)
             lastGeneratedHash = contentHash
             bibliographyRetryCounts[Set(uniqueCitekeys)] = nil
-            // Post notification directly - don't rely on ValueObservation
-            // ValueObservation may be blocked by contentState guard during editing
+            // Post the notification directly: the editors rebuild their Bibliography from this notification
+            // (`handleBibliographySectionChanged`), not from the database change itself
             NotificationCenter.default.post(name: .bibliographySectionChanged, object: nil)
         case .refused(.identityMismatch), .refused(.writerRetired), .refused(.notWanted):
             break   // superseded or project changed -- nothing to do

@@ -47,7 +47,7 @@ class SectionSyncService {
     /// Passes the set of zoomed section IDs for targeted refresh
     var onZoomedSectionsUpdated: ((Set<String>) -> Void)?
 
-    /// Content we last synced - prevents feedback loop from ValueObservation
+    /// Content we last synced - `contentChanged` skips a report of the same text (see also `noteContentAlreadySynced`)
     private var lastSyncedContent: String = ""
 
     /// P2 (undo-mode-switch-focus second timing gap, judge-review M2 fix): true while a

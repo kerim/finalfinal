@@ -12,7 +12,7 @@ extension EditorViewState {
     /// Merge freshly-fetched source elements into an existing `[ViewModel]` array by id,
     /// reusing (and updating in place) any view model whose id is still present instead of
     /// replacing the array wholesale. This is Fix 2: wholesale array replacement hands every
-    /// sidebar card a new view-model reference on every database tick, forcing that card's
+    /// sidebar card a new view-model reference on every outline snapshot (or annotation update), forcing that card's
     /// `@Observable` dependency tracking to tear down and reinstall -- 48% of main-thread busy
     /// time in the 2026-08-10 Instruments trace. Shared by `mergeSections` and
     /// `mergeAnnotations`, which differ only in element/view-model type and in what `apply`

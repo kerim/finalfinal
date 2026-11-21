@@ -6,7 +6,7 @@
 //
 //  Guards the id-based in-place merge for `EditorViewState.sections` and
 //  `.annotations`. Wholesale array replacement hands each sidebar card a new
-//  view-model reference every database tick, forcing that card's observation
+//  view-model reference every outline snapshot (or annotation update), forcing that card's observation
 //  tracking to tear down and reinstall — 48% of main-thread busy time in the
 //  2026-08-10 Instruments trace. These tests assert object identity survives
 //  a re-fetch. Test 9 pins the subtree walk that the drag payload depends on.

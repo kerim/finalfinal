@@ -4,7 +4,7 @@
 //
 //  Pure section-parent derivation rule, extracted so it has exactly one implementation
 //  shared by the in-memory path (EditorViewState.recalculateParentRelationships(), which
-//  needs a fresh answer every observation tick and must never itself write to the database)
+//  needs a fresh answer every outline snapshot tick and must never itself write to the database)
 //  and the DB-write path (Database+BlockParents.swift's recomputeSectionParents(), which
 //  persists the same answer so anything reading parent relationships straight from the
 //  database -- rather than through the live in-memory EditorViewState -- gets the real

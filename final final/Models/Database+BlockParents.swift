@@ -4,7 +4,7 @@
 //
 //  Persists Block.sectionParentId -- the section-hierarchy parent that used to be a purely
 //  derived in-memory value (EditorViewState.recalculateParentRelationships(), recomputed on
-//  every observation tick) with nothing writing it to disk. Anything reading parent
+//  every outline snapshot tick) with nothing writing it to disk. Anything reading parent
 //  relationships straight from the database, rather than through a live EditorViewState, got
 //  stale or absent answers.
 //
@@ -43,7 +43,7 @@ extension ProjectDatabase {
     /// `sectionParentId` will silently go stale for it.
     ///
     /// Deliberately NOT called from `EditorViewState.recalculateParentRelationships()` itself:
-    /// that method runs on every database observation tick (which can fire every keystroke) as
+    /// that method runs on every outline snapshot tick (which can fire every keystroke) as
     /// the in-memory source of truth for the CURRENT tick, and a DB write there would set up a
     /// write-observe-write loop.
     ///
