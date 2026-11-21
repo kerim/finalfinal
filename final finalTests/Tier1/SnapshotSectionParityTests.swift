@@ -127,7 +127,7 @@ struct SnapshotSectionParityTests {
         var renamed = headingBlock
         renamed.textContent = "A brand new heading title"
         renamed.markdownFragment = String(repeating: "#", count: target.headerLevel) + " A brand new heading title"
-        try fixture.db.updateBlock(renamed)
+        try fixture.db.write { database in try renamed.update(database) }
         let assembled = BlockParser.assembleMarkdownForEditor(from: try fixture.db.fetchBlocks(projectId: fixture.pid))
 
         let derivedList = try derived(fixture, markdown: assembled)

@@ -205,33 +205,4 @@ extension ProjectDatabase {
                 .deleteAll(db)
         }
     }
-
-    // MARK: - Reactive Observation
-
-    /// Returns an async sequence of snapshot updates for reactive UI
-    func observeSnapshots(for projectId: String) -> AsyncThrowingStream<[Snapshot], Error> {
-        let observation = ValueObservation
-            .tracking { db in
-                try Snapshot
-                    .filter(Snapshot.Columns.projectId == projectId)
-                    .order(Snapshot.Columns.createdAt.desc)
-                    .fetchAll(db)
-            }
-            .removeDuplicates()
-
-        return AsyncThrowingStream { continuation in
-            let cancellable = observation.start(
-                in: dbWriter,
-                scheduling: .async(onQueue: .main)
-            ) { error in
-                continuation.finish(throwing: error)
-            } onChange: { snapshots in
-                continuation.yield(snapshots)
-            }
-
-            continuation.onTermination = { _ in
-                cancellable.cancel()
-            }
-        }
-    }
 }

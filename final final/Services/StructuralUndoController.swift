@@ -1137,10 +1137,10 @@ final class StructuralUndoController {
     ///      plan (the tests, which hand over a ready-made target order);
     ///   3. enforce the heading hierarchy; 4. clamp Notes and Bibliography last; 5. renumber the sort orders;
     ///   6. work out which HEADINGS the plan changed the level of (`changedLevels`).
-    /// A no-op or unchanged plan is `.performed` with no entry and no job; a failed plan is `.refused`. Then, when not zoomed, the
-    /// editor-first path (Rich Text: +EditorFirstReorder.swift; Markdown: +MarkdownEditorFirstReorder.swift), which never touches
-    /// `structuralOutOfQueueGeneration`. Anything it hands back (zoomed, no writer, the UI-test legacy flag, the Markdown kill switch off,
-    /// an editor or page that refuses) continues in this same gate turn with the whole-document sequence below, on the same plan.
+    /// A no-op or unchanged plan is `.performed` with no entry and no job; a failed plan is `.refused`. Then Rich Text, not zoomed:
+    /// the editor-first path (StructuralUndoController+EditorFirstReorder.swift), which never touches `structuralOutOfQueueGeneration`.
+    /// Anything it hands back (Markdown mode, zoomed, no writer turn, the UI-test legacy flag, an editor that refuses) continues in
+    /// this same gate turn with the whole-document sequence below, on the same plan.
     ///
     /// MF-1 (review round): `.allowWhileZoomed`, not `.refuseIfZoomed` for that old sequence -- see that policy
     /// case's own doc comment for why. `sections` here is always `editorState.sections`'
@@ -1242,7 +1242,7 @@ final class StructuralUndoController {
         }
     }
 
-    /// The whole-document reorder (zoomed, and whatever else the editor-first path hands back), under the gate the caller
+    /// The whole-document reorder (Markdown mode, zoomed, and whatever the editor-first path hands back), under the gate the caller
     /// already holds. `sections` is the finished plan; `levelsBefore` is what the sidebar showed (id -> heading level) when the plan was
     /// made, under the gate and BEFORE this sequence's flush (G10): the levels the plan changed are compared against that, not against
     /// whatever the sidebar shows after the flush.

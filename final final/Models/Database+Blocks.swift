@@ -163,52 +163,13 @@ extension ProjectDatabase {
         }
     }
 
-    // MARK: - Insert/Update Operations
+    // MARK: - Insert Operations
 
     /// Insert a new block
     func insertBlock(_ block: Block) throws {
         var block = block
         try write { db in
             try block.insert(db)
-        }
-    }
-
-    /// Update an existing block
-    func updateBlock(_ block: Block) throws {
-        var updated = block
-        updated.updatedAt = Date()
-        try write { db in
-            try updated.update(db)
-        }
-    }
-
-    /// Update block goal type
-    func updateBlockGoalType(id: String, goalType: GoalType) throws {
-        try write { db in
-            try db.execute(
-                sql: "UPDATE block SET goalType = ?, updatedAt = ? WHERE id = ?",
-                arguments: [goalType.rawValue, Date(), id]
-            )
-        }
-    }
-
-    /// Update block aggregate goal
-    func updateBlockAggregateGoal(id: String, goal: Int?) throws {
-        try write { db in
-            try db.execute(
-                sql: "UPDATE block SET aggregateGoal = ?, updatedAt = ? WHERE id = ?",
-                arguments: [goal, Date(), id]
-            )
-        }
-    }
-
-    /// Update block aggregate goal type
-    func updateBlockAggregateGoalType(id: String, goalType: GoalType) throws {
-        try write { db in
-            try db.execute(
-                sql: "UPDATE block SET aggregateGoalType = ?, updatedAt = ? WHERE id = ?",
-                arguments: [goalType.rawValue, Date(), id]
-            )
         }
     }
 

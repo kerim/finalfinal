@@ -889,9 +889,6 @@ class EditorViewState {
     @ObservationIgnored
     var sourceReparseDebounce: Duration = .milliseconds(1000)
 
-    /// Current persist task for cancellation on rapid successive reorders
-    var currentPersistTask: Task<Void, Never>?
-
     // MARK: - Database Observation
     // Phase 6 (numbered sidebar snapshots): the Outline's list is read by `OutlineSnapshotPublisher` and shown by
     // `acceptOutlineSnapshot` (EditorViewState+OutlineSnapshots.swift). Declared here because stored properties cannot live in an

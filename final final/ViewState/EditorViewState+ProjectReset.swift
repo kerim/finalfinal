@@ -22,8 +22,6 @@ extension EditorViewState {
         // t-b097670d: the headings the writer remembered (for a later paste or Cmd-Z) belong to the project that is going away.
         // `reset()` above is also a zoom's and a mode switch's, which keep the same document and so keep them.
         markdownWriter.forgetRemovedHeadings()
-        currentPersistTask?.cancel()
-        currentPersistTask = nil
 
         // Reset content
         content = ""
