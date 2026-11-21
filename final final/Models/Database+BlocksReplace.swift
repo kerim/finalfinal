@@ -384,8 +384,10 @@ extension ProjectDatabase {
         // titled T in the old rows — not just the first (id) and last (metadata) as before,
         // which churned ids and cross-contaminated metadata on every duplicate title.
         var headingsByTitle: [String: [PreservedHeading]] = [:]
+        // The key is the first line of the title (`headingTitleKey`): a row the splitter wrote before t-9d78789e can hold a body line
+        // glued under its heading line, and the parse of the same text now gives the heading alone.
         for block in existingBlocks where block.blockType == .heading {
-            headingsByTitle[block.textContent, default: []].append(PreservedHeading(from: block))
+            headingsByTitle[headingTitleKey(block.textContent), default: []].append(PreservedHeading(from: block))
         }
 
         // Prepare every block in memory FIRST — heading id/metadata restoration and image

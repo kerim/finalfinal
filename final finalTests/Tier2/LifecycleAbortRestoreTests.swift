@@ -3,7 +3,7 @@
 //  final finalTests
 //
 //  t-94369a83 Phase 3a-1b, round C5a (slice-3a-1b-everyday.md section 4.3 steps 4, 6, 7, 8 and section 7.2
-//  "C5a"): what the abort routine gives back to a project that stays open, besides the editor's reports and block ids
+//  "C5a"): what the abort routine gives back to a project that stays open, besides polling and block ids
 //  (`LifecycleAbortTests`).
 //
 //    - C23: the sync services it suspended at arm replay what they recorded or had pending: a footnote debounce
@@ -84,7 +84,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             Markdown: an abort schedules ONE catch-up re-parse that is actually SCHEDULED (the token is cleared \
-            first, so P5's gate lets it through) and writes the editor state's content; nothing \
+            first, so P5's gate lets it through) and writes the editor state's content; polling restarts, nothing \
             is pushed (CodeMirror has no block ids) and the staged content is dropped
             """)
         func markdownAbort_schedulesTheCatchUpReparse_afterTheTokenIsCleared() async throws {
@@ -217,7 +217,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             FB still queued when the abort starts: the abort awaits FB's own task (bounded), then re-pushes ids \
-            before the editor's reports flow again
+            before restarting polling
             """)
         func fbStillQueued_isAwaited_thenIdsAreRepushed() async throws {
             let rig = try LifecycleFlushHarness()
@@ -253,7 +253,7 @@ extension LifecycleEntryStatic {
             #expect(rig.editorState.activeLifecycle == nil)
         }
 
-        @Test("FB that never settles cannot hold the abort: it returns within its bound, with no re-push, reports flowing again, token nil")
+        @Test("FB that never settles cannot hold the abort: it returns within its bound, with no re-push, polling restarted, token nil")
         func fbNeverSettles_abortStillReturnsWithinItsBound() async throws {
             let rig = try LifecycleFlushHarness()
             rig.recordPushes()

@@ -127,7 +127,7 @@ extension LifecycleEntryStatic {
 
         // MARK: - U5: a running section operation cancels all four
 
-        /// A rig with a section operation that "never clears", a toast center to read, and the page's reports answered.
+        /// A rig with a section operation that "never clears", a toast center to read, and the polls answered.
         private func rigWithRunningOperation() throws -> (rig: LifecycleFlushHarness, toasts: ToastCenter) {
             let rig = try LifecycleFlushHarness()
             rig.js.answer("flushPendingBlockChanges", true)

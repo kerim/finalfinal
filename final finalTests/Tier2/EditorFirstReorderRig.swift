@@ -171,12 +171,12 @@ final class ReorderRig {
         text.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
-    /// Waits for every job and settle, then reports until the typing queue is empty (a report carries one batch per cycle).
+    /// Waits for every job and settle, then polls until the typing queue is empty (a poll carries one batch per cycle).
     func settleThenCarryTyping() async {
         _ = await rig.waitUntilSettled()
         var cycles = 0
         repeat {
-            #expect(await rig.awaitRuns([rig.startReport()]), "a report did not end")
+            #expect(await rig.awaitRuns([rig.startReport()]), "a poll did not end")
             cycles += 1
         } while !rig.typingQueue.isEmpty && cycles < 6
         _ = await rig.waitUntilSettled()

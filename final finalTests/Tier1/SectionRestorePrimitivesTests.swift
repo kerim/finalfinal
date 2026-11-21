@@ -116,6 +116,30 @@ struct SectionRestorePrimitivesTests {
         }
     }
 
+    @Test("U-S2-D8: a heading row saved with a body line glued under it is told from a changed heading by its first line (t-9d78789e)")
+    func testTargetWithAGluedBodyLineIsResolvedByItsFirstLine() {
+        // The old splitter saved `## H` with `Text` typed straight under it as ONE heading row (text `H\nText`); the section table keeps the
+        // heading LINE's text, `H`. The row is still the heading of that section.
+        // Break patch: in `resolveFlatSectionTarget` compare `leader.textContent == tableTitleAsBlockText` again, without `headingTitleKey`.
+        let glued = Block(
+            id: "glued", projectId: "p", sortOrder: 2.0, blockType: .heading, textContent: "H\nText", markdownFragment: "## H\nText",
+            headingLevel: 2)
+        let blocks = [Self.heading("plain", 2, "Plain", at: 1.0), glued]
+        let sections = [Self.sectionRow("s0", 0, 2, "Plain"), Self.sectionRow("s1", 1, 2, "H")]
+        guard case .resolved(let heading, let nodeIds) = SnapshotService.resolveFlatSectionTarget(
+            sectionId: "s1", sections: sections, blocks: blocks) else {
+            Issue.record("a heading row with a body line glued under it was not resolved")
+            return
+        }
+        #expect(heading.id == "glued")
+        #expect(nodeIds == ["glued"], "got \(nodeIds)")
+        // A table title that is not the first line of the row is still unresolved: the glued body line is not a title.
+        let other = [Self.sectionRow("s0", 0, 2, "Plain"), Self.sectionRow("s1", 1, 2, "Text")]
+        if case .resolved = SnapshotService.resolveFlatSectionTarget(sectionId: "s1", sections: other, blocks: blocks) {
+            Issue.record("a table title equal to the glued body line was resolved")
+        }
+    }
+
     @Test("U-S2-D8: a table that is behind the document is unresolved, not guessed")
     func testTargetWhoseTableRowDisagreesIsUnresolved() {
         // The user typed a new heading since the last section sync: the document has one more section before "Section B".

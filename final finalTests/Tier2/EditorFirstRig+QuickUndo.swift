@@ -70,8 +70,8 @@ extension EditorFirstRig {
 
     // MARK: - The scripted editor's evaluator
 
-    /// Everything the class's `testJSEvaluator` is asked: the delete click, the quick undo and redo, the `flushReports` call (it posts the
-    /// typing queue's edits as reports), then the editor's other queries, then the scripted evaluator.
+    /// Everything the class's `testJSEvaluator` is asked: the delete click, the quick undo and redo, the poll's two calls while the
+    /// typing queue holds an edit, then the editor's other queries, then the scripted evaluator.
     func answerScript(_ wrapped: String) async throws -> Any? {
         // Phase 5 B3/B4: every editor-first route call arrives wrapped in the report cover (`BlockSyncService.coveredScript`). The
         // rig's page has no reports in flight to cover, so it answers the route itself; the wrapper is taken off first, and the

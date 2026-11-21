@@ -26,7 +26,7 @@ import Testing
 struct DocumentWriterSystemWriteTests {
 
     // Reuses DocumentWriterTests' own helper (internal, shared via extension per that
-    // file's own doc comment). Named distinctly from ScriptedJSSupport.swift's
+    // file's own doc comment). Named distinctly from BlockSyncPollWatchdogTests.swift's
     // top-level `makeStack()` (used by the W32 test below) to avoid a name collision --
     // a member function of this type would otherwise shadow that free function.
     private func makeWriterOnlyStack() throws -> (db: ProjectDatabase, pid: String, writer: DocumentWriter) {
@@ -428,7 +428,7 @@ struct DocumentWriterSystemWriteTests {
     @Test("performSystemWrite inside SystemWriteScope.active is refused .nested")
     @MainActor
     func nestedCallIsRefused() async throws {
-        // Reuses ScriptedJSSupport.swift's top-level `makeStack()` (same
+        // Reuses BlockSyncPollWatchdogTests.swift's top-level `makeStack()` (same
         // test target, `.configure(database:projectId:webView:)` wires up its own
         // internal writer -- there is no injection seam for a pre-made `DocumentWriter`
         // instance, so this test drives `BlockSyncService.performSystemWrite` through

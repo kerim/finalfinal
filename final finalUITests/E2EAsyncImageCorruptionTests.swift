@@ -121,8 +121,7 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
 
         ![\(standaloneImageAlt)](media/\(standaloneImageFilename))
 
-        Corrupted paragraph marker before the inline photo ![\(midImageAlt)](media/\(midImageFilename)) and \
-        corrupted paragraph marker after the inline photo.
+        Corrupted paragraph marker before the inline photo ![\(midImageAlt)](media/\(midImageFilename)) and corrupted paragraph marker after the inline photo.
         """
     }
 
@@ -208,7 +207,7 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
     /// Proves the persistence half of the fix: after a genuine live edit
     /// touches the block containing the mid-paragraph image, the JS-side
     /// incremental block-sync path (block-sync-plugin.ts's
-    /// serializeInlineContent(), reported to BlockSyncService.swift by the page)
+    /// serializeInlineContent(), polled by BlockSyncService.swift every 2s)
     /// must still emit the image reference in the block's persisted
     /// markdownFragment -- not silently drop it, which was the DB-corruption
     /// half of this bug. The inserted character is asserted present in the
@@ -350,12 +349,12 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
         let escapedPattern = sqlEscape(pattern)
         let sql = "SELECT markdownFragment || '\(sentinel)' FROM block WHERE markdownFragment LIKE '\(escapedPattern)' ORDER BY sortOrder;"
 
-        let result = try runSqlite3(dbPath: dbPath, sql: sql)
-        if result.status != 0 {
-            XCTFail("sqlite3 query failed (status \(result.status)): \(result.stderr)")
+        let (stdout, stderr, status) = try runSqlite3(dbPath: dbPath, sql: sql)
+        if status != 0 {
+            XCTFail("sqlite3 query failed (status \(status)): \(stderr)")
         }
 
-        return result.stdout
+        return stdout
             .components(separatedBy: "\(sentinel)\n")
             .filter { !$0.isEmpty }
     }
@@ -368,21 +367,13 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
         let sentinel = "###ROWEND###"
         let sql = "SELECT blockType || ': ' || markdownFragment || '\(sentinel)' FROM block ORDER BY sortOrder;"
 
-        let result = try runSqlite3(dbPath: dbPath, sql: sql)
-        return result.stdout
+        let (stdout, _, _) = try runSqlite3(dbPath: dbPath, sql: sql)
+        return stdout
             .components(separatedBy: "\(sentinel)\n")
             .filter { !$0.isEmpty }
     }
 
-    /// What one `sqlite3` CLI run produced (a struct rather than a tuple: the
-    /// project's swiftlint `large_tuple` rule allows at most two tuple members).
-    private struct Sqlite3Result {
-        let stdout: String
-        let stderr: String
-        let status: Int32
-    }
-
-    private static func runSqlite3(dbPath: String, sql: String) throws -> Sqlite3Result {
+    private static func runSqlite3(dbPath: String, sql: String) throws -> (stdout: String, stderr: String, status: Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
         process.arguments = [dbPath, sql]
@@ -396,10 +387,10 @@ final class E2EAsyncImageCorruptionTests: XCTestCase {
 
         let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
         let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        return Sqlite3Result(
-            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-            stderr: String(data: stderrData, encoding: .utf8) ?? "",
-            status: process.terminationStatus
+        return (
+            String(data: stdoutData, encoding: .utf8) ?? "",
+            String(data: stderrData, encoding: .utf8) ?? "",
+            process.terminationStatus
         )
     }
 }

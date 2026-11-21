@@ -213,9 +213,9 @@ struct EditorFirstSlowUndoTests: QuickUndoFixtures {
 
         let id = try payloadId(rig, of: "The B body.")   // the id the editor now holds for it
         rig.typingQueue.append(typing(id: id, to: "The B body typed."))
-        let report = rig.startReport()
+        let poll = rig.startReport()
         rig.release(hold)
-        #expect(await rig.awaitRuns([press, report]))
+        #expect(await rig.awaitRuns([press, poll]))
         _ = await rig.waitUntilSettled()
 
         #expect(try rig.blocks().contains { $0.id == id && $0.textContent == "The B body typed." }, "typing after the \(direction) was dropped")

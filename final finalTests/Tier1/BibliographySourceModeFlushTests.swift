@@ -318,7 +318,7 @@ struct BibliographySourceModeFlushTests {
         await service.flushPendingSync()
 
         // Bibliography must still be written -- the hook being skipped doesn't block the
-        // bibliography feature itself. WYSIWYG relies on the editor's own reports to BlockSyncService
+        // bibliography feature itself. WYSIWYG relies on BlockSyncService's own polling
         // to keep non-bib blocks current, independent of this hook.
         let blocks = try TestFixtureFactory.fetchBlocks(from: db)
         #expect(blocks.contains { $0.isBibliography })

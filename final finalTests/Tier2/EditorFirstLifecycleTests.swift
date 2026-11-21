@@ -51,7 +51,7 @@ struct EditorFirstJobWaitTests {
     The third section's body.
     """
 
-    /// A rig whose lifecycle fetch answers the document as the database holds it, with the page's reports answered "nothing pending".
+    /// A rig whose lifecycle fetch answers the document as the database holds it, with the polls answered "nothing pending".
     private func makeRig() throws -> EditorFirstRig {
         let rig = try EditorFirstRig(markdown: Self.threeSections)
         rig.js.answer("flushPendingBlockChanges", true)

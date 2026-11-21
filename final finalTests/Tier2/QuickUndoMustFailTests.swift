@@ -9,7 +9,7 @@
 //  on the assertion named in its title and message, and with the change in to see it pass.
 //
 //  Shape (verdict-v1 item 15, M17): every press runs in a CHILD task, the edits the user types during the undo are injected right
-//  after the press is sent (a rig batch through the report path, `contentChanged` produced the way the rig produces it), then the hold
+//  after the press is sent (a rig batch through the poll path, `contentChanged` produced the way the rig produces it), then the hold
 //  is released, and every wait is bounded (at most 5 s), so today's code fails on an assertion, never on a deadlock.
 //
 //  The quick path's calls are answered by the rig (`EditorFirstRig.answerQuickUndo`, `noteResume`): where today's code never makes
@@ -23,7 +23,7 @@ import GRDB
 import Testing
 @testable import final_final
 
-/// A press, or a report, running in a child task: `done` is what a bounded wait reads.
+/// A press, or a poll, running in a child task: `done` is what a bounded wait reads.
 @MainActor
 final class QuickUndoChildRun {
     var done = false
@@ -127,7 +127,7 @@ struct QuickUndoMustFailTests {
         let typing = report(rig)
         rig.release(blocker)
         let ended = await allEnd([undo, typing])
-        #expect(ended, "the press and the report did not both end within 5 s of the job being released")
+        #expect(ended, "the press and the poll did not both end within 5 s of the job being released")
         _ = await rig.waitUntilSettled()
 
         let text = try rig.blocks().first { $0.id == paragraph.id }?.textContent ?? "<row missing>"
@@ -190,7 +190,7 @@ struct QuickUndoMustFailTests {
         let typing = report(rig)
         rig.release(blocker)
         let ended = await allEnd([undo, typing])
-        #expect(ended, "the press and the report did not both end within 5 s of the job being released")
+        #expect(ended, "the press and the poll did not both end within 5 s of the job being released")
         _ = await rig.waitUntilSettled()
 
         let rows = try rig.blocks()
@@ -236,7 +236,7 @@ struct QuickUndoMustFailTests {
         let typing = report(rig)
         rebuildMayLand.open()
         let ended = await allEnd([undo, typing])
-        #expect(ended, "the press and the report did not both end within 5 s")
+        #expect(ended, "the press and the poll did not both end within 5 s")
         _ = await rig.waitUntilSettled()
         _ = await gateWaitUntil({ rig.footnotes.state == .idle && rig.footnotes.inFlightCount == 0 }, iterations: 1200)
 

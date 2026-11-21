@@ -95,6 +95,20 @@ extension ProjectDatabase {
 
     // MARK: Heading pop-queue
 
+    /// The key a heading is matched by when a stored heading row is paired with a parsed one by its title: the FIRST line of its
+    /// `textContent`. A row the Markdown splitter wrote before t-9d78789e can hold the heading line and a body line typed straight
+    /// under it (`# H\nText`, text `H\nText`); the parse of the same text now gives the heading `H` and a separate paragraph `Text`.
+    /// Keyed by the whole text the two would never meet, the heading would lose its id, status, tags and goals at the next
+    /// whole-document write, and a title that is not a heading line's own text (`H\nText` against `H`) would also fail the
+    /// anchor checks of `resolveAnchorHeading`. Every comparison of a stored heading's title with a parsed one in the
+    /// `Database+BlocksReplace*` files goes through this one function, and so does the one in
+    /// `SnapshotService.resolveFlatSectionTarget` (a stored heading against the section table's title). A heading with no newline in
+    /// its text (every heading the splitter writes today) is its own key.
+    static func headingTitleKey(_ textContent: String) -> String {
+        guard let newline = textContent.firstIndex(of: "\n") else { return textContent }
+        return String(textContent[..<newline])
+    }
+
     /// Preserve heading ID and metadata by occurrence-indexed title match: pop the front of
     /// this title's queue and apply id + metadata from that SAME popped entry in one branch
     /// (not two separate lookups), so they can never come from two different existing
@@ -132,9 +146,10 @@ extension ProjectDatabase {
         restoringBibliography: Bool = true
     ) -> Bool {
         if block.blockType == .heading,
-           var queue = queues[block.textContent], !queue.isEmpty {
+           case let title = headingTitleKey(block.textContent),
+           var queue = queues[title], !queue.isEmpty {
             let preserved = queue.removeFirst()
-            queues[block.textContent] = queue
+            queues[title] = queue
             applyPreserved(preserved, to: &block, restoringBibliography: restoringBibliography)
             return true
         }
@@ -253,17 +268,19 @@ extension ProjectDatabase {
         // loses its own status/tags/goals. An ordinary RENAME never trips this: the candidate's
         // title differs from the anchor's OLD title by definition, so this only matches when
         // the anchor's old identity survives at some OTHER index than `newIndex`.
+        let anchorTitle = headingTitleKey(anchorBlock.textContent)
         let anchorStillPresentElsewhere = newBlocks.enumerated().contains { offset, block in
             offset != newIndex
                 && block.blockType == .heading
-                && block.textContent == anchorBlock.textContent
+                && headingTitleKey(block.textContent) == anchorTitle
                 && block.headingLevel == anchorBlock.headingLevel
         }
         if anchorStillPresentElsewhere { return nil }
 
         if let newLevel = candidate.headingLevel, let oldLevel = anchorBlock.headingLevel, newLevel > oldLevel {
+            let candidateTitle = headingTitleKey(candidate.textContent)
             let collidesWithOtherHeading = existing.contains { other in
-                other.id != anchorId && other.blockType == .heading && other.textContent == candidate.textContent
+                other.id != anchorId && other.blockType == .heading && headingTitleKey(other.textContent) == candidateTitle
             }
             if collidesWithOtherHeading { return nil }
         }
@@ -451,12 +468,12 @@ extension ProjectDatabase {
     ) -> (queues: [String: [PreservedHeading]], protectedIds: Set<String>) {
         var newHeadingCountByTitle: [String: Int] = [:]
         for block in newBlocks where block.blockType == .heading {
-            newHeadingCountByTitle[block.textContent, default: 0] += 1
+            newHeadingCountByTitle[headingTitleKey(block.textContent), default: 0] += 1
         }
 
         var existingHeadingsByTitle: [String: [Block]] = [:]
         for block in existing where block.blockType == .heading {
-            existingHeadingsByTitle[block.textContent, default: []].append(block)
+            existingHeadingsByTitle[headingTitleKey(block.textContent), default: []].append(block)
         }
         var protectedHeadingIds: Set<String> = []
         var headingsByTitle: [String: [PreservedHeading]] = [:]

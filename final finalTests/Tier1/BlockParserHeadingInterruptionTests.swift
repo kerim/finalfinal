@@ -9,14 +9,33 @@
 //  web/codemirror/src/api-structural-markdown.ts). The Outline had no card for it, and Delete, Duplicate, drag and restore in Markdown mode
 //  refused on the leader-count mismatch and took the old whole-document route.
 //
-//  The rule (CommonMark's, and the page's): a line with zero to three leading spaces, then one to six `#` and a space, ends the block
+//  The rule (CommonMark's, and the page's): a line with zero to three leading spaces, then one to six `#` and a space (or nothing: a bare
+//  `#`, as just typed, is an empty heading, t-9d78789e), ends the block
 //  above it and starts a block of its own, whatever that block is (a paragraph, a list item, a footnote definition, a heading). It never
 //  reaches into anything that already decides its own end (a code fence, display math, a table), and it does not touch what is NOT such
 //  a line: a line indented four spaces or more, or by a tab (remark reads it as a continuation), `#hashtag` (no space), seven hashes, and
 //  the escaped `\# H` the Rich Text editor's serializer writes for a `#` that starts a line INSIDE a paragraph (so a Rich Text document
 //  keeps its paragraph in one row).
 //
+//  t-9d78789e, the other half of the same rule: an ATX heading is ONE line (CommonMark, remark, and the page, which counts the heading
+//  line alone as the section leader). A line typed straight under `# H` (`# H` then `Text`, no blank line) used to be glued into the
+//  heading's row (`# H\nText`, text `H\nText`), so the heading's text and word count held the body line too. The splitter now ends a
+//  block that is one heading line at the next non-blank line, whatever that line is. A row the old splitter saved that way heals at the
+//  next save, and a whole-document write matches a stored heading to a parsed one by the first line of its text
+//  (`ProjectDatabase.headingTitleKey`), so its id, status, tags and goal survive (`testStoredHeadingWithGluedBodyKeepsItsId...`).
+//  The writer's memory of deleted headings has its own test in MarkdownBlockWriterRemovedHeadingsTests.
+//
 //  Every expected block list below is counted by hand from those rules, never copied from what the splitter printed.
+//
+//  Break patch (the one production hunk, in `RawBlockSplitter.consume`, BlockParser+Splitting.swift): delete the
+//  `flushCurrentBlockIfNotBlank()` call in the new `if !trimmedLine.isEmpty && currentBlockIsOneATXHeadingLine` hook. FAILS (a, b): the
+//  splitter answers `["Para\n", "# H\nbody\n"]` / `["# H\nText\n"]` where the heading and the text are separate blocks.
+//  Break patch 2 (`testStoredHeadingWithGluedBodyKeepsItsIdThroughAWholeDocumentWrite`): in `preparedRowsForWholeReplace`
+//  (Database+BlocksReplace.swift) key the existing headings by `block.textContent` again instead of `headingTitleKey(block.textContent)`.
+//  FAILS: "the heading lost its id".
+//  Break patch (h) (`testBareHeadingMarkerIsAnEmptyHeadingLine`): in `BlockParser.isATXHeadingLine` (BlockParser+Splitting.swift) delete
+//  the bare-marker line `if trimmed.allSatisfy({ $0 == "#" }) { return trimmed.count <= 6 }`. FAILS: `#\nBody` is one block again
+//  (`["#\nBody\n"]`), and the parse reads `Body` as the heading's title.
 //
 
 import Foundation
@@ -99,19 +118,86 @@ struct BlockParserHeadingInterruptionTests {
         }
     }
 
-    @Test("a heading with a body line typed under it: the body stays glued to the heading's block today")
-    func testHeadingWithBodyLineUnderItKeepsTheBodyGlued() {
+    @Test("a heading with a body line typed under it ends at its own line: the body line is a paragraph of its own")
+    func testHeadingWithBodyLineUnderItEndsAtTheHeadingLine() {
         // The realistic typing: `Para`, a heading on the next line, then a line of body text with no blank line. Hand count: the heading
-        // ends `Para`'s block (this task), so two blocks: `Para`, and a heading block holding `# H` AND `body`. That `body` line stays
-        // inside the heading's block is the SEPARATE task t-9d78789e (nothing ends a heading's block at its own line today); this test
-        // asserts what the splitter produces now so that task's change shows up here as a deliberate edit, not a surprise.
-        #expect(BlockParser.splitIntoRawBlocks("Para\n# H\nbody") == ["Para\n", "# H\nbody\n"])
+        // ends `Para`'s block (t-e4b78083) and the heading is one line (t-9d78789e), so three blocks: `Para`, `# H`, `body`. (This test
+        // pinned the body glued into the heading's block until t-9d78789e, the task that changes exactly that.)
+        #expect(BlockParser.splitIntoRawBlocks("Para\n# H\nbody") == ["Para\n", "# H\n", "body\n"])
         let blocks = parse("Para\n# H\nbody")
-        #expect(blocks.count == 2, "wanted paragraph, heading block; got \(blocks.count): \(describe(blocks))")
-        guard blocks.count == 2 else { return }
+        #expect(blocks.count == 3, "wanted paragraph, heading, paragraph; got \(blocks.count): \(describe(blocks))")
+        guard blocks.count == 3 else { return }
         #expect(blocks[0].blockType == .paragraph && blocks[0].textContent == "Para")
         #expect(blocks[1].blockType == .heading, "block 2 is \(blocks[1].blockType)")
-        #expect(blocks[1].markdownFragment == "# H\nbody", "the heading block's text is \(blocks[1].markdownFragment.debugDescription)")
+        #expect(blocks[1].markdownFragment == "# H", "the heading block's text is \(blocks[1].markdownFragment.debugDescription)")
+        #expect(blocks[1].textContent == "H", "the heading's text is \(blocks[1].textContent.debugDescription)")
+        #expect(blocks[2].blockType == .paragraph && blocks[2].markdownFragment == "body", "block 3 is \(describe([blocks[2]]))")
+    }
+
+    @Test("a heading is a one-line block: the next non-blank line, whatever it is, starts a block of its own")
+    func testHeadingIsAOneLineBlock() {
+        // Hand count for each source: one block per line of the source that is not blank, because a heading ends at its own line and
+        // none of the following lines is a heading continuation.
+        let expectations: [(source: String, blocks: [String])] = [
+            ("# H\nText", ["# H\n", "Text\n"]),
+            ("## A\n### B\nText", ["## A\n", "### B\n", "Text\n"]),
+            ("   # H\nText", ["   # H\n", "Text\n"]),
+            // A code fence is appended to the open block without flushing it, so it needs the heading to end first.
+            ("# H\n```\ncode\n```", ["# H\n", "```\ncode\n```\n"]),
+            // A rule, a quote and an image line are blocks of their own.
+            ("# H\n---", ["# H\n", "---\n"]),
+            ("# H\n> quote", ["# H\n", "> quote\n"]),
+            ("# H\n![](img.png)", ["# H\n", "![](img.png)\n"])
+        ]
+        for (source, expected) in expectations {
+            #expect(BlockParser.splitIntoRawBlocks(source) == expected, "source \(source.debugDescription)")
+        }
+        // Through the whole parse: the heading counts its own word and the paragraph its own two, and together they are the words the
+        // text has (`MarkdownUtils.wordCount` of the whole text, by the rule the importer uses).
+        let source = "# H\nOne two"
+        let blocks = parse(source)
+        #expect(blocks.count == 2, "wanted heading, paragraph; got \(blocks.count): \(describe(blocks))")
+        guard blocks.count == 2 else { return }
+        #expect(blocks[0].blockType == .heading && blocks[0].wordCount == 1, "heading: \(describe([blocks[0]])) words \(blocks[0].wordCount)")
+        #expect(blocks[1].blockType == .paragraph && blocks[1].wordCount == 2, "paragraph: \(describe([blocks[1]])) words \(blocks[1].wordCount)")
+        #expect(blocks[0].wordCount + blocks[1].wordCount == MarkdownUtils.wordCount(for: source))
+    }
+
+    @Test("a bare marker (`#`, or `# ` just typed) is an empty heading line: a line under it is a block of its own, not its title")
+    func testBareHeadingMarkerIsAnEmptyHeadingLine() {
+        // CommonMark reads `#` alone as an EMPTY heading, so, like `# H`, it is one line: the next non-blank line starts a block of its own
+        // and is not read as the heading's title (the old rule glued `#\nBody` into one block, which `detectBlockType` called a heading
+        // titled `Body`), and it ends a paragraph above it. Hand count: one block per line of the source, except where a blank line or
+        // a non-marker line keeps lines together.
+        let expectations: [(source: String, blocks: [String])] = [
+            ("#\nBody", ["#\n", "Body\n"]),
+            ("# \nBody", ["# \n", "Body\n"]),
+            ("###### \nBody", ["###### \n", "Body\n"]),
+            // A bare marker interrupts a paragraph, as `# H` does: three blocks.
+            ("Para\n#\nBody", ["Para\n", "#\n", "Body\n"]),
+            ("Para\n# \nBody", ["Para\n", "# \n", "Body\n"]),
+            // Not a marker: hashes followed by text with no space (`#tag`), or seven hashes. Unchanged: one block each.
+            ("#tag\nBody", ["#tag\nBody\n"]),
+            ("#######\nBody", ["#######\nBody\n"]),
+            ("Para\n#######", ["Para\n#######\n"]),
+            // A lone marker is one block as before, with or without a blank line after it.
+            ("#", ["#\n"]),
+            ("#\n\nBody", ["#\n", "Body\n"]),
+            ("Para\n\n#\n\nBody", ["Para\n", "#\n", "Body\n"])
+        ]
+        for (source, expected) in expectations {
+            #expect(BlockParser.splitIntoRawBlocks(source) == expected, "source \(source.debugDescription)")
+        }
+        // Through the whole parse: the line under the marker is a paragraph of its own and is not a heading titled `Body`.
+        for source in ["#\nBody", "# \nBody"] {
+            let blocks = parse(source)
+            #expect(blocks.count == 2, "\(source.debugDescription): wanted marker block and paragraph; got \(blocks.count): \(describe(blocks))")
+            guard blocks.count == 2 else { continue }
+            #expect(blocks[0].markdownFragment == "#", "\(source.debugDescription): block 1 is \(describe([blocks[0]]))")
+            #expect(
+                blocks[1].blockType == .paragraph && blocks[1].markdownFragment == "Body" && blocks[1].textContent == "Body",
+                "\(source.debugDescription): the line under the marker was read as \(describe([blocks[1]]))")
+        }
     }
 
     // MARK: - What the rule must NOT touch: green before and after
@@ -145,6 +231,59 @@ struct BlockParserHeadingInterruptionTests {
         #expect(BlockParser.splitIntoRawBlocks("$$\nx\n# y\n$$") == ["$$\nx\n# y\n$$\n"])
         // A table is ended by the first non-table line, as before; the heading is then a block of its own.
         #expect(BlockParser.splitIntoRawBlocks("| a | b |\n|---|---|\n| 1 | 2 |\n# H") == ["| a | b |\n|---|---|\n| 1 | 2 |\n", "# H\n"])
+    }
+
+    @Test("the one-line heading rule leaves setext headings, other hash shapes and the blocks that decide their own end as they were")
+    func testOneLineHeadingRuleDoesNotTouchOtherShapes() {
+        // Each expected list is counted by hand and is the same before and after t-9d78789e.
+        let expectations: [(source: String, blocks: [String])] = [
+            // Setext headings are not ATX: the underline is a line of the block (the splitter has no setext rule), as before.
+            ("Title\n===\nmore", ["Title\n===\nmore\n"]),
+            ("Title\n---", ["Title\n---\n"]),
+            // `#hashtag` has no space after the hash: not a heading line, so it takes the next line.
+            ("#hashtag\nmore", ["#hashtag\nmore\n"]),
+            // Four spaces make the line indented code or a continuation, not a heading line.
+            ("    # H\nText", ["    # H\nText\n"]),
+            // The marker glued to its heading on one line starts with `<`, so it is not a heading line.
+            ("<!-- ::auto-bibliography:: --># Bibliography\nEntry", ["<!-- ::auto-bibliography:: --># Bibliography\nEntry\n"]),
+            // A `#` line inside a fence, a table or a list item is content of that block.
+            ("```\n# H\ntext\n```", ["```\n# H\ntext\n```\n"]),
+            ("| # H |\n|---|\n| x |", ["| # H |\n|---|\n| x |\n"]),
+            ("- # H\n  text", ["- # H\n  text\n"]),
+            // A section-break marker and a footnote definition already ended the heading's block: still two blocks.
+            ("# H\n<!-- ::break:: -->", ["# H\n", "<!-- ::break:: -->\n"]),
+            ("# H\n[^1]: n", ["# H\n", "[^1]: n\n"])
+        ]
+        for (source, expected) in expectations {
+            #expect(BlockParser.splitIntoRawBlocks(source) == expected, "source \(source.debugDescription)")
+        }
+    }
+
+    // MARK: - The stored rows: a heading row saved the old way (t-9d78789e)
+
+    @Test("a stored heading row with a body line glued under it keeps its id, status, tags and goal through a whole-document write")
+    func testStoredHeadingWithGluedBodyKeepsItsIdThroughAWholeDocumentWrite() {
+        // The old splitter saved `# H\nText` as ONE heading row whose text is `H\nText`. The splitter now gives the same text as a heading
+        // `H` and a paragraph `Text`; a whole-document write (project open, mode switch, close) matches the stored heading to the parsed
+        // one by the first line of its text, so the row keeps its id and its section fields.
+        var glued = Block(
+            id: "h-old", projectId: "heading-interruption", sortOrder: 0, blockType: .heading, textContent: "H\nText",
+            markdownFragment: "# H\nText", headingLevel: 1, status: .review, tags: ["x"], wordGoal: 500)
+        glued.recalculateWordCount()
+        let parsed = parse("# H\nText")
+        #expect(parsed.map(\.blockType) == [.heading, .paragraph], "premise: the parse is a heading and a paragraph: \(describe(parsed))")
+
+        let prepared = ProjectDatabase.preparedRowsForWholeReplace(existing: [glued], parsed: parsed)
+
+        #expect(prepared.count == 2, "wanted a heading and a paragraph row; got \(prepared.count): \(describe(prepared))")
+        let heading = prepared.first { $0.blockType == .heading }
+        #expect(heading?.id == "h-old", "the heading lost its id: \(String(describing: heading?.id))")
+        #expect(heading?.status == .review && heading?.tags == ["x"] && heading?.wordGoal == 500, "the heading lost its status, tags or goal")
+        #expect(heading?.markdownFragment == "# H" && heading?.textContent == "H")
+        #expect(prepared.filter { $0.blockType == .paragraph }.map(\.markdownFragment) == ["Text"], "the body line is not one paragraph row")
+
+        // The per-block save pairs the same way: the glued row is the one the parsed heading is aligned to (the update that heals it).
+        #expect(MarkdownBlockDiff.align(parsed: parsed, rows: [glued]) == ["h-old", nil], "the heading is not aligned to the stored row")
     }
 
     // MARK: - The Rich Text path: the escaped form is NOT a heading (judge must-fix guards)

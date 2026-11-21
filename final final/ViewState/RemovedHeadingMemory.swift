@@ -91,7 +91,12 @@ struct RemovedHeadingMemory: Sendable {
             self.projectId = projectId
         }
         for removal in removals {
-            items.append(Item(token: nextToken, key: removal.key, metadata: removal.metadata, sortOrder: removal.sortOrder))
+            // Remembered under the heading LINE (t-9d78789e): a row written before the splitter ended a heading at its line can hold a body
+            // line glued under it, and the heading that comes back is parsed as the line alone. Both producers (the per-block save's
+            // `updateRemovedHeadings` and the zoomed save's `recordZoomedHeadingCarry`) come through here.
+            items.append(Item(
+                token: nextToken, key: MarkdownBlockDiff.headingLineKey(of: removal.key), metadata: removal.metadata,
+                sortOrder: removal.sortOrder))
             nextToken += 1
         }
         let limit = max(Self.capacity, removals.count)

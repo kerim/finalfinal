@@ -5,7 +5,7 @@
 //  t-94369a83 Phase 3a-1b, round C3a (slice-3a-1b-everyday.md section 4.2 steps 0-3, section 7.2 "C3a"):
 //  what happens BEFORE F in `EditorViewState.runLifecycleFlush`.
 //
-//    - step 0: the Markdown re-parse task is cancelled and the footnote and bibliography services are suspended (both modes)
+//    - step 0: polling is stopped and the Markdown re-parse task is cancelled (both modes)
 //    - step 1: the section-operation wait. A running operation that clears in time lets the sequence
 //      proceed; one that never clears makes a CLOSE/SWITCH return `.cancelledSectionOperation` having
 //      reserved nothing, and makes a QUIT continue with `opStillRunning` (F runs, FB does not)
@@ -193,8 +193,8 @@ struct LifecycleFlushGuardTests {
         #expect(result.outcome == .flushed)
         #expect(!result.rebuildWaitTimedOut)
         let push = try #require(rig.log.firstIndex(of: "rebuild push landed"))
-        let firstFlush = try #require(rig.log.firstIndex(of: "flush"))
-        #expect(push < firstFlush, "the rebuild's push must land before F; log: \(rig.log)")
+        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
+        #expect(push < firstPoll, "the rebuild's push must land before F; log: \(rig.log)")
         #expect(rig.editorState.runningRebuildTasks.isEmpty, "a finished rebuild removes itself from the collection")
         #expect(result.fbOutcome == .applied)
     }
@@ -219,9 +219,9 @@ struct LifecycleFlushGuardTests {
         let result = await sequence.value
 
         #expect(result.outcome == .flushed)
-        let firstFlush = try #require(rig.log.firstIndex(of: "flush"))
-        #expect(try #require(rig.log.firstIndex(of: "rebuild A landed")) < firstFlush)
-        #expect(try #require(rig.log.firstIndex(of: "rebuild B landed")) < firstFlush)
+        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
+        #expect(try #require(rig.log.firstIndex(of: "rebuild A landed")) < firstPoll)
+        #expect(try #require(rig.log.firstIndex(of: "rebuild B landed")) < firstPoll)
     }
 
     @Test("Step 3: a rebuild that never finishes does not hold the sequence past its bound")

@@ -3,8 +3,8 @@
 //  final finalTests
 //
 //  Tier 2 (t-94369a83 Phase 4b slice 2a, plan D1 and tests U5, U6, U14, U16): the controller's editor-first Delete Section, driven
-//  with a REAL `BlockSyncService` and `DocumentWriter` whose JavaScript goes through `testJSEvaluator` (the pattern the
-//  scripted-page and lifecycle tests use: no run loop, no web page). The editor's side of a delete (the removal and its reply) is
+//  with a REAL `BlockSyncService` and `DocumentWriter` whose JavaScript goes through `testJSEvaluator` (the pattern the poll
+//  watchdog and lifecycle tests use: no run loop, no web page). The editor's side of a delete (the removal and its reply) is
 //  scripted; what these tests pin is what Swift does with the reply: the order of its steps, that a batch is ALWAYS applied, and
 //  that the database follows through the queued job.
 //
@@ -157,7 +157,7 @@ final class EditorFirstRig {
     /// installs a trigger that aborts the insert of the copy's rows, so the queued job throws while it copies, its transaction (the
     /// Version History snapshot included) rolls back, and the database is left EXACTLY as it was: the section's root row is still
     /// there, which the earlier seam (it deleted the root row) could not say. Spent by the call. (`testFailedJobPutsTheSectionBack`
-    /// fails a delete job by retiring the writer instead, which also refuses every later report; a put-back that must keep typing from
+    /// fails a delete job by retiring the writer instead, which also refuses every later poll; a put-back that must keep typing from
     /// after the click needs the writer alive.)
     var forceNextJobFailure = false
     /// The editor answers the next Duplicate Section click `ok:false`, reason `rootNotFound` (round 1g-A, review A7): its own id for
@@ -174,7 +174,7 @@ final class EditorFirstRig {
     var modelsWholePushOnEditor = false
     /// Keystrokes the user makes WHILE the next whole-document push is in flight (the editor's block-sync is paused for it). The real
     /// editor keeps them as pending changes only when the push asked for `detectPausedEdits`; otherwise the replace discards them. The
-    /// rig does the same: kept, they are in `editorText` and queued for the next report; not kept, they are gone. Spent by the push.
+    /// rig does the same: kept, they are in `editorText` and queued for the next poll; not kept, they are gone. Spent by the push.
     var typedDuringNextWholePush: (block: Block, suffix: String)?
     /// Every `duplicateSectionEditorFirst(...)` and `redoSectionDuplicateEditorFirst(...)` script the editor received, in order.
     var duplicateScripts: [String] = []

@@ -16,7 +16,7 @@
 //       sync batch.
 //    B. Straight-through, but with a forced sync flush between the two sections
 //       (simulates autosave/debounce splitting an otherwise-in-order typing session
-//       into two editor reports).
+//       into two poll cycles).
 //    C. Cross-cycle leading-heading insert, done for BOTH sections: type the
 //       paragraph alone, force a flush (so it becomes a real, committed, permanent-id
 //       block), THEN go back and prepend a heading for it in a separate cycle. This is
@@ -224,7 +224,7 @@ final class HeadingParagraphExportOrderTests: XCTestCase {
         try await focusDocumentEnd(stack.helper.webView)
 
         // Continuous burst: heading, paragraph, heading, paragraph — no sleeps, no
-        // explicit flush calls in between. Real typing speed via NSEvent.
+        // explicit poll calls in between. Real typing speed via NSEvent.
         try typeViaNSEvents("# Alpha Heading", window: window)
         try pressEnter(window: window)
         try typeViaNSEvents("Alpha paragraph text one two three test.", window: window)

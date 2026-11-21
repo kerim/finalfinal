@@ -10,7 +10,7 @@
 //  `DocumentWriter.testEventHandler` is `@Sendable` (the writer calls it from
 //  nonisolated contexts reachable from any actor, not just MainActor), so these tests
 //  cannot capture and mutate a plain local `var` from inside it the way the
-//  MainActor-isolated `ScriptedJSSupport.swift` helpers do. `WriterEventSignal`
+//  MainActor-isolated `BlockSyncPollWatchdogTests` helpers do. `WriterEventSignal`
 //  and `WriterEventRecorder` below are the Sendable-safe (NSLock-guarded) equivalents.
 //
 
@@ -79,7 +79,7 @@ final class WriterEventRecorder: @unchecked Sendable {
 @Suite("DocumentWriter — Tier 2", .serialized, .timeLimit(.minutes(1)))
 struct DocumentWriterTests {
 
-    // Deliberately NOT @MainActor: unlike ScriptedJSSupport.swift's makeStack
+    // Deliberately NOT @MainActor: unlike BlockSyncPollWatchdogTests.swift's makeStack
     // (which touches WKWebView/EditorViewState/BlockSyncService, all MainActor-bound),
     // nothing here is actor-isolated -- TestFixtureFactory's methods are plain static
     // funcs, `Block`/`ProjectDatabase` are Sendable, and `DocumentWriter` is its own

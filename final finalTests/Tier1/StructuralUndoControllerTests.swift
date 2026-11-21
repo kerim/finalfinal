@@ -8,8 +8,8 @@
 //  call out as needing a test because an e2e run can't catch them:
 //
 //  1. H6 ordering: the mode-aware flush (§4.4 step 2) MUST run before
-//     `createUndoPointSnapshot()` (§4.4 step 4) -- the editor's own reports would otherwise
-//     mask a wrong order in manual testing, since they reach the database anyway.
+//     `createUndoPointSnapshot()` (§4.4 step 4) -- the 2s block-sync poll would otherwise
+//     mask a wrong order in manual testing, since it eventually flushes anyway.
 //  2. `createUndoPointSnapshot()` bypasses `createAutoSnapshot()`'s dedup hash-skip and
 //     captures current section metadata -- see VersionHistoryRestoreTests.swift for those.
 //  3. Decision 1 (review round): Source mode must NEVER call `performStructuralSwap` --

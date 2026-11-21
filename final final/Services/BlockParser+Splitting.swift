@@ -42,6 +42,24 @@ extension BlockParser {
         }
         return splitter.endsOpen
     }
+
+    /// Whether `line` (ONE line, no newline) is an ATX heading line the way the splitter reads it: `#` to `######`, alone or followed
+    /// by whitespace and a title (so `#hashtag` and seven hashes are not one), after 0 to 3 SPACES of indentation (four spaces or a tab
+    /// make an indented code line or a paragraph continuation, as in CommonMark and remark, so those are not). A bare marker (`#`, or
+    /// `# ` the moment it is typed) is an empty heading line, as in CommonMark: it ends the block above it and takes no line below it,
+    /// so a line typed under it is not read as its title. (`detectBlockType` still calls a block that is only the marker a paragraph,
+    /// as for a lone `#` between blank lines; that is t-315a5733's gap, not this rule's.) Shared by the two places in `RawBlockSplitter`
+    /// that need the test: a heading line that arrives after another block's lines ends that block, and a block that is one heading
+    /// line takes no further line (t-e4b78083, t-9d78789e).
+    static func isATXHeadingLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("#") else { return false }
+        let indent = line.prefix(while: { $0 == " " }).count
+        guard indent <= 3, line.dropFirst(indent).hasPrefix("#") else { return false }
+        // A bare marker: one to six hashes and nothing else (the line is trimmed, so `# ` is `#`).
+        if trimmed.allSatisfy({ $0 == "#" }) { return trimmed.count <= 6 }
+        return detectBlockType(trimmed).0 == .heading
+    }
 }
 
 /// Line-at-a-time state machine behind `BlockParser.splitIntoRawBlocks`.
@@ -75,6 +93,18 @@ private struct RawBlockSplitter {
     mutating func consume(line: String, at index: Int, in lines: [String]) {
         let trimmedLine = line.trimmingCharacters(in: .whitespaces)
 
+        // An ATX heading is ONE line (CommonMark, remark, and the CodeMirror page, which counts the heading line alone as the
+        // section leader): the next non-blank line, whatever it is (text, a fence, a quote, a rule), starts a block of its own.
+        // Without this the line typed straight after `# Heading` was glued into the heading's row (`# Heading\nText`, text
+        // `Heading\nText`), so the heading row's text and word count held the body line too (t-9d78789e). Placed before the
+        // fence and display-math stages because a code fence is appended to the open block without flushing it. The Rich Text
+        // serializer always leaves a blank line after a heading, so a Rich Text document is not affected. Same inFootnoteDef
+        // reset as every other flush site in this file.
+        if !trimmedLine.isEmpty && currentBlockIsOneATXHeadingLine {
+            flushCurrentBlockIfNotBlank()
+            inFootnoteDef = false
+        }
+
         if consumeDisplayMath(line: line, trimmedLine: trimmedLine) { return }
         if consumeCodeFence(line: line) { return }
 
@@ -101,6 +131,19 @@ private struct RawBlockSplitter {
     /// reset either flag, so this reads the same before and after it. Read by
     /// `BlockParser.endsInsideOpenFenceOrMath` (Phase 4a).
     var endsOpen: Bool { inCodeBlock || inDisplayMath }
+
+    /// Whether the block being built is exactly ONE line and that line is an ATX heading line (`BlockParser.isATXHeadingLine`):
+    /// `consume` ends such a block at the next non-blank line. Asked for every non-blank line of a document, so it reads only the
+    /// first line of the block: a block that cannot start with a heading line (the first byte is neither `#` nor a space) answers
+    /// at once, and a long block is never scanned past its first newline. Every line is appended with a closing `\n`, so the block
+    /// is one line when its first `\n` is also its last byte. Read through the UTF-8 view, where a `\r\n` pair is two bytes.
+    private var currentBlockIsOneATXHeadingLine: Bool {
+        let bytes = currentBlock.utf8
+        guard let first = bytes.first, first == UInt8(ascii: "#") || first == UInt8(ascii: " "),
+              let firstNewline = bytes.firstIndex(of: UInt8(ascii: "\n")),
+              bytes.index(after: firstNewline) == bytes.endIndex else { return false }
+        return BlockParser.isATXHeadingLine(String(currentBlock[..<firstNewline]))
+    }
 
     // MARK: - Per-line stages
 
@@ -407,11 +450,9 @@ private struct RawBlockSplitter {
             // past this flush, corrupting the next blank line's handling.
             inFootnoteDef = false
         } else if trimmedLine.hasPrefix("#"),
-                  case let indent = line.prefix(while: { $0 == " " }).count,
-                  indent <= 3 && line.dropFirst(indent).hasPrefix("#"),
-                  BlockParser.detectBlockType(trimmedLine).0 == .heading,
+                  BlockParser.isATXHeadingLine(line),
                   !currentBlock.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // An ATX heading (`#` to `######`, then a space) with 0 to 3 leading spaces arriving with NO
+            // An ATX heading (`#` to `######`, alone or then a space) with 0 to 3 leading spaces arriving with NO
             // preceding blank line ends the block before it and starts its own, as in CommonMark: a heading
             // interrupts a paragraph, a list item or a footnote definition. Without this the heading line
             // was glued onto the paragraph above (one row `Paragraph\n# Heading`, no heading row), while

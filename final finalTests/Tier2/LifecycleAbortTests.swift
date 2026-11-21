@@ -6,14 +6,14 @@
 //  every exit that does not reach a tail goes through (a section operation that never cleared, a writer that
 //  refused the barrier, a `perform` that threw), driven through `LifecycleEntry.run`.
 //
-//    - item 13 / N14: after FB, a `perform` throw re-pushes block ids BEFORE the editor's reports flow again, clears the token,
+//    - item 13 / N14: after FB, a `perform` throw re-pushes block ids BEFORE polling restarts, clears the token,
 //      and leaves no barrier open; `isResettingContent` is cleared only after the re-push
-//    - must-fix #3 / N23: a section-operation cancel (before FB) still lets the editor's reports flow again,
-//      and a LATER EDIT REACHES THE DATABASE through a report the test posts directly (a timer is
+//    - must-fix #3 / N23: a section-operation cancel (before FB) still restarts polling (the real timer is armed),
+//      and a LATER EDIT REACHES THE DATABASE through a poll cycle driven as the timer's tick would (a real timer is
 //      not waited on: it does not reliably fire while the test host sits in a `Task.sleep` loop, see
 //      `QuitFlushDuplicateInsertTests`)
 //    - a refused barrier (FB still queued behind a foreign one) waits for FB only within the abort's bound, then
-//      lets the reports flow again and shows the cancel notice naming the command
+//      restarts polling and shows the cancel notice naming the command
 //    - review row C8: a push that never returns cannot hold the abort past its bound, wedge the token, or stop a
 //      second close being accepted
 //    - #18: a quit that JOINED the lifecycle keeps its token and its barrier: neither the abort (stand-down) nor
@@ -73,11 +73,11 @@ extension LifecycleEntryStatic {
             return try condition()
         }
 
-        // MARK: - Item 13: a post-FB throw re-pushes ids before the reports flow again
+        // MARK: - Item 13: a post-FB throw re-pushes ids before polling restarts
 
         @Test("""
-            item 13 / N14: a perform that throws AFTER FB re-pushes block ids BEFORE the reports flow again, then lets \
-            them flow; the token is cleared and no barrier is left open
+            item 13 / N14: a perform that throws AFTER FB re-pushes block ids BEFORE polling restarts, then restarts \
+            polling; the token is cleared and no barrier is left open
             """)
         func postFBThrow_repushesBlockIds_beforePollingRestarts() async throws {
             let rig = try LifecycleFlushHarness()
@@ -140,7 +140,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             U-C6 (checked FB, Phase 3a-2): a perform that throws after an UNCHANGED FB (the fetch equals the stored \
-            document, so FB wrote nothing) re-pushes NO block ids (they are still valid), and still lets the reports flow again, \
+            document, so FB wrote nothing) re-pushes NO block ids (they are still valid), and still restarts polling, \
             clears the token and leaves no barrier open
             """)
         func postUnchangedFBThrow_repushesNothing() async throws {
@@ -176,12 +176,12 @@ extension LifecycleEntryStatic {
             #expect(rig.sync.testWriterHandle?.testOpenBarrierSeq == nil, "N9: no barrier is open after a non-tail exit")
         }
 
-        // MARK: - Must-fix #3: a section-operation cancel lets the reports flow again
+        // MARK: - Must-fix #3: a section-operation cancel restarts polling
 
         @Test("""
             must-fix #3 / N23: a section operation that never clears CANCELS the close BEFORE FB; the abort still \
-            lets the reports flow again (nothing to re-push), and a LATER EDIT REACHES THE DATABASE (a report from the page, as \
-            its timer posts it, saves it: nothing is still held or suspended)
+            restarts polling (nothing to re-push), and a LATER EDIT REACHES THE DATABASE (an unforced poll cycle, as \
+            the timer's tick runs it, saves it: nothing is still held or suspended)
             """)
         func sectionOperationCancel_restartsPolling_andALaterEditReachesTheDatabase() async throws {
             let rig = try LifecycleFlushHarness()
@@ -228,7 +228,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             a writer that refuses the barrier while FB is still parked behind the foreign one: the abort waits for \
-            FB only within its bound, lets the reports flow again, shows the busy notice, re-pushes nothing (FB is not known \
+            FB only within its bound, restarts polling, shows the busy notice, re-pushes nothing (FB is not known \
             to have applied) and leaves nothing held
             """)
         func barrierRefused_withFBStillQueued_restartsPollingAndNotifies() async throws {
@@ -271,7 +271,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             review row C8: a re-push that never returns cannot hold the abort past its bound: run still throws, the \
-            token is nil, the reports flow again, and a SECOND close is accepted
+            token is nil, polling is back, and a SECOND close is accepted
             """)
         func wedgedPush_abortReturnsWithinItsBound_tokenCleared_secondCloseAccepted() async throws {
             let rig = try LifecycleFlushHarness()
@@ -296,7 +296,7 @@ extension LifecycleEntryStatic {
                 #expect(rig.editorState.activeLifecycle == nil, "the token is cleared even if the re-push times out")
                 #expect(rig.editorState.lifecycleBarrier == nil)
                 #expect(rig.sync.testWriterHandle?.testOpenBarrierSeq == nil)
-                // Read BEFORE the second close, so the call counted is this abort's own.
+                // Read BEFORE the second close: its step 0 stops polling again.
                 #expect(await rig.reportHoldReleased(), "the reports flow again after the push timed out")
                 second = try await LifecycleEntry.run(kind: .close) { .close }
             }
@@ -311,7 +311,7 @@ extension LifecycleEntryStatic {
 
         @Test("""
             #18: a quit that JOINED the lifecycle keeps its token and its barrier when the close's perform throws: \
-            the abort stands down (no re-push, no release of the reports, services stay suspended, flush marker kept)
+            the abort stands down (no re-push, no polling restart, services stay suspended, flush marker kept)
             """)
         func joinedQuit_barrierAndToken_surviveTheClosesAbort() async throws {
             let rig = try LifecycleFlushHarness()

@@ -110,6 +110,52 @@ struct MarkdownBlockWriterRemovedHeadingsTests {
         #expect(writer.removedHeadings.projectId == Self.pid)
     }
 
+    @Test("T4. a glued heading row (old splitter) deleted by one save and brought back by a later one takes its fields again")
+    func gluedHeadingRowDeletedAndBroughtBackTakesItsFieldsAgain() throws {
+        // t-9d78789e: the old splitter stored `# H\nText` as ONE heading row (text `H\nText`). The splitter now reads the same text as the
+        // heading `# H` and a paragraph `Text`. A book that was not re-parsed yet: save 1 deletes the glued row (the whole-fragment key
+        // is `# H\nText`), save 2 brings the text back (undo or paste), parsed as `# H` + `Text`. The key `# H` must find the memory.
+        let glued = Block(
+            id: "r1", projectId: Self.pid, sortOrder: 1, blockType: .heading, textContent: "H\nText", markdownFragment: "# H\nText",
+            headingLevel: 1)
+        let tail = Block(id: "r2", projectId: Self.pid, sortOrder: 2, blockType: .paragraph, textContent: "Tail", markdownFragment: "Tail")
+        let writer = MarkdownBlockWriter()
+
+        // Save 1: the user deletes the heading and its line, `Tail` is left.
+        let first = MarkdownBlockDiff.diff(rows: [glued, tail], new: parse("Tail"))
+        try #require(first.removedHeadings.map(\.id) == ["r1"], "premise: save 1 deletes the glued row r1")
+        var deleted = EditorApplyResult()
+        deleted.deletedHeadings = ["r1": DeletedHeadingRecord(metadata: carry(.review, goal: 500), sortOrder: 1)]
+        writer.updateRemovedHeadings(from: first, projectId: Self.pid, applied: deleted)
+        let remembered = writer.removedHeadings.items.map(\.key)
+        #expect(
+            remembered == [headingKey("# H")],
+            "a removed glued heading must be remembered under its heading line (`# H`), not the whole fragment: got \(remembered.map(\.fragment))")
+
+        // Save 2: the text comes back; the stored rows are `Tail` alone.
+        let second = MarkdownBlockDiff.diff(
+            rows: [tail], new: parse("# H\nText\n\nTail"), remembered: writer.removedHeadings.items(for: Self.pid))
+        let heading = second.changes.inserts.first { $0.blockType == BlockType.heading.rawValue }
+        #expect(heading?.markdownFragment == "# H", "premise: the heading comes back as the heading line alone: \(String(describing: heading))")
+        #expect(
+            heading?.carriedMetadata == carry(.review, goal: 500),
+            "the heading that came back did not take its status and goal: \(String(describing: heading?.carriedMetadata))")
+    }
+
+    @Test("T5. a zoomed save's carry of a glued heading row is remembered under its heading line too")
+    func zoomedCarryOfAGluedHeadingRowIsRememberedUnderItsHeadingLine() {
+        let glued = Block(
+            id: "r1", projectId: Self.pid, sortOrder: 1, blockType: .heading, textContent: "H\nText", markdownFragment: "# H\nText",
+            headingLevel: 1)
+        let writer = MarkdownBlockWriter()
+        let removal = RemovedHeadingMemory.Removal(key: MarkdownBlockDiff.Key(glued), metadata: carry(.review, goal: 500), sortOrder: 1)
+
+        writer.recordZoomedHeadingCarry(ZoomedHeadingCarry(removed: [removal], usedTokens: []), projectId: Self.pid)
+
+        let remembered = writer.removedHeadings.items.map(\.key)
+        #expect(remembered == [headingKey("# H")], "remembered under \(remembered.map(\.fragment))")
+    }
+
     @Test("a zoomed save's carry uses up the items its headings took and remembers the rows it deleted")
     func zoomedCarryIsRecorded() {
         let writer = MarkdownBlockWriter()

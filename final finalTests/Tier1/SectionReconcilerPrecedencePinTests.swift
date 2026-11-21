@@ -698,8 +698,8 @@ struct SectionReconcilerPrecedencePinTests {
         // fix-proof. What it guards is the multi-row steady state the single-row
         // `noChangesWhenPerfectMatch` cannot reach: an over-eager sweep (or any stray update/
         // insert) on a document whose headings did not change at all. `reconcile` runs behind
-        // the debounced section sync after every content change, so a sweep that deletes a matched row here would destroy
-        // that row's real status/tags/wordGoal in the background, on every single sync. Each
+        // the editors' 3-second poll, so a sweep that deletes a matched row here would destroy
+        // that row's real status/tags/wordGoal in the background, on every single poll. Each
         // row carries distinct metadata so a spurious metadata move cannot hide behind
         // identical defaults.
         let alphaContent = "## Alpha\nAlpha body."
@@ -741,6 +741,6 @@ struct SectionReconcilerPrecedencePinTests {
         #expect(inserts.isEmpty, "No heading inserts — every row is claimed in place")
         #expect(updates.isEmpty, "Nothing moves: no relabel, no renumber, no metadata move")
         #expect(sweptIds.isEmpty,
-                "No delete or deleteDuplicate — a sweep here is background data loss behind the debounced section sync")
+                "No delete or deleteDuplicate — a sweep here is background data loss behind the 3s poll")
     }
 }

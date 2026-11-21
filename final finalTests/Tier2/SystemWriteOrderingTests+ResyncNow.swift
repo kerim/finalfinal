@@ -18,7 +18,7 @@ import Testing
 
 /// MainActor-isolated one-shot gate -- `wait()` parks until `release()` is called (or
 /// returns immediately if already released). Inverse of `StartSignal`
-/// (it went with the deleted BlockSyncPollWatchdogTests.swift): used to hold a production run deterministically
+/// (BlockSyncPollWatchdogTests.swift): used to hold a production run deterministically
 /// "in flight" via a test hook, instead of a wall-clock sleep or a blocked database
 /// writer lock (see `resyncNow_doesNotClobberStateWhenStillInFlight`'s own doc comment
 /// for why the latter was flaky).

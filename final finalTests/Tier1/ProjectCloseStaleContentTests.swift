@@ -11,7 +11,7 @@
 //  (editorState.flushAllSync()) instead of fetching fresh content from the WebView
 //  first, the way project switch and quit already did. If the last
 //  JS -> Swift content push was dropped mid-rebuild, zoom, or heading fix,
-//  editorState.content stays stale while the drain (step F) immediately above the flush
+//  editorState.content stays stale while the poll drain immediately above the flush
 //  has just written the user's REAL, newer edit to the database -- and the close-time
 //  flush then silently overwrote that real edit with the stale copy, with no error
 //  surfaced anywhere.
@@ -72,7 +72,7 @@ extension LifecycleEntryStatic {
 
         // MARK: - Fixtures
 
-        /// The document as the drain (step F) saved it -- what's already in the database by
+        /// The document as the poll drain saved it -- what's already in the database by
         /// the time the close's save runs.
         private let settled = "# Close Project\n\nSettled paragraph."
 
@@ -81,7 +81,7 @@ extension LifecycleEntryStatic {
         private let fresh = "# Close Project\n\nSettled paragraph, PLUS last keystrokes."
 
         /// A rig on a project whose database holds `dbContent`, whose `editorState.content` is `editorContent`
-        /// and whose editor answers `fetch` to `getContent()` (nil = the fetch fails). The scripted page answers
+        /// and whose editor answers `fetch` to `getContent()` (nil = the fetch fails). The scripted poll answers
         /// leave F with nothing pending, so only the fetch can carry text into the database.
         private func makeRig(dbContent: String, editorContent: String, fetch: String?) throws -> LifecycleFlushHarness {
             let rig = try LifecycleFlushHarness(content: dbContent)
@@ -111,7 +111,7 @@ extension LifecycleEntryStatic {
 
         @Test("close does not overwrite a drained edit with a stale editorState.content copy")
         func closeDoesNotOverwriteDrainedEditWithStaleCopy() async throws {
-            // The database already holds the edit the drain (step F) saved -- the REAL, most-recent content.
+            // The database already holds the edit the poll drain saved -- the REAL, most-recent content.
             // editorState.content is the STALE copy: the last JS -> Swift push was dropped mid-rebuild/
             // zoom/heading-fix, so it never caught up to what the drain already wrote.
             // `fetch` stands in for a live WebView reply -- the fresh, real content.

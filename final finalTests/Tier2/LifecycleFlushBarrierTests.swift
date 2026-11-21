@@ -85,7 +85,7 @@ struct LifecycleFlushBarrierTests {
         let before = try rig.blocks()
         let alphaId = try #require(before.first { $0.blockType == .heading && $0.textContent == "Alpha" }).id
         let betaId = try #require(before.first { $0.blockType == .heading && $0.textContent == "Beta" }).id
-        // An orphan editor batch: reserved at epoch E, never answered (a report whose fetch wedged and gave up).
+        // An orphan editor batch: reserved at epoch E, never answered (a wedged poll that gave up).
         let epochE = try rig.db.currentBlockWriteEpoch(projectId: rig.pid)
         let orphan = writer.reserve()
         let stamp = BlockWriteStamp(epoch: epochE, sequence: Int64(orphan.seq))

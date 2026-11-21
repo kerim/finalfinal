@@ -83,13 +83,13 @@ extension QuickUndoFixtures {
         _ = await rig.waitUntilSettled()
     }
 
-    /// Waits for the job and the put-back to end, then reports until the rig's typing queue is empty (a report carries one batch per cycle;
+    /// Waits for the job and the put-back to end, then polls until the rig's typing queue is empty (a poll carries one batch per cycle;
     /// the put-back's own push may queue keystrokes made while it was in flight).
     func settleThenCarryRestoreTyping(_ rig: EditorFirstRig) async {
         _ = await rig.waitUntilSettled()
         var cycles = 0
         repeat {
-            #expect(await rig.awaitRuns([rig.startReport()]), "a report did not end")
+            #expect(await rig.awaitRuns([rig.startReport()]), "a poll did not end")
             cycles += 1
         } while !rig.typingQueue.isEmpty && cycles < 6
         _ = await rig.waitUntilSettled()

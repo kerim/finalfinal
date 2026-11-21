@@ -11,7 +11,7 @@
 //  NOT RUN by the coder.
 //
 //  Break patch (the one production hunk, in `RawBlockSplitter.consumeContentLine`, BlockParser+Splitting.swift): delete the
-//  `flushCurrentBlockIfNotBlank()` call in the branch that starts `else if trimmedLine.hasPrefix("#"), case let indent = ...`.
+//  `flushCurrentBlockIfNotBlank()` call in the branch that starts `else if trimmedLine.hasPrefix("#"), BlockParser.isATXHeadingLine(line)`.
 //  FAILS: "the sidebar has no card for the glued heading" and "the drag took the old body".
 //
 //  Every wait is bounded (`runWithin`): a bug shows as a red "did not finish" test, never a stuck run.

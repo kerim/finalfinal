@@ -17,7 +17,7 @@
 //
 //  Writer-level tests build their own `DocumentWriter` (via `DocumentWriterTests.makeWriterStack`,
 //  the precedent `DocumentWriterSystemWriteTests` already follows); BlockSyncService-level tests
-//  use ScriptedJSSupport.swift's top-level `makeStack()` -- `BlockSyncService.writer` is
+//  use BlockSyncPollWatchdogTests.swift's top-level `makeStack()` -- `BlockSyncService.writer` is
 //  private and has no injection seam, so those tests observe the writer only through the existing
 //  `testWriterLedger` / `testWriterEventHandler` pass-throughs.
 //

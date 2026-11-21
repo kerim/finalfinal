@@ -25,11 +25,11 @@
 //  Flow: real Milkdown WebView, real NSEvent typing (execCommand does not replicate real keyboard input here), the
 //  close save sequence (`SwitchFlushTestSupport`, step 0-8 under a CLOSE token), then the database is read as a
 //  reopen would read it: exactly one row carries the typed word, it is a bullet list, the old paragraph is gone, and
-//  the rows survive a second flush and a re-parse of their own Markdown unchanged (no structural diff for the first
-//  report after reopening to turn into duplicates).
+//  the rows survive a second poll and a re-parse of their own Markdown unchanged (no structural diff for the first
+//  poll after reopening to turn into duplicates).
 //
 //  Phase 3a-2, Step 1 (plan-v2 U-B2) adds `testParagraphConvertedToList_rowIsListWithoutFB`: the same typing, but only the
-//  per-edit report and no close, asserting the row is already a bullet list (the update now carries the editor's type).
+//  per-edit poll and no close, asserting the row is already a bullet list (the update now carries the editor's type).
 //
 //  Uses XCTest (not Swift Testing) because WKWebView requires a run loop -- same reasoning as
 //  QuitFlushDuplicateInsertTests.swift, whose harness this copies.
@@ -116,22 +116,22 @@ final class ListConversionRoundTripTests: XCTestCase {
         )
         XCTAssertTrue(blocks.contains { $0.blockType == .paragraph && $0.markdownFragment.contains("four five six.") }, "Beta untouched")
 
-        // The rows are stable under a second flush and a re-parse of their own Markdown: the first report after a reopen
+        // The rows are stable under a second poll and a re-parse of their own Markdown: the first poll after a reopen
         // sees no structural difference to turn into inserts.
         _ = await sync.flushForDatabaseRebuild()
-        let afterFlush = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
-        XCTAssertEqual(afterFlush.count, blocks.count, "a second flush must not add or remove rows")
-        let reassembled = BlockParser.assembleMarkdown(from: afterFlush)
+        let afterPoll = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
+        XCTAssertEqual(afterPoll.count, blocks.count, "a second poll must not add or remove rows")
+        let reassembled = BlockParser.assembleMarkdown(from: afterPoll)
         let reparsed = BlockParser.parse(markdown: reassembled, projectId: pid)
         XCTAssertEqual(
             reparsed.filter { $0.markdownFragment.contains(Self.typedWord) }.count, 1,
             "re-parsing the saved Markdown must give the list once"
         )
-        XCTAssertEqual(reparsed.count, afterFlush.count, "re-parsing the saved Markdown must give the same number of rows")
+        XCTAssertEqual(reparsed.count, afterPoll.count, "re-parsing the saved Markdown must give the same number of rows")
     }
 
     // U-B2 (t-94369a83 Phase 3a-2, Step 1; plan-v2 U-B2). The per-edit path ALONE stores the conversion correctly: no
-    // close, no FB. Before Step 1 the 2-second poll left the row a paragraph holding the list's text (the update carried no
+    // close, no FB. Before Step 1 the poll left the row a paragraph holding the list's text (the update carried no
     // type), so a reopen without the close-time rebuild showed the list twice. This is the test that proves Step 1.
     @MainActor
     func testParagraphConvertedToList_rowIsListWithoutFB() async throws {
@@ -158,7 +158,7 @@ final class ListConversionRoundTripTests: XCTestCase {
             "the paragraph never became a bullet list starting with the typed word; editor content=\(observed.content)")
         guard observed.isReady else { return }
 
-        // The report alone (no close): the update lands in the table. Wait on the table, not on a fixed sleep.
+        // The poll alone (no close): the update lands in the table. Wait on the table, not on a fixed sleep.
         _ = await sync.flushForDatabaseRebuild()
         var rows = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
         let end = Date().addingTimeInterval(5)
@@ -173,11 +173,11 @@ final class ListConversionRoundTripTests: XCTestCase {
         XCTAssertEqual(withWord.first?.id, original.id, "the converted row keeps the original paragraph's id")
         XCTAssertEqual(
             withWord.first?.blockType, .bulletList,
-            "the converted paragraph is stored as a bullet list by the report alone, got \(String(describing: withWord.first?.blockType))")
+            "the converted paragraph is stored as a bullet list by the poll alone, got \(String(describing: withWord.first?.blockType))")
         XCTAssertEqual(rows.count, rowsBefore.count, "no row was added or removed: \(rows.map(\.markdownFragment))")
 
         // What a reopen reads: the stored rows must align with the editor nodes a re-parse of their Markdown gives, or
-        // `alignTopLevelIds` withholds the id and the next report inserts the list a second time.
+        // `alignTopLevelIds` withholds the id and the next poll inserts the list a second time.
         let storedPairs = BlockParser.alignmentPairs(rows)
         XCTAssertEqual(
             storedPairs.first { $0.id == original.id }?.meta.blockType, "bullet_list",

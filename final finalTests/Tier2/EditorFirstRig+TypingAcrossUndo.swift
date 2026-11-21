@@ -10,8 +10,8 @@
 //  reads `rig.swapReplaysTyping = true`:
 //    - `swapReplaysTyping` / `quickUndoReplaysTyping`: the next SUCCESSFUL slow swap / quick undo answers `typingReplayed: true` and an
 //      EMPTY batch, as the real page does when it put the typing done during the wait back on top (spent by the call);
-//    - `heldTypingBatch`: typing the page is HOLDING back from its reports for a latched press. `flushReports` does
-//      not post it until `releaseHeldTypingPushes` (the lifecycle's call) moves it into `typingQueue`, or `releaseHeldTypingAndGetBatch`
+//    - `heldTypingBatch`: typing the page is HOLDING back from the polls for a latched press. `hasBlockChanges` / `getBlockChanges` do
+//      not see it until `releaseHeldTypingPushes` (the lifecycle's call) moves it into `typingQueue`, or `releaseHeldTypingAndGetBatch`
 //      (the old body's call) hands it back as the batch (spent by the release);
 //    - `releaseHeldPushesHold`: awaited inside the answer to `releaseHeldTypingPushes` (a page that answers late or never: the caller's
 //      bound cancels it); `releaseHeldPushesCalls`, `releaseAndGetBatchCalls`: how often each release call reached the page;
@@ -88,14 +88,12 @@ extension EditorFirstRig {
     /// `window.FinalFinal.releaseHeldTypingPushes?.() === true`.
     func answerReleaseHeldTypingPushes(_ script: String) async -> Any? {
         events.note("js " + script)
-        // Recorded in the scripted evaluator's list too, so D1 can see that the release was asked for. D1 does not read the order of the
-        // release against `flushReports` from that list; it samples `flushReportsCalls` inside `releaseHeldPushesHold` (below).
-        _ = try? await js.evaluate(script)
+        _ = try? await js.evaluate(script)   // recorded in the scripted evaluator's list too (S3: TA D1 reads the order of polls against it)
         typingStubs.releaseHeldPushesCalls += 1
         if let hold = typingStubs.releaseHeldPushesHold { await hold() }
         guard let held = typingStubs.heldTypingBatch else { return false }
         typingStubs.heldTypingBatch = nil
-        typingQueue.append(held)   // the page now reports it with the next report
+        typingQueue.append(held)   // the page now reports it to the next poll
         return true
     }
 

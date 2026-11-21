@@ -11,7 +11,7 @@
 //    - opened: the project that was open is saved FIRST (it already holds the fresh text when the repair runs) and
 //      backed up (a real snapshot ROW), the post is KEYED, nothing is left armed or held
 //    - stillBroken / failed: `perform` THROWS, so the abort routine restores the editor (block ids re-pushed after FB,
-//      the editor's reports flowing again, writer not retired, token and barrier gone), no tail ran (no automatic version) and no
+//      polling running again, writer not retired, token and barrier gone), no tail ran (no automatic version) and no
 //      post was made; the outcome goes back to the sheet
 //
 //  Item 32: every test asserts the `.armed` entry event so a pass-through can never make one pass vacuously. The

@@ -4,19 +4,19 @@
 //
 //  t-94369a83 Phase 3a-1b, round C3a (slice-3a-1b-everyday.md section 4.2 steps 0-6, section 7.2 "C3a"):
 //  the first half of the lifecycle save sequence for Rich Text, `EditorViewState.runLifecycleFlush`, driven
-//  directly (nothing in the app calls it yet). These tests pin the data path: F (`flushAndAck`), the
+//  directly (nothing in the app calls it yet). These tests pin the data path: F (drain + forced poll), the
 //  fresh fetch and its fallbacks, and FB (the queued whole-document write).
 //
 //    - U2(a): fresh content Y over stale `editorState.content` -> the DB has Y, FB applied once
-//    - U2(b): a wedged flush -> FB is still applied (with the fallback content), the fetch is skipped
+//    - U2(b): a wedged poll -> FB is still applied (with the fallback content), the fetch is skipped
 //    - U8: the sequence's captured WebView survives every other reference being released
-//    - an empty fetch ("") is VALID: no FB, no fallback, and the user blocks step F deleted stay
+//    - an empty fetch ("") is VALID: no FB, no fallback, and the user blocks the forced poll deleted stay
 //      deleted (the seed `editorState.content` is NON-empty, otherwise the test would be vacuous)
 //    - E1: an FB that loses its race is neither a failure nor a loss, and is never cancelled
 //    - a zoomed-without-range FB is refused and counted as a loss (`.refused(.notWanted)`)
 //    - step 6b: section sync runs when not zoomed and not `opStillRunning`
 //
-//  Harness: `LifecycleFlushHarness` (Helpers/), over the `ScriptedJSSupport.swift` scripted-JS pattern.
+//  Harness: `LifecycleFlushHarness` (Helpers/), over the `BlockSyncPollWatchdogTests` scripted-JS pattern.
 //
 
 import Foundation
@@ -53,8 +53,8 @@ struct LifecycleFlushSequenceTests {
         #expect(!texts.contains("one two three."), "the stale paragraph must be gone; got \(texts)")
         // F ran before the fetch: its `flushReports` call precedes the read.
         let firstFetch = try #require(rig.log.firstIndex(of: "fetch"))
-        let firstFlush = try #require(rig.log.firstIndex(of: "flush"))
-        #expect(firstFlush < firstFetch)
+        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
+        #expect(firstPoll < firstFetch)
     }
 
     // MARK: - U2(b)

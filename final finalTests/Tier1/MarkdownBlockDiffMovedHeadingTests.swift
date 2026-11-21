@@ -169,6 +169,38 @@ struct MarkdownBlockDiffMovedHeadingTests {
         #expect(insert.carriedMetadata == nil)
     }
 
+    @Test("16. a removed glued heading row (saved by the old splitter) is paired with the heading line that comes back elsewhere in the save")
+    func removedGluedHeadingRowIsPairedWithItsHeadingLine() throws {
+        // t-9d78789e: the old splitter stored `# H` with a line typed straight under it as ONE heading row (text `H\nText`, key
+        // `# H\nText`). The user moves the heading and its line lower down in one save; the new text parses as the heading `# H` and a
+        // paragraph `Text`, so the row's key and the insert's key differ. They must still be paired, or the heading comes back with a
+        // new id and none of its status, tags and goal.
+        // Break patch: in `pairMovedHeadings` key the removed rows by `row.key` again instead of `headingLineKey(of: row.key)`.
+        var rows = [Block(
+            id: "r1", projectId: Self.pid, sortOrder: 1, blockType: .heading, textContent: "H\nText", markdownFragment: "# H\nText",
+            headingLevel: 1, status: .review, tags: ["x"], wordGoal: 500)]
+        for (offset, var block) in parse(blocks(["a1", "# B", "b1"])).enumerated() {
+            block.id = "r\(offset + 2)"
+            block.sortOrder = Double(offset + 2)
+            rows.append(block)
+        }
+        let ids = TempIds()
+        let result = MarkdownBlockDiff.diff(
+            rows: rows, new: parse(blocks(["a1", "# B", "b1", "# H", "Text"])), makeTempId: { ids.make() })
+        try #require(result.changes.deletes == ["r1"], "premise: the glued row is deleted")
+        try #require(result.changes.inserts.map(\.markdownFragment) == ["# H", "Text"], "premise: the heading line and the body line are inserts")
+        #expect(result.changes.updates.isEmpty)
+        let heading = try #require(result.changes.inserts.first)
+        #expect(
+            heading.carryMetadataFromId == "r1",
+            "the moved heading is not paired with its removed row: \(String(describing: heading.carryMetadataFromId))")
+        #expect(heading.carriedMetadata == nil)
+        #expect(result.changes.inserts.last?.carryMetadataFromId == nil, "the body line takes no fields")
+        #expect(result.removedHeadings.map(\.id) == ["r1"])
+        #expect(result.removedHeadings.map(\.carriedByTempId) == ["temp-md-1"], "the row is marked as taken by the heading insert")
+        #expect(result.usedRemembered.isEmpty)
+    }
+
     // MARK: - Across saves
 
     @Test("8. a heading that is not stored but remembered comes back carrying the remembered fields by value")

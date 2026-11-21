@@ -16,16 +16,16 @@
 //  `ContentView.swift`'s `flushBeforeExport`.
 //
 //  Fix: `fetchContentFromWebView` now routes its JS call through `evaluateJS(_:in:)`
-//  (the same DEBUG `testJSEvaluator` seam the page's other calls already use) and races it
+//  (the same DEBUG `testJSEvaluator` seam the poll path already used) and races it
 //  against the timeout via the shared `raceAgainstTimeout(_:_:)`
 //  (Services/TimeoutRace.swift) -- two independent, UNSTRUCTURED `Task`s whose loser
 //  is simply never awaited, rather than a task group whose exit contract cannot
 //  bound a wedged call.
 //
-//  Reuses `makeStack()`/`TestStack` from Helpers/ScriptedJSSupport.swift. Gets its
+//  Reuses `makeStack()`/`TestStack` from BlockSyncPollWatchdogTests.swift. Gets its
 //  own scripted evaluator (`FetchContentWedge`) rather than `ScriptedJSEvaluator`:
 //  the latter's `matchKey` deliberately does not recognize "getContent" (it only
-//  matches the page's report and flush calls), so this is a substitute for this suite's own
+//  matches the four poll-path calls), so this is a substitute for this suite's own
 //  needs, not an extension of that one.
 //
 
@@ -35,7 +35,7 @@ import Testing
 
 /// Scripted `testJSEvaluator` standing in for `window.FinalFinal.getContent()` --
 /// stands in for a WebKit `evaluateJavaScript` callback that never arrives, the same
-/// shape as `ScriptedJSEvaluator`'s wedge but scoped to
+/// shape as `BlockSyncPollWatchdogTests.ScriptedJSEvaluator`'s wedge but scoped to
 /// the one script `getContent` (never routed through that evaluator's `matchKey`).
 @MainActor
 final class FetchContentWedge {
@@ -71,7 +71,7 @@ final class FetchContentWedge {
     }
 }
 
-/// `.timeLimit(.minutes(1))` mirrors the other scripted-page suites: a regression that
+/// `.timeLimit(.minutes(1))` mirrors `BlockSyncPollWatchdogTests`: a regression that
 /// hangs must fail the test, not the CI run.
 @Suite("BlockSync fetchContent timeout — Tier 2", .serialized, .timeLimit(.minutes(1)))
 @MainActor

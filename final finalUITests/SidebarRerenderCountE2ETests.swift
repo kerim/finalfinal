@@ -270,7 +270,7 @@ final class SidebarRerenderCountE2ETests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.3)
         // e2e-lint: allow raw-typetext -- see the allow comment on "## " above; same rationale.
         app.typeText(uniqueTitle)
-        // e2e-lint: allow sleep -- real debounce (~100ms JS) + report (at most 250 ms; re-sent after 2 s) cycle margin,
+        // e2e-lint: allow sleep -- real debounce (~100ms JS) + poll (~2s Swift) cycle margin,
         // matching this suite's own established timing (e.g. HrTypedConversionE2ETests's
         // identical wait after live typing); nothing AX-observable marks "sync settled".
         Thread.sleep(forTimeInterval: 4.0)

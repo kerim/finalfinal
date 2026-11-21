@@ -5,7 +5,7 @@
 //  Tier 2: Visible Breakage — DIAGNOSTIC for "word count not updating while zoomed".
 //
 //  Reproduces the full editor→DB sync chain with a real Milkdown WKWebView:
-//    edit in editor → block-sync diff → editor report → applyBlockChangesFromEditor
+//    edit in editor → block-sync diff → BlockSyncService poll → applyBlockChangesFromEditor
 //    → stored Block.wordCount changes.
 //
 //  The control test runs the chain un-zoomed (full document pushed with all block IDs).

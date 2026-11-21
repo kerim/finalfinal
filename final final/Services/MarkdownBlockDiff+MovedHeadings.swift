@@ -45,6 +45,19 @@ extension MarkdownBlockDiff {
         let token: Int
     }
 
+    /// The key a deleted heading row is REMEMBERED under (`RemovedHeadingMemory.record`): the key of its heading LINE alone, which is
+    /// `key` itself for every heading the splitter writes today (one line). A row saved before t-9d78789e can hold a body line glued
+    /// under its heading line (`# H\nText`, so the whole-fragment key is `# H\nText`); the parse of the same text now gives the heading
+    /// `# H` and a separate paragraph, so a heading that comes back (undo, paste) in a later save has the key `# H` and would miss
+    /// a memory kept under the whole fragment: it would get a new id and lose its status, tags and goals. Only the REMEMBERED side
+    /// is normalised, never `Key.init`: `Key` is also what the alignment compares, where a glued row must stay different from the
+    /// heading line alone (equal keys would read as "unchanged", the heading row would never be rewritten and the body line would be
+    /// inserted next to the old glued text, doubling it). Non-headings keep their key.
+    static func headingLineKey(of key: Key) -> Key {
+        guard key.blockType == .heading, let newline = key.fragment.firstIndex(of: "\n") else { return key }
+        return Key(blockType: .heading, headingLevel: key.headingLevel, markdownFragment: String(key.fragment[..<newline]))
+    }
+
     /// Whether a block or row of this shape may take part in a heading carry: a plain heading, neither Notes nor bibliography.
     private static func isCarryingHeading(blockType: BlockType, isNotes: Bool, isBibliography: Bool) -> Bool {
         blockType == .heading && !isNotes && !isBibliography
@@ -57,7 +70,8 @@ extension MarkdownBlockDiff {
     /// in document order per key: the first such block takes the first such row, the next block the next row, and so on. With two
     /// equal titles both moved, the first moved copy therefore takes the earlier row. A key with more rows than blocks leaves the
     /// extra rows deleted (they are not paired; `removedHeadings` still lists them); more blocks than rows leaves the later blocks to
-    /// the remembered items.
+    /// the remembered items. A removed row that holds a body line glued under its heading line (a row the old splitter saved,
+    /// t-9d78789e) takes part under its heading line (`headingLineKey`), so it is paired with the inserted heading of that line.
     static func pairMovedHeadings(
         alignment: Alignment, baseline: [Entry], new: [Block], movedNotes: [Int: Int]
     ) -> [Int: Int] {
@@ -66,7 +80,10 @@ extension MarkdownBlockDiff {
             let row = baseline[index]
             guard row.id != nil,
                   isCarryingHeading(blockType: row.key.blockType, isNotes: row.isNotes, isBibliography: row.isBibliography) else { continue }
-            rowsByKey[row.key, default: []].append(index)
+            // The removed row is keyed by its heading LINE (`headingLineKey`, t-9d78789e): a row the old splitter saved with a body line
+            // glued under its heading (`# H\nText`) must meet the inserted `# H` of a move. Only this side is normalised; `Key(new[index])`
+            // below is already the line alone, and `Key.init` itself must keep a glued row different from the line (see `headingLineKey`).
+            rowsByKey[headingLineKey(of: row.key), default: []].append(index)
         }
         guard !rowsByKey.isEmpty else { return [:] }
         var paired: [Int: Int] = [:]

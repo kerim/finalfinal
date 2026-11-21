@@ -65,10 +65,13 @@ extension SnapshotService {
         let leader = leaders[index]
         // The table keeps the heading line's text as written ("The *Quiet* Archive"); the block keeps it with the Markdown marks taken
         // out ("The Quiet Archive"). The table's title goes through the block parser's own stripping first, so a heading with
-        // emphasis, a citation or a footnote mark is not mistaken for a heading that has changed.
+        // emphasis, a citation or a footnote mark is not mistaken for a heading that has changed. The table's title is the heading
+        // LINE's text, so a heading row the old splitter saved with a body line glued under it (text `H\nText`, t-9d78789e) is compared by
+        // its first line (`headingTitleKey`); a heading row with no newline in its text is compared whole, as before.
         let tableTitle = userSections[index].title
         let tableTitleAsBlockText = BlockParser.extractTextContent(from: "# " + tableTitle, blockType: .heading)
-        guard leader.outlineTitle == tableTitle || (leader.blockType == .heading && leader.textContent == tableTitleAsBlockText) else {
+        guard leader.outlineTitle == tableTitle
+                || (leader.blockType == .heading && ProjectDatabase.headingTitleKey(leader.textContent) == tableTitleAsBlockText) else {
             return .unresolved(
                 "position \(index): the section table says '\(tableTitle.prefix(60))', the document has '\(leader.outlineTitle.prefix(60))'")
         }

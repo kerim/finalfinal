@@ -25,7 +25,7 @@ extension ZoomWordCountSyncTests {
     /// blocks created during zoom got no temp ID (blanket zoom-mode suppression),
     /// were invisible to block-sync, and never reached the DB until zoom-out.
     /// With the fix (suppression scoped to the mini-Notes tail), a paragraph
-    /// split while zoomed must produce a DB insert on the next report.
+    /// split while zoomed must produce a DB insert on the next poll.
     @MainActor
     func testZoomed_newBlockWhileZoomed_reachesDatabase() async throws {
         let stack = try await makeStack()
@@ -120,7 +120,7 @@ extension ZoomWordCountSyncTests {
 
         let blockCountBefore = try db.fetchBlockCount(projectId: pid)
 
-        // Two flush cycles: any temp IDs wrongly assigned to the mini-Notes tail
+        // Two poll cycles: any temp IDs wrongly assigned to the mini-Notes tail
         // would surface as inserts here.
         _ = await sync.flushForDatabaseRebuild()
         try await Task.sleep(nanoseconds: 300_000_000)
