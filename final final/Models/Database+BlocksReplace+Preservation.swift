@@ -165,16 +165,55 @@ extension ProjectDatabase {
         return MarkdownBlockDiff.Key(block)
     }
 
+    /// The number of `#` of a block that is only a bare heading marker (`##` and no title; `detectBlockType` calls it a paragraph, t-315a5733),
+    /// or nil for any other block, Notes and bibliography rows included. A heading whose title was typed away down to its marker is one.
+    static func bareHeadingMarkerLevel(of block: Block) -> Int? {
+        guard block.blockType == .paragraph, !block.isNotes, !block.isBibliography else { return nil }
+        let marker = block.markdownFragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...6).contains(marker.count), marker.allSatisfy({ $0 == "#" }) else { return nil }
+        return marker.count
+    }
+
+    /// The id of the row at `position` among `rows` when that row is a bare-marker paragraph of this heading `level`, else nil.
+    static func bareMarkerRowId(in rows: [Block], at position: Int, level: Int?) -> String? {
+        guard rows.indices.contains(position), let level, bareHeadingMarkerLevel(of: rows[position]) == level else { return nil }
+        return rows[position].id
+    }
+
+    /// The bare-marker paragraphs among `blocks`, by their position in the array, with the id and the level each has.
+    static func bareMarkerParagraphs(in blocks: [Block]) -> [Int: (id: String, level: Int)] {
+        var found: [Int: (id: String, level: Int)] = [:]
+        for (position, block) in blocks.enumerated() {
+            if let level = bareHeadingMarkerLevel(of: block) { found[position] = (block.id, level) }
+        }
+        return found
+    }
+
     /// Puts the fields of the remembered items `RemovedHeadingMemory.assign` gives the candidates onto the inserted rows (only the six
     /// section-metadata columns are written; `insertedRows` is kept in step so the caller's returned rows carry them). Returns the tokens
     /// of the items taken, in token order.
+    ///
+    /// Then, for a candidate that took no item by its line (t-47694cc4, the bare marker): `bareMarkerSpots` maps a candidate's `index` to the
+    /// id of the bare-marker paragraph row that sits where it stands now (the caller found it at the candidate's own position among the
+    /// rows of the range, of the candidate's own level). A remembered item that holds that very id (`Item.bareMarkerId`: the heading row
+    /// the previous zoomed save deleted when its title was typed away, and the marker paragraph it wrote there) and is of the candidate's
+    /// level and not yet taken is handed to it, whatever the title now is. Every other candidate is left as it was.
     static func applyRememberedHeadings(
         db: Database,
         insertedRows: inout [Block],
         candidates: [(index: Int, key: MarkdownBlockDiff.Key)],
-        remembered: [RemovedHeadingMemory.Item]
+        remembered: [RemovedHeadingMemory.Item],
+        bareMarkerSpots: [Int: String] = [:]
     ) throws -> [Int] {
-        let assigned = RemovedHeadingMemory.assign(candidates: candidates, items: remembered)
+        var assigned = RemovedHeadingMemory.assign(candidates: candidates, items: remembered)
+        var takenTokens = Set(assigned.values.map(\.token))
+        for (index, markerId) in bareMarkerSpots.sorted(by: { $0.key < $1.key }) where assigned[index] == nil {
+            guard let item = remembered.last(where: {
+                $0.bareMarkerId == markerId && !takenTokens.contains($0.token) && $0.key.headingLevel == insertedRows[index].headingLevel
+            }) else { continue }
+            assigned[index] = item
+            takenTokens.insert(item.token)
+        }
         let sectionColumns: [Block.Columns] = [.status, .tags, .wordGoal, .goalType, .aggregateGoal, .aggregateGoalType]
         for (index, item) in assigned.sorted(by: { $0.key < $1.key }) {
             item.metadata.apply(to: &insertedRows[index])
@@ -186,16 +225,28 @@ extension ProjectDatabase {
     /// The heading rows the title queues still hold after the insert loop: deleted, and taken by no new heading (the unbound zoom root
     /// included; the bound anchor is not in the queues). Notes and bibliography headings and the protected ones are never deleted, so they
     /// are skipped. Each becomes a `RemovedHeadingMemory.Removal` with the row's six fields and `sortOrder`, ordered by `sortOrder`.
+    ///
+    /// `bareMarkers` (t-47694cc4, the bare marker) maps a position among the new blocks (the offset in the parsed array, the same count as
+    /// `existing`'s own offsets: both start at the range's first row) to the id and level of the bare-marker paragraph the save inserted
+    /// there. A deleted heading row that stood at that same position among `existing`, with that same level, is remembered with that id
+    /// (`Removal.bareMarkerId`): its title was typed away and the heading comes back when a title is typed again.
     static func removedHeadingsLeft(
-        in queues: [String: [PreservedHeading]], existing: [Block], protectedHeadingIds: Set<String>
+        in queues: [String: [PreservedHeading]], existing: [Block], protectedHeadingIds: Set<String>,
+        bareMarkers: [Int: (id: String, level: Int)] = [:]
     ) -> [RemovedHeadingMemory.Removal] {
         let existingById = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let existingPositionById = Dictionary(
+            existing.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let rows = queues.values.flatMap { $0 }.compactMap { existingById[$0.id] }
             .filter { $0.blockType == .heading && !$0.isNotes && !$0.isBibliography && !protectedHeadingIds.contains($0.id) }
             .sorted { $0.sortOrder < $1.sortOrder }
-        return rows.map {
-            RemovedHeadingMemory.Removal(
-                key: MarkdownBlockDiff.Key($0), metadata: SectionMetadataCarry(of: $0), sortOrder: $0.sortOrder)
+        return rows.map { row in
+            var removal = RemovedHeadingMemory.Removal(
+                key: MarkdownBlockDiff.Key(row), metadata: SectionMetadataCarry(of: row), sortOrder: row.sortOrder)
+            if let position = existingPositionById[row.id], let marker = bareMarkers[position], marker.level == row.headingLevel {
+                removal.bareMarkerId = marker.id
+            }
+            return removal
         }
     }
 
@@ -286,6 +337,43 @@ extension ProjectDatabase {
         }
 
         return (PreservedHeading(from: anchorBlock), newIndex)
+    }
+
+    /// Strict one-rename pairing for the zoomed save (t-47694cc4): the one sub-heading the user renamed in place keeps its row, so its
+    /// status, tags and word goals ride on the same id. A title-queue match cannot see a rename (the new title pops nothing), so
+    /// without this the renamed heading got a fresh row, the old row was deleted and remembered, and a later heading with that
+    /// remembered line could take the old row's fields. `existing` is the in-range rows (the bound zoom root already left out) and
+    /// `newBlocks` the parsed ones with their offsets in the whole parsed array (the bound root's entry already left out). Only plain
+    /// headings count: not Notes, not Bibliography (so never a protected one: `buildHeadingQueues` protects only those two).
+    ///
+    /// A rename is recognised only when ALL of these hold, and a save that fits none of them (two renames, a reorder, a level change,
+    /// a rename plus a new heading, a heading removed or added) is left to the title queues exactly as before:
+    ///  (a) the old and the new plain headings, in order, are the same count, and there is at least one;
+    ///  (b) their titles (`headingTitleKey`) differ at exactly one position and are equal at every other;
+    ///  (c) the two headings at that position have the same level;
+    ///  (d) the old title appears nowhere among the new headings and the new title nowhere among the old.
+    /// Returns the offset of the renamed heading in `newBlocks` and the old row's id and fields, or nil.
+    static func renameInPlacePartner(
+        existing: [Block],
+        newBlocks: [(offset: Int, element: Block)]
+    ) -> (newIndex: Int, preserved: PreservedHeading)? {
+        func isPlain(_ block: Block) -> Bool { block.blockType == .heading && !block.isNotes && !block.isBibliography }
+        let oldHeadings = existing.filter(isPlain)
+        let newHeadings = newBlocks.filter { isPlain($0.element) }
+        guard !oldHeadings.isEmpty, oldHeadings.count == newHeadings.count else { return nil }
+        let oldTitles = oldHeadings.map { headingTitleKey($0.textContent) }
+        let newTitles = newHeadings.map { headingTitleKey($0.element.textContent) }
+        let changed = oldTitles.indices.filter { oldTitles[$0] != newTitles[$0] }
+        guard changed.count == 1, let position = changed.first else { return nil }
+        guard oldHeadings[position].headingLevel == newHeadings[position].element.headingLevel,
+              !newTitles.contains(oldTitles[position]), !oldTitles.contains(newTitles[position]) else { return nil }
+        return (newHeadings[position].offset, PreservedHeading(from: oldHeadings[position]))
+    }
+
+    /// Takes the heading row with this id out of the title queues, wherever it is queued: a row that was paired by
+    /// `renameInPlacePartner` is neither left for a same-titled new heading to pop nor reported as deleted by `removedHeadingsLeft`.
+    static func removeQueuedHeading(id: String, from queues: inout [String: [PreservedHeading]]) {
+        for title in Array(queues.keys) { queues[title]?.removeAll { $0.id == id } }
     }
 
     /// Restore `isBibliography` onto the entry rows beneath a heading that

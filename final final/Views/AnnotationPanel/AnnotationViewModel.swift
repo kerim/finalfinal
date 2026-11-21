@@ -26,8 +26,11 @@ class AnnotationViewModel: Identifiable {
     /// struct: capturing the View struct would (a) create a retain cycle -- the struct holds
     /// `escapeLadder`, which would then hold the closure, which holds the struct, which holds
     /// `escapeLadder` again -- and (b) risk acting on a stale `@State` box if SwiftUI ever
-    /// recycles the row (these cards live in a `LazyVStack` inside `AnnotationPanel`'s
-    /// `ScrollView`). Capturing this model instead has neither problem: it never references
+    /// unmounts and remounts the row (a document switch, a filter change, or the list being
+    /// rebuilt). Scrolling no longer does: `AnnotationPanel` has used a plain `VStack` since
+    /// 2026-11-21 (docs/lessons/swiftui-lazyvstack-hover-layout-hang.md); the guard dates from
+    /// when a `LazyVStack` recycled cards on scroll, and is kept as a safeguard. Capturing
+    /// this model instead has neither problem: it never references
     /// `escapeLadder`, and it's the same object for this annotation regardless of which View
     /// struct instance is currently rendering it.
     var isEditing = false

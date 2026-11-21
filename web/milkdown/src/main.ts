@@ -110,6 +110,7 @@ import { logReplacementResult, logReplacementTarget, logUnusualInput } from './a
 import { autolinkPlugin } from './autolink-plugin';
 import { bibliographyEndMarkerPlugin } from './bibliography-end-marker-plugin';
 import { bibliographyPlugin } from './bibliography-plugin';
+import { installBlankAreaClick } from './blank-area-click';
 import { blockIdPlugin, getAllBlockIds } from './block-id-plugin';
 import { blockSyncPlugin } from './block-sync-plugin';
 import { caywRemapPlugin, insertCitationAtCursor } from './cayw';
@@ -275,7 +276,12 @@ async function initEditor() {
   try {
     const editorInstance = await Editor.make()
       .config((ctx) => {
-        ctx.set(defaultValueCtx, '');
+        // An explicit one-empty-paragraph document, not '': an empty string parses to no blocks and
+        // ProseMirror then fills the required `block+` with the first block type it can create, which
+        // here is section_break (sectionBreakPlugin comes before commonmark, and has to). That showed
+        // a lone section-break glyph on the first open of an empty project (t-80a57748; the same
+        // auto-fill on the parser and on select-all-delete is handled in section-break-plugin.ts).
+        ctx.set(defaultValueCtx, { type: 'json', value: { type: 'doc', content: [{ type: 'paragraph' }] } });
         // Round 5 (doc-open-blank-regression, 2026-08-29): rootCtx defaults to
         // document.body (@milkdown/core's editorView plugin: `ctx.inject(rootCtx,
         // document.body)`) unless explicitly set. This app never set it, and instead
@@ -368,6 +374,16 @@ async function initEditor() {
       .create();
 
     setEditorInstance(editorInstance);
+
+    // A click in the blank space below the text (a new, empty document above all) puts the caret at the end of the document
+    // instead of landing on the non-editable #editor wrapper and focusing nothing (t-b2b2f192).
+    installBlankAreaClick(root, () => {
+      try {
+        return getEditorInstance()?.ctx.get(editorViewCtx) ?? null;
+      } catch {
+        return null;
+      }
+    });
 
     // rootCtx is now set to `root` above, so Milkdown mounts (and re-mounts, on every
     // internal plugin-view recreation) directly inside #editor -- no manual reparent needed.

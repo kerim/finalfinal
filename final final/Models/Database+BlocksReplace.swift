@@ -561,10 +561,12 @@ extension ProjectDatabase {
     }
 
     /// The body of `replaceBlocksInRange(db:...)`, which also takes part in the writer's memory of deleted headings (t-b097670d): a new
-    /// heading that found neither a title match nor the zoom-root anchor takes the fields of a remembered item with the identical line
-    /// (`RemovedHeadingMemory.assign`, the rule the per-block save uses), and the heading rows left in the title queues (deleted, taken
-    /// by no new heading, the unbound zoom root included) come back as `carry.removed`. The title queue stays first: it is the existing
-    /// same-save match here, and changing it is t-47694cc4's area.
+    /// heading that found no title match, no zoom-root anchor and no rename partner takes the fields of a remembered item with the
+    /// identical line (`RemovedHeadingMemory.assign`, the rule the per-block save uses), and the heading rows left in the title queues
+    /// (deleted, taken by no new heading, the unbound zoom root included) come back as `carry.removed`. A heading keeps its row by one
+    /// of three matches: the zoom root by position (`resolveAnchorHeading`); the one sub-heading renamed in place, when the save is
+    /// exactly that one rename (`renameInPlacePartner`, t-47694cc4; only in a save that names its zoom root, as both production callers
+    /// do, so a call with no anchor keeps the title-only matching); every other heading by title (the title queue).
     static func replaceBlocksInRangeCarrying(
         db: Database,
         _ newBlocks: [Block],
@@ -608,6 +610,13 @@ extension ProjectDatabase {
         let headingQueueResult = buildHeadingQueues(existing: headingQueueExisting, newBlocks: headingQueueNewBlocks)
         var headingsByTitle = headingQueueResult.queues
         let protectedHeadingIds = headingQueueResult.protectedIds
+
+        // 2.1. One sub-heading renamed in place (t-47694cc4) keeps its row and fields: its old row leaves the queues, so it is
+        // neither remembered as deleted nor popped by anything else. Only in a save that names its zoom root; see renameInPlacePartner.
+        let renameInPlace: (newIndex: Int, preserved: PreservedHeading)? = anchorHeadingId == nil ? nil : renameInPlacePartner(
+            existing: headingQueueExisting,
+            newBlocks: newBlocks.enumerated().filter { $0.offset != resolvedAnchor?.newIndex })
+        if let renameInPlace { removeQueuedHeading(id: renameInPlace.preserved.id, from: &headingsByTitle) }
 
         // Safety net: Notes and Bibliography rows are machine-managed by their sync
         // services (FootnoteSyncService / BibliographySyncService), symmetric with the
@@ -698,6 +707,7 @@ extension ProjectDatabase {
         // its new zoom root from this without a second DB round trip.
         var insertedRows: [Block] = []
         var candidates: [(index: Int, key: MarkdownBlockDiff.Key)] = []   // t-b097670d: headings no title queue and no anchor took
+        var bareMarkerSpots: [Int: String] = [:]   // t-47694cc4: candidate -> the bare-marker row now at its own position (applyRememberedHeadings)
         for (index, var block) in newBlocks.enumerated() {
             block.sortOrder = startSortOrder + Double(index)
 
@@ -713,11 +723,15 @@ extension ProjectDatabase {
             }
 
             // 4 & 5. Preserve heading ID and metadata: the zoom-root anchor (position-based,
-            // see resolveAnchorHeading) wins at its own bound index; every other heading is
-            // still matched by occurrence-indexed title (see applyPreservedHeading).
+            // see resolveAnchorHeading) wins at its own bound index, the one renamed sub-heading
+            // (renameInPlacePartner) at its own; every other heading is still matched by
+            // occurrence-indexed title (see applyPreservedHeading).
             var tookAnId = false
             if let resolvedAnchor, index == resolvedAnchor.newIndex {
                 applyPreserved(resolvedAnchor.preserved, to: &block, restoringBibliography: true)
+                tookAnId = true
+            } else if let renameInPlace, index == renameInPlace.newIndex {
+                applyPreserved(renameInPlace.preserved, to: &block, restoringBibliography: true)
                 tookAnId = true
             } else {
                 tookAnId = applyPreservedHeading(to: &block, queues: &headingsByTitle)
@@ -728,15 +742,20 @@ extension ProjectDatabase {
 
             try block.insert(db)
             insertedRows.append(block)
-            if !tookAnId, let key = carryCandidateKey(of: block) { candidates.append((insertedRows.count - 1, key)) }
+            if !tookAnId, let key = carryCandidateKey(of: block) {
+                candidates.append((insertedRows.count - 1, key))
+                bareMarkerSpots[insertedRows.count - 1] = bareMarkerRowId(in: existingBlocks, at: index, level: block.headingLevel)
+            }
         }
 
         // t-b097670d: the remembered fields go onto the headings that took no id (before anything moves a row: the `sortOrder`s are
         // still the ones just inserted), and the heading rows nobody took are what the memory is told about.
-        let usedTokens = try applyRememberedHeadings(db: db, insertedRows: &insertedRows, candidates: candidates, remembered: remembered)
+        let usedTokens = try applyRememberedHeadings(
+            db: db, insertedRows: &insertedRows, candidates: candidates, remembered: remembered, bareMarkerSpots: bareMarkerSpots)
         let carry = ZoomedHeadingCarry(
             removed: removedHeadingsLeft(
-                in: headingsByTitle, existing: existingBlocks, protectedHeadingIds: protectedHeadingIds),
+                in: headingsByTitle, existing: existingBlocks, protectedHeadingIds: protectedHeadingIds,
+                bareMarkers: bareMarkerParagraphs(in: newBlocks)),
             usedTokens: usedTokens)
 
         // Any continuation row the incoming batch never claimed -- the user deleted that
