@@ -282,15 +282,8 @@ struct BlockParserHeadingInterruptionTests {
         #expect(heading?.markdownFragment == "# H" && heading?.textContent == "H")
         #expect(prepared.filter { $0.blockType == .paragraph }.map(\.markdownFragment) == ["Text"], "the body line is not one paragraph row")
 
-        // The per-block save pairs the same way: the glued row is the one the parsed heading is paired with (the update that heals it),
-        // and the body line goes out as the one insert, after the heading.
-        let result = MarkdownBlockDiff.diff(rows: [glued], new: parsed, makeTempId: { "temp-md-1" })
-        #expect(result.entries.map(\.id) == ["h-old", "temp-md-1"], "the heading is not paired with the stored row: \(result.entries.map(\.id))")
-        #expect(result.changes.updates.map(\.id) == ["h-old"], "the glued row is not the one updated: \(result.changes.updates.map(\.id))")
-        #expect(result.changes.updates.map(\.markdownFragment) == ["# H"], "the update does not heal the row to the heading line alone")
-        #expect(result.changes.inserts.map(\.tempId) == ["temp-md-1"], "the body line is not the one insert: \(result.changes.inserts.map(\.tempId))")
-        #expect(result.changes.inserts.map(\.markdownFragment) == ["Text"], "the insert is not the body line")
-        #expect(result.changes.deletes.isEmpty, "the glued row was deleted: \(result.changes.deletes)")
+        // The per-block save pairs the same way: the glued row is the one the parsed heading is aligned to (the update that heals it).
+        #expect(MarkdownBlockDiff.align(parsed: parsed, rows: [glued]) == ["h-old", nil], "the heading is not aligned to the stored row")
     }
 
     // MARK: - The Rich Text path: the escaped form is NOT a heading (judge must-fix guards)

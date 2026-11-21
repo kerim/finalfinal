@@ -258,6 +258,7 @@ struct MarkdownBlockWriteTests {
             Issue.record("expected .skipped, got \(outcome)")
             return
         }
+        #expect(outcome.countsAsRefusal)
         #expect(try rows(stack.db).map(\.markdownFragment) == before.map(\.markdownFragment), "nothing was written")
         #expect(stack.sync.testWriterLedger.skippedConsumed == 1, "the reserved, fetched sequence is counted as skipped-consumed")
     }
@@ -306,7 +307,7 @@ struct MarkdownBlockWriteTests {
         }
         #expect(result.rejectedWholeBatchForStaleEpoch)
         #expect(result.idMapping.isEmpty, "the inserts were dropped silently")
-        #expect(!outcome.isClean)
+        #expect(!outcome.isClean && !outcome.countsAsRefusal)
         #expect(stack.sync.testWriterLedger.markdownStaleEpochRejections == 1)
         #expect(try rows(stack.db).map(\.markdownFragment) == before.map(\.markdownFragment), "nothing was written")
     }

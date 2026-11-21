@@ -278,6 +278,20 @@ enum MarkdownBlockDiff {
         }
     }
 
+    /// The id of the stored row each parsed block lines up with (an unchanged block's row, or the row a changed
+    /// block is paired with), nil for a block that matches no row. Rows mode, as a plain function of the stored
+    /// rows: the round trip `assemble(rows) -> parse -> align` must give an id for every block.
+    static func align(parsed: [Block], rows: [Block]) -> [String?] {
+        let baseline = baselineEntries(rows: rows)
+        let alignment = align(baseline: baseline.map(\.key), new: parsed.map { Key($0) })
+        return alignment.matches.map { match in
+            switch match {
+            case .same(let index), .changed(let index): return baseline[index].id
+            case .inserted: return nil
+            }
+        }
+    }
+
     // MARK: - Diff
 
     /// What the pre-filter dropped, by reason.

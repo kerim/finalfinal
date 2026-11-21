@@ -73,7 +73,8 @@ enum MarkdownBatchOutcome: Sendable {
     /// Nothing was reserved, or the writer refused the apply.
     case refused(MarkdownRefusal)
     /// The writer skipped this sequence (a retire, a drain or a project switch reached it): nothing was written.
-    /// `MarkdownBlockWriter` treats it like every other non-clean outcome (baseline back to rows, one retry).
+    /// `MarkdownBlockWriter` treats it like every other non-clean outcome (baseline back to rows, one retry); the
+    /// `countsAsRefusal` helper below is used only by tests.
     case skipped
     /// The database write threw.
     case failed(Error)
@@ -83,6 +84,15 @@ enum MarkdownBatchOutcome: Sendable {
         guard case .applied(let result) = self else { return false }
         return result.droppedUpdateIds.isEmpty && result.droppedDeleteIds.isEmpty
             && result.rejectedStaleAnchorInserts.isEmpty
+    }
+
+    /// Refused, skipped and out-of-turn all mean "nothing of this batch was written". Used only by tests: production
+    /// code (`MarkdownBlockWriter.verdict(for:prepared:)`) switches on the outcome itself.
+    var countsAsRefusal: Bool {
+        switch self {
+        case .refused, .skipped: return true
+        case .applied, .staleEpoch, .failed: return false
+        }
     }
 }
 

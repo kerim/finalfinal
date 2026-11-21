@@ -313,12 +313,10 @@ final class MarkdownBlockWriter {
             }
             if let applied = lastApply, applied.token == token, applied.landed { return .proceeded }
             return fallBackOrAbandon(guardsHold: guardsHold, refire: refire)
-        case .nothingToWrite, .stayedRows:
+        case .nothingToWrite, .stayedRows, .skippedOpenFence:
             return .proceeded
-        case .skippedOpenFence, .guardTripped, .noWriter, .refused, .unreadable:
+        case .guardTripped, .noWriter, .refused, .unreadable:
             // Nothing was reserved or written, and every guard held in this same main-actor turn (`prepare` is synchronous).
-            // `.skippedOpenFence` is not produced for `.writeNow` (`checkOpenFence` answers it with `.guardTripped`); listed here so the
-            // switch stays exhaustive and names the outcome it would mean.
             return .fallBackToDirectWrite
         case .heldForStructuralWork:
             // Not reachable: only a debounce fire is held, and the loop above ended with the hold down in this same turn.
@@ -595,6 +593,8 @@ extension MarkdownBlockWriter {
         let context = prepared.context
         let turn: MarkdownTurn
         switch context.service.reserveMarkdownTurn(database: context.database, projectId: context.projectId) {
+        case .refused(.noWriter):
+            return .noWriter
         case .refused(let refusal):
             return failBeforeReservation(.refused(refusal), context)
         case .reserved(let reserved):
