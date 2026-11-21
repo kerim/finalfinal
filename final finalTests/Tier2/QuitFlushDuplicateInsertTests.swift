@@ -10,7 +10,7 @@
 //  Phase 5 job B4: the 2-second block poll is gone. The editor reports each settled change itself, and the
 //  lifecycle's save read holds the reports and covers every report it read (`registerSaveCover`), so a report of
 //  the typed paragraph that reaches Swift after the whole-document write is dropped. Test 1 types and quits at
-//  once (the report may still be on its way); test 3 drives the Notes rebuild the quit token defers. The
+//  once (the report may still be on its way); test 3 drives the forced Notes rebuild the quit token defers. The
 //  old test 2 (quit disarms the poll timer) went with the timer. The precise ordering case (a report posted before
 //  the save read, arriving after it) is `ReportApplierTests.lifecycleFlushAndSaveCover`.
 //
@@ -85,31 +85,34 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
         )
     }
 
-    // MARK: - Test 3: Notes rebuild (the OTHER trigger the quit's lifecycle token guards against)
+    // MARK: - Test 3: forced Notes rebuild (the OTHER trigger the quit's lifecycle token guards against)
 
-    /// Reproduction + regression test for the fix's OTHER half: a Notes update (the footnote
-    /// sync's debounced update) that is already scheduled when the quit starts. `flushForQuit()`
-    /// calls `runLifecycleFlush`, whose step 0 SUSPENDS the footnote debounce while the quit
-    /// token is armed (it cancels the debounce and records the request) instead of forcing it
-    /// to run, so this test posts `.notesSectionChanged` itself, as an update that had
-    /// written to the database would (the bibliography sibling needs a live Zotero connection
-    /// -- see `performBibliographyUpdate`'s `zoteroService.isConnected` guard -- so this test
-    /// drives the Notes/footnote path instead). That notification is handled by
-    /// `ContentView.handleNotesSectionChanged()`, which spawns its own rebuild `Task`
-    /// (registered in `runningRebuildTasks`):
-    /// `blockSyncService.flushForDatabaseRebuild()` (the page posts every report it still holds and
-    /// the writer decides them), then the blocks are read back from the database and pushed into
-    /// the editor. Unsuppressed, that rebuild would run beside the quit's whole-document
-    /// write (step 6 of `runLifecycleFlush`); with the quit token armed the handler defers
-    /// instead, and the typed paragraph must still reach the database exactly once.
+    /// Reproduction + regression test for the fix's OTHER half: `flushForQuit()` ->
+    /// `flushAllSync()` -> `flushPendingBibliographyAndFootnoteSync()` can force an
+    /// already-scheduled, debounced Notes update to run immediately (the bibliography
+    /// sibling needs a live Zotero connection -- see `performBibliographyUpdate`'s
+    /// `zoteroService.isConnected` guard -- so this test drives the Notes/footnote path
+    /// instead). That forced update writes to the database and posts
+    /// `.notesSectionChanged`, which `ContentView.handleNotesSectionChanged()` handles
+    /// by spawning its own untracked `Task` that calls
+    /// `blockSyncService.pollBlockChangesNowForDatabaseRebuild()` with `force: true`,
+    /// bypassing the contentState/generation guards entirely
+    /// (`BlockSyncService.pollBlockChangesNow`'s own doc comment). Unsuppressed, that
+    /// forced poll re-applies the still-pending, unconfirmed marker-paragraph insert a
+    /// SECOND time on top of the row `flushAllSyncCore()`'s own full reparse already
+    /// wrote moments earlier in the same `flushForQuit()` call.
     ///
-    /// NO GATE/HOOK NEEDED HERE: the handler decides between running and deferring
-    /// synchronously, from the armed token, so nothing has to be held parked mid-flight.
-    /// The only thing left to wait for is a rebuild `Task`'s own ordinary completion (had
-    /// one been spawned), which the bounded loop below waits out (the same
+    /// NO GATE/HOOK NEEDED HERE (unlike test 1's `QuitPollGate`): that test has to hold
+    /// a poll cycle deterministically parked mid-flight because it races
+    /// the sequence's drain (`raceDrain(bound:)`) against an *unforced* cycle that would otherwise skip
+    /// unless caught at exactly the right moment. `force: true` here unconditionally
+    /// bypasses those same guards, so once `handleNotesSectionChanged()`'s `Task` is
+    /// spawned there is nothing left to synchronize against except that `Task`'s own
+    /// ordinary completion, which the bounded poll loop below waits out (the same
     /// pattern `BibliographySectionFlagTests+DataIntegrity.swift`'s
     /// `handleBibliographySectionChangedSyncsSectionTableImmediately` uses for the
-    /// sibling bibliography handler).
+    /// sibling bibliography handler) -- not a real Timer, so the CFRunLoop-dependency
+    /// hazard this file's header comment documents doesn't apply.
     ///
     /// `checkAndUpdateFootnotes`'s `footnoteRefs`/`fullContent` arguments are supplied
     /// directly here rather than derived from the live Milkdown document (in
@@ -145,9 +148,9 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
 
         // Anchor to the heading, NOT the trailing paragraph -- see
         // placeCursorAtEndOfHeading's doc comment: an anchor on the paragraph would be
-        // invalidated by flushContentToDatabase's own full reparse before the typed
-        // paragraph's report was applied, silently absorbing the race regardless of
-        // whether the quit token's rebuild deferral works.
+        // invalidated by flushContentToDatabase's own full reparse before the forced
+        // rebuild poll ever ran, silently absorbing the race regardless of whether
+        // the quit token's rebuild deferral works.
         try await placeCursorAtEndOfHeading(helper)
         try await Task.sleep(nanoseconds: 200_000_000)
         try pressEnter(window: window)
@@ -191,8 +194,8 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
         // The quit path: the quit token is armed FIRST (as `AppDelegate.runQuitSequence`
         // does), and the rebuild notification a debounce firing during the quit would
         // post arrives with the token armed -- the handler must DEFER it (set its pending
-        // flag, spawn no Task, run no rebuild) instead of rebuilding the editor
-        // beside the row the sequence writes. Then the sequence
+        // flag, spawn no Task, run no forced poll) instead of re-applying the
+        // still-pending insert on top of the row the sequence writes. Then the sequence
         // runs: it drains and force-sends the editor, fetches fresh WebView content
         // (includes the typed marker) and writes it once through the ordered queue (1 row).
         guard let quitToken = QuitFlushTestSupport.armQuit(view.editorState) else { return XCTFail("could not arm the quit token") }
@@ -203,9 +206,9 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
         XCTAssertTrue(view.editorState.runningRebuildTasks.isEmpty, "a deferred handler starts no rebuild task")
         await QuitFlushTestSupport.flush(view.editorState, token: quitToken, webView: helper.webView)
 
-        // Bounded wait loop (not a fixed sleep-and-hope): gives a rebuild Task that
-        // handleNotesSectionChanged() spawned anyway (it should not have) time to run its
-        // flushForDatabaseRebuild() and land (or not) a second row.
+        // Bounded poll (not a fixed sleep-and-hope): gives handleNotesSectionChanged()'s
+        // fire-and-forget Task time to actually run its forced
+        // pollBlockChangesNowForDatabaseRebuild() call and land (or not) a second row.
         var markerRows = try countRows(containing: Self.marker, db: db, pid: pid)
         let deadline = Date().addingTimeInterval(3)
         while markerRows == 1, Date() < deadline {
@@ -216,8 +219,9 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
         XCTAssertEqual(
             markerRows, 1,
             "Quit must write the footnote-triggering paragraph exactly once; found \(markerRows) " +
-            "rows containing '\(Self.marker)' (2+ means a rebuild inserted the paragraph again " +
-            "although the armed quit token should have deferred the handler before it ever started its Task)"
+            "rows containing '\(Self.marker)' (2+ means handleNotesSectionChanged()'s forced " +
+            "rebuild poll re-inserted the still-pending edit although the armed quit token should " +
+            "have deferred the handler before it ever started its Task)"
         )
     }
 }
@@ -270,10 +274,9 @@ extension QuitFlushDuplicateInsertTests {
 
         // Wire a real EditorViewState the way the app does (ContentView+ProjectLifecycle
         // .swift's configureSyncServices): editorState.blockSyncService for
-        // flushForQuit()'s own calls, sync.editorState so the report batches'
+        // flushForQuit()'s own calls, sync.editorState so the poll's block-change
         // application has one, and projectDatabase/currentProjectId so
-        // runLifecycleFlush's whole-document write (FB; captureForLifecycle reads
-        // both) can actually write (see
+        // flushAllSync()'s flushContentToDatabase() can actually write (see
         // SnapshotBackupFlushTests.swift for the same direct-assignment pattern).
         let editorState = EditorViewState()
         editorState.blockSyncService = sync
@@ -292,7 +295,7 @@ extension QuitFlushDuplicateInsertTests {
     }
 
     /// Number of blocks whose markdown contains `marker` — 1 is correct (the quit
-    /// flush's own fresh parse); 2+ means the paragraph was inserted again after it.
+    /// flush's own fresh parse); 2+ means a poll cycle re-inserted it.
     private func countRows(containing marker: String, db: ProjectDatabase, pid: String) throws -> Int {
         try db.read { database in
             try Int.fetchOne(database, sql: """
@@ -311,25 +314,26 @@ extension QuitFlushDuplicateInsertTests {
     /// with `flushForQuit()`'s fix disabled — not because the fix was
     /// unnecessary, but because an entirely unrelated, pre-existing guard
     /// silently absorbed the race regardless. `flushForQuit()`'s own
-    /// `runLifecycleFlush` writes the whole document in its FB step, which calls
-    /// `ProjectDatabase.replaceBlocks()` (`LifecycleWholeDocumentWrite.body`), a FULL
-    /// document re-parse that deletes every row and reinserts fresh ones, "preserving
-    /// heading IDs and metadata by title match" but reassigning brand-new ids to every
-    /// other block type (see `flushLiveContentToDatabase`'s doc comment in
-    /// EditorViewState+Zoom.swift, which describes the same replace: "flushContentTo
+    /// `flushAllSync()` → `flushContentToDatabase()` calls `replaceBlocks()`
+    /// (EditorViewState+Zoom.swift), a FULL document re-parse that deletes every
+    /// row and reinserts fresh ones, "preserving heading IDs and metadata by
+    /// title match" but reassigning brand-new ids to every other block type (see
+    /// that file's own `flushLiveContentToDatabase` doc comment: "flushContentTo
     /// Database()'s full re-parse reassigns fresh ids to most non-heading block
     /// types"). With the insert anchored to the paragraph, THAT anchor's id was
-    /// always invalidated by this same flush before the typed paragraph's report
-    /// was applied — so `processEditorInserts`'s pre-existing stale-anchor guard
-    /// (t-3904c457, `Database+BlocksInsert.swift`: an insert whose anchor resolves
-    /// to nothing, because a structural rewrite replaced every row, is rejected)
-    /// silently skipped the insert on every run, whether or not the quit's save
-    /// cover was working — never reaching the duplicate check the cover
-    /// (`ReportApplier.registerSaveCover`) actually targets. Anchoring to the
-    /// HEADING instead survives `replaceBlocks()`'s reparse (its id is unchanged
-    /// by title match), so the report's insert reaches that check for real: a
-    /// report the quit's save read already covered is dropped when its turn
-    /// comes, before it can write a second row.
+    /// always invalidated by this same flush before the parked poll cycle ever
+    /// resumed — so `processEditorInserts`'s pre-existing stale-anchor guard
+    /// (t-3904c457, `Database+BlocksInsert.swift`: "If the anchor resolves to
+    /// nothing in the DB, this diff was computed against rows a structural
+    /// rewrite ... has since replaced ... Reject it") silently `continue`d past
+    /// the insert on every run, fix enabled or not — never reaching the
+    /// (epoch, generation, chain) guards `flushForQuit()`'s fix actually
+    /// targets. Anchoring to the HEADING instead survives `replaceBlocks()`'s
+    /// reparse (its id is unchanged by title match), so the insert reaches
+    /// those guards for real: with the fix disabled it now writes a genuine
+    /// second row; with the fix restored, the drain cancels the parked cycle
+    /// (via `Task.checkCancellation()` at the very top of `doPollBlockChanges`)
+    /// before it ever gets that far.
     ///
     /// Real-world equivalent: "the user's cursor was on a blank line right
     /// after a heading when they hit Cmd+Q" — an ordinary place to type, not a
@@ -458,9 +462,8 @@ extension QuitFlushDuplicateInsertTests {
         let view = ContentView()
         // Mirrors ContentView+ProjectLifecycle.swift's private configureSyncServices():
         // the same BlockSyncService instance must back both flushForQuit()'s
-        // flush/fetch calls and handleNotesSectionChanged()'s rebuild (its
-        // flushForDatabaseRebuild() and block read), so both act on the same page's reports
-        // and the same database.
+        // drain/fetch calls and handleNotesSectionChanged()'s forced rebuild poll, so
+        // the forced poll sees the pending insert flushForQuit() itself never consumed.
         view.blockSyncService.configure(database: db, projectId: pid, webView: helper.webView)
         view.editorState.blockSyncService = view.blockSyncService
         view.blockSyncService.editorState = view.editorState

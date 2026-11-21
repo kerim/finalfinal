@@ -36,8 +36,8 @@ struct ImageImportService {
             case .unsupportedFormat(let ext):
                 return "Unsupported image format: \(ext)"
             case .fileTooLarge(let bytes):
-                let mb = bytes / (1024 * 1024)
-                return "Image is too large (\(mb) MB). Maximum size is 25 MB."
+                let megabytes = bytes / (1024 * 1024)
+                return "Image is too large (\(megabytes) MB). Maximum size is 25 MB."
             case .noMediaDirectory:
                 return "No project media directory available"
             case .copyFailed(let err):
@@ -156,10 +156,10 @@ struct ImageImportService {
     /// modal the way the citekey-resolution retry could.
     @MainActor
     private static func confirmLargeImage(bytes: Int) -> Bool {
-        let mb = bytes / (1024 * 1024)
+        let megabytes = bytes / (1024 * 1024)
         let alert = NSAlert()
         alert.messageText = "Large Image"
-        alert.informativeText = "This image is \(mb) MB. Large images may slow down the editor. Continue?"
+        alert.informativeText = "This image is \(megabytes) MB. Large images may slow down the editor. Continue?"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Insert")
         alert.addButton(withTitle: "Cancel")
@@ -214,6 +214,22 @@ struct ImageImportService {
                 return numbered
             }
             counter += 1
+        }
+    }
+}
+
+/// What a diagnostic-log line may say about an import error (t-82bd373f). `errorDescription` is for the alert the user reads; it must
+/// not reach the log: for `copyFailed` it holds a Cocoa file error's text, which names the file ("“<name>” couldn't be copied ..."), and
+/// `unsupportedFormat` holds the file's ending, lower-cased (on a paste it may come from the image's MIME type rather than the name).
+/// The log gets the case name; for a copy that failed the wrapped error's domain and code; for `fileTooLarge` the size in bytes (a number,
+/// not text).
+extension ImageImportService.ImportError: LogKindDescribing {
+    var logKind: String {
+        switch self {
+        case .unsupportedFormat: return "unsupportedFormat"
+        case .fileTooLarge(let bytes): return "fileTooLarge(bytes=\(bytes))"
+        case .noMediaDirectory: return "noMediaDirectory"
+        case .copyFailed(let underlying): return "copyFailed(\(DebugLog.errorKind(underlying)))"
         }
     }
 }

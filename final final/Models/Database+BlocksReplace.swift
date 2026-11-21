@@ -235,7 +235,9 @@ extension ProjectDatabase {
         var imageMetaBySrc = buildImageMetadataIndex(from: existingBlocks)
 
         if !imageMetaBySrc.isEmpty {
-            DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: \(imageMetaBySrc.mapValues { "width=\($0.imageWidth ?? -1)" })")
+            // The keys are image paths (`media/<file name>`): the log gets each as `DebugLog.fileName` (length and extension), t-82bd373f.
+            DebugLog.log(.data, "[replaceBlocks] Image metadata to preserve: " +
+                "\(imageMetaBySrc.map { "\(DebugLog.fileName($0.key)) width=\($0.value.imageWidth ?? -1)" })")
         }
 
         if preservingMachineManagedBlocks {
@@ -447,7 +449,7 @@ extension ProjectDatabase {
             // Preserve image metadata by imageSrc match (see applyPreservedImageMetadata).
             if applyPreservedImageMetadata(to: &prepared[index], index: &imageMetaBySrc) {
                 let block = prepared[index]
-                DebugLog.log(.data, "[replaceBlocks] Image block src=\(block.imageSrc ?? "nil") width=\(block.imageWidth ?? -1)")
+                DebugLog.log(.data, "[replaceBlocks] Image block src=\(DebugLog.fileName(block.imageSrc ?? "")) width=\(block.imageWidth ?? -1)")
             }
         }
 
