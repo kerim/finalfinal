@@ -119,7 +119,7 @@ final class QuitFlushDuplicateInsertTests: XCTestCase {
     /// directly avoids the risk of typing a literal `[^1]` interacting with Milkdown's
     /// own footnote plugin, without weakening the test.
     @MainActor
-    func testQuitFlush_forcedNotesRebuildPoll_doesNotDuplicateParagraph() async throws {
+    func testQuitFlush_pendingNotesRebuildIsDeferred_doesNotDuplicateParagraph() async throws {
         let stack = try await makeContentViewStack()
         let (helper, db, pid, view) = (stack.helper, stack.db, stack.pid, stack.view)
         guard let window = hostWindow else { throw XCTSkip("no host window") }

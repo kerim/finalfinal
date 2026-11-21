@@ -50,10 +50,11 @@ struct ExportFlushTests {
         let projectId = try DocumentManager.shared.openProject(at: fixtureURL)
 
         // Fake flush: writes a footnote reference and its Notes definition directly
-        // into the DB, standing in for the real
-        // `blockSyncService.pollBlockChangesNow()` hook (which pulls fresh content
-        // from the live WebView). If `exportBlocks()`/`loadContentForExport()` read
-        // blocks before awaiting this closure, the assertions below would fail.
+        // into the DB, standing in for the real `flushBeforeExport` hook (ContentView
+        // wires it to `EditorViewState.flushLiveContentToDatabase`, which fetches the
+        // live content from the WebView and writes it to the DB). If
+        // `exportBlocks()`/`loadContentForExport()` read blocks before awaiting this
+        // closure, the assertions below would fail.
         DocumentManager.shared.flushBeforeExport = {
             guard let db = DocumentManager.shared.projectDatabase else { return }
             do {
@@ -182,8 +183,8 @@ struct ExportFlushTests {
         // live WebView fetch, returning the post-move markdown (image now after the
         // second paragraph) that a real fetchContentFromWebView() would have returned
         // after the drag. This makes the test a genuine regression guard: if
-        // flushLiveContentToDatabase were reverted to the old poll-only behavior, this
-        // test would fail.
+        // flushLiveContentToDatabase were reverted to relying on the editor's incremental
+        // block reports alone (no full re-parse), this test would fail.
         DocumentManager.shared.flushBeforeExport = {
             await editorState.flushLiveContentToDatabase {
                 "# Title\n\nPara A.\n\nPara B.\n\n![alt](media/img.png)"

@@ -91,7 +91,7 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
     /// (had one been spawned), which the bounded loop below waits out -- same
     /// pattern as QuitFlushDuplicateInsertTests.swift's own test 3.
     @MainActor
-    func testCloseFlush_forcedNotesRebuildPoll_doesNotDuplicateParagraph() async throws {
+    func testCloseFlush_pendingNotesRebuildIsDeferred_doesNotDuplicateParagraph() async throws {
         let stack = try await makeContentViewStack()
         let (helper, db, pid, view) = (stack.helper, stack.db, stack.pid, stack.view)
         guard let window = hostWindow else { throw XCTSkip("no host window") }

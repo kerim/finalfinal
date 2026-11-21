@@ -76,16 +76,16 @@
 //  not proof the fix is wrong). `flushContentToDatabase()`'s own doc comment
 //  confirms this split explicitly: "block-sync-plugin.ts's incremental
 //  `detectChanges()` ... This does a full re-parse via `flushContentToDatabase()`
-//  INSTEAD". The fix's actual consumer is `BlockSyncService`'s own 2-second
-//  polling `Timer` (`pollBlockChangesNow()`/`pollInterval` in
-//  final final/Services/BlockSyncService.swift), which calls the JS bridge's
-//  `getBlockChanges()` -- the function whose underlying `nodeToMarkdownFragment()`
-//  this fix actually changes. So this version does NOT toggle Source Mode at
-//  all: after the unrelated edit, it just waits (matching
+//  INSTEAD". The fix's actual consumer is the editor's own block report: the
+//  page's report-outbox.ts takes block-sync-plugin.ts's pending changes (whose
+//  markdown fragments `nodeToMarkdownFragment()` builds -- the function this fix
+//  actually changes) and posts them as numbered reports, which Swift's
+//  `ReportApplier` applies to the database. So this version does NOT toggle Source
+//  Mode at all: after the unrelated edit, it just waits (matching
 //  E2EAsyncImageCorruptionTests.swift's `testMidParagraphImageSurvivesLiveEditRoundtrip()`,
 //  which verifies this exact same block-sync-plugin.ts incremental-sync code
-//  path and uses the identical "edit, then Thread.sleep for the JS debounce +
-//  Swift poll, then read the DB" pattern with no Source Mode toggle either).
+//  path and uses the identical "edit, then Thread.sleep for the JS debounce and
+//  the report, then read the DB" pattern with no Source Mode toggle either).
 //
 //  Verification mechanism: DB read (fast, precise, proves exact markdown
 //  bytes) AND relaunch-and-render (proves the full persist -> reparse ->
@@ -178,7 +178,8 @@ final class NestedListE2ETests: XCTestCase {
         let baselineFragments = try Self.queryBlockMarkdownFragments(fixturePath: TestFixtureHelper.fixturePath, blockType: "ordered_list")
         XCTAssertEqual(
             baselineFragments.count, 1,
-            "BUG (test setup, not product): seeded content should parse into exactly one ordered_list block on load. Got: \(baselineFragments). All blocks: \(baselineAllBlocks)"
+            "BUG (test setup, not product): seeded content should parse into exactly one ordered_list block on load. " +
+            "Got: \(baselineFragments). All blocks: \(baselineAllBlocks)"
         )
 
         let baselineAttachment = XCTAttachment(screenshot: app.screenshot())
@@ -209,8 +210,8 @@ final class NestedListE2ETests: XCTestCase {
 
         // NO Source Mode toggle here -- see file header "Trigger mechanism"
         // section for why that would exercise the wrong code path. Instead,
-        // let the JS-side ~100ms debounce (block-sync-plugin.ts) and Swift's
-        // 2s poll (BlockSyncService.pollInterval) both land, with margin --
+        // let the JS-side ~100ms debounce (block-sync-plugin.ts) and the page's
+        // report (at most one per 250ms, report-outbox.ts) both land, with margin --
         // identical wait to E2EAsyncImageCorruptionTests.swift's
         // testMidParagraphImageSurvivesLiveEditRoundtrip(), which exercises
         // this same incremental-sync code path.
@@ -226,7 +227,8 @@ final class NestedListE2ETests: XCTestCase {
 
         XCTAssertEqual(
             fragments.count, 1,
-            "Expected exactly one ordered_list block (the nested sub-list must stay embedded in the SAME block, not become its own row). Got: \(fragments). All blocks: \(allBlocks)"
+            "Expected exactly one ordered_list block (the nested sub-list must stay embedded in the SAME block, not become its own row). " +
+            "Got: \(fragments). All blocks: \(allBlocks)"
         )
         guard let fragment = fragments.first else { return }
         let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -240,11 +242,13 @@ final class NestedListE2ETests: XCTestCase {
         // unindented continuation lines of item 3.
         XCTAssertTrue(
             trimmed.contains("\n   1. Nested first"),
-            "BUG: nested list should render as an indented '1. Nested first' line (3-space indent matching item 3's '3. ' marker width). Got: \(trimmed). All blocks: \(allBlocks)"
+            "BUG: nested list should render as an indented '1. Nested first' line (3-space indent matching item 3's '3. ' marker width). " +
+            "Got: \(trimmed). All blocks: \(allBlocks)"
         )
         XCTAssertTrue(
             trimmed.contains("\n   2. Nested second"),
-            "BUG: nested list's second item should render as an indented '2. Nested second' line, continuing the nested list's own numbering. Got: \(trimmed). All blocks: \(allBlocks)"
+            "BUG: nested list's second item should render as an indented '2. Nested second' line, continuing the nested list's own numbering. " +
+            "Got: \(trimmed). All blocks: \(allBlocks)"
         )
 
         // Go one step further than the DB read: terminate and relaunch
@@ -290,7 +294,8 @@ final class NestedListE2ETests: XCTestCase {
         let baselineFragments = try Self.queryBlockMarkdownFragments(fixturePath: TestFixtureHelper.fixturePath, blockType: "ordered_list")
         XCTAssertEqual(
             baselineFragments.count, 1,
-            "BUG (test setup, not product): seeded content should parse into exactly one ordered_list block on load. Got: \(baselineFragments). All blocks: \(baselineAllBlocks)"
+            "BUG (test setup, not product): seeded content should parse into exactly one ordered_list block on load. " +
+            "Got: \(baselineFragments). All blocks: \(baselineAllBlocks)"
         )
 
         let baselineAttachment = XCTAttachment(screenshot: app.screenshot())
@@ -313,7 +318,7 @@ final class NestedListE2ETests: XCTestCase {
         add(postEditAttachment)
 
         // NO Source Mode toggle -- see file header. Wait for the JS debounce
-        // + Swift poll cycle instead, same as case 1.
+        // + the page's report instead, same as case 1.
         Thread.sleep(forTimeInterval: 4.0)
 
         let allBlocks = try Self.queryAllBlocks(fixturePath: TestFixtureHelper.fixturePath)
@@ -326,7 +331,8 @@ final class NestedListE2ETests: XCTestCase {
 
         XCTAssertEqual(
             fragments.count, 1,
-            "Expected exactly one ordered_list block (all three nesting levels must stay embedded in the SAME block). Got: \(fragments). All blocks: \(allBlocks)"
+            "Expected exactly one ordered_list block (all three nesting levels must stay embedded in the SAME block). " +
+            "Got: \(fragments). All blocks: \(allBlocks)"
         )
         guard let fragment = fragments.first else { return }
         let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,11 +355,13 @@ final class NestedListE2ETests: XCTestCase {
         // depth-dependent case a naive one-level-only fix could still miss.
         XCTAssertTrue(
             trimmed.contains("\n      1. Deep first"),
-            "BUG: depth-3 nested list's first item should be indented 6 spaces (cumulative indentation across two nesting levels). Got: \(trimmed). All blocks: \(allBlocks)"
+            "BUG: depth-3 nested list's first item should be indented 6 spaces (cumulative indentation across two nesting levels). " +
+            "Got: \(trimmed). All blocks: \(allBlocks)"
         )
         XCTAssertTrue(
             trimmed.contains("\n      2. Deep second"),
-            "BUG: depth-3 nested list's second item should be indented 6 spaces, continuing its own numbering. Got: \(trimmed). All blocks: \(allBlocks)"
+            "BUG: depth-3 nested list's second item should be indented 6 spaces, continuing its own numbering. " +
+            "Got: \(trimmed). All blocks: \(allBlocks)"
         )
 
         // Relaunch against the same mutated fixture and confirm the full

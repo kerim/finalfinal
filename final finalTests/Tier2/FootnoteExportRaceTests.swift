@@ -9,9 +9,12 @@
 //  insertion path (typing "/footnote" as a real ProseMirror transaction, then a
 //  real Enter keydown that slash-commands.ts's document-level keydown listener
 //  turns into insertFootnoteWithDelete()), then immediately -- no artificial
-//  delay -- calls the REAL DocumentManager.shared.loadContentForExport(), wired
-//  to the REAL BlockSyncService.pollBlockChangesNow() exactly as ContentView.swift
-//  wires flushBeforeExport in production.
+//  delay -- calls the REAL DocumentManager.shared.loadContentForExport(), whose
+//  `flushBeforeExport` hook is wired here to the REAL
+//  BlockSyncService.flushForDatabaseRebuild() (the page posts every report it
+//  holds and the writer decides them). ContentView's own hook is
+//  `EditorViewState.flushLiveContentToDatabase` (it fetches the live document and
+//  writes it with a full re-parse); this test wires the report flush instead.
 //
 //  Two checkpoints distinguish "editor has the right content but export reads it
 //  stale" (the reported bug) from "the test's own slash-command simulation didn't
@@ -107,8 +110,9 @@ final class FootnoteExportRaceTests: XCTestCase {
         // Wire DocumentManager.shared to the SAME ProjectDatabase instance the
         // editor's BlockSyncService writes to (single shared instance, matching
         // production's single-instance architecture -- not two separate DB
-        // connections to the same file), and wire flushBeforeExport to the SAME
-        // BlockSyncService driving this editor, exactly as ContentView.swift does.
+        // connections to the same file), and wire flushBeforeExport to the report
+        // flush of the SAME BlockSyncService driving this editor (ContentView's own
+        // hook differs; see the file header).
         DocumentManager.shared.projectDatabase = db
         DocumentManager.shared.projectId = pid
         DocumentManager.shared.flushBeforeExport = { [weak sync] in
@@ -145,8 +149,8 @@ final class FootnoteExportRaceTests: XCTestCase {
         // delete-raw-text-then-insert-atom sequence as two separate real
         // ProseMirror transactions, which is what matters for the hypothesis
         // under test: does block-sync-plugin.ts's OWN internal 100ms debounce
-        // (independent of Swift's `force` flag) let a stale intermediate
-        // "/footnote" text update win a race against the Swift-side forced flush?
+        // (independent of what Swift asks for) let a stale intermediate
+        // "/footnote" text update win a race against the Swift-side flush?
 
         // Brief pause modeling human reaction time between typing "/footnote" and
         // confirming it -- NOT a pause before export (export stays immediate, per

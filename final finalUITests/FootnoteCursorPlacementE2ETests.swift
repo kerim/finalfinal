@@ -7,7 +7,7 @@
 //  (Stages A-E) was proven at the unit/vitest level, plus one throwaway diagnostic
 //  scratch run (Stage D, restored per e2e-verify convention). This file is the piece
 //  that proves the fix in the ACTUAL RUNNING APP, permanently: it exercises the real
-//  `BlockSyncService` polling timer, real window/focus behavior, and the real
+//  editor block reports (`report-outbox.ts` on the page, `ReportApplier` in Swift), real window/focus behavior, and the real
 //  Swift<->JS bridge -- none of which a unit test or a web-layer vitest can reach.
 //
 //  T10 -- the position-assertion mechanism (never search-and-guess, always
@@ -21,8 +21,8 @@
 //  fields can never silently drift apart. Timing discipline: never a sleep for the
 //  3.0s debounce -- footnote insertion goes through `handleImmediateInsertion`, which
 //  cancels the outstanding debounce and bumps `syncGeneration` by construction, and
-//  `handleFootnoteInsertedImmediate` force-flushes via
-//  `blockSyncService.pollBlockChangesNow()` before its own DB read. This XCUITest tier
+//  `handleFootnoteInsertedImmediate` flushes the page's reports via
+//  `blockSyncService.flushForDatabaseRebuild()` before its own DB read. This XCUITest tier
 //  has no direct handle on `editorState.contentState`, so it waits on an
 //  `XCTNSPredicateExpectation` (`waitForValueNot`, from `UITestHelpers.swift`) over an
 //  observable UI proxy instead: the status-bar word count only changes once that whole

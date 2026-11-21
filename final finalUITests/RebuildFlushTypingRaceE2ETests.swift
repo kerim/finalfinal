@@ -31,8 +31,9 @@
 //
 //  Scenario: seed a two-paragraph document (Alpha, Beta). Insert a mock citation at the end of
 //  Alpha -- the real trigger chain: citekey detected -> debounced (~1s) ->
-//  handleBibliographySectionChanged -> pollBlockChangesNowForDatabaseRebuild (forced flush) ->
-//  fetchBlocksWithIds() -> [held open ~2.5s by the test-only delay] -> setContentWithBlockIds()
+//  handleBibliographySectionChanged -> blockSyncService.flushForDatabaseRebuild() (the page's
+//  reports posted and decided) -> fetchBlocksWithIds() -> [held open ~2.5s by the test-only delay]
+//  -> setContentWithBlockIds()
 //  (the push that overwrites the editor). While that rebuild is in flight, type into Beta in
 //  small paced chunks spanning the whole window, then confirm Beta's own words survive both in
 //  the database and on screen.
@@ -147,9 +148,9 @@ final class RebuildFlushTypingRaceE2ETests: XCTestCase {
         betaParagraph.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).click()
 
         // Type across the race window in ~10 chunks, 0.5s apart -- deliberately spans the
-        // bibliography debounce (~1s), the rebuild's forced pollBlockChangesNowForDatabaseRebuild
-        // flush, and the 2.5s FF_UI_TESTING_REBUILD_PUSH_DELAY_MS-held-open push, so some chunks
-        // land in the exact window between the forced flush's DB snapshot and the delayed push
+        // bibliography debounce (~1s), the rebuild's flushForDatabaseRebuild flush, and the 2.5s
+        // FF_UI_TESTING_REBUILD_PUSH_DELAY_MS-held-open push, so some chunks land in the exact
+        // window between the rebuild's DB read (taken after that flush) and the delayed push
         // that overwrites the editor with it. Fixed pacing, not a poll -- there is nothing
         // observable to wait ON between chunks, only a cadence to hold -- so this uses
         // RunLoop-based waiting (not Thread.sleep) to keep the run loop pumping AX/XCUITest event

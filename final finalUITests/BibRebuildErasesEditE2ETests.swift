@@ -9,10 +9,12 @@
 //  t-7c1d3fd8 (Finding #1, Calm_Bibliography, docs/architecture/tla/README.md): disposable e2e
 //  proof that a citation typed into an existing paragraph survives a bibliography rebuild,
 //  through the REAL handler wiring (ContentView.handleBibliographySectionChanged ->
-//  BlockSyncService.beginDatabaseRebuild() / pollBlockChangesNowForDatabaseRebuild()) -- not
-//  just the service-level unit tests (BlockSyncPollWatchdogTests+RebuildKeepsBatch.swift) that
-//  call those two methods directly. See
-//  final final/Services/BlockSyncService+DatabaseRebuild.swift for the fix itself.
+//  BlockSyncService.flushForDatabaseRebuild() -> fetchBlocksWithIds() ->
+//  setContentWithBlockIds(preserveUserBlocks: true)) -- not just service-level unit tests that
+//  call the service directly. (The fix this test was written for lived in
+//  BlockSyncService+DatabaseRebuild.swift and its unit tests; Phase 5 (jobs B3 and B4) removed
+//  both with the 2-second poll. The rebuild's flush is now `flushForDatabaseRebuild()`, in
+//  final final/Services/BlockSyncService+Reports.swift.)
 //
 //  Real Zotero is unavailable in the vmtest VM guest -- established pattern (see
 //  ProjectSwitchBibliographyE2ETests.swift's own doc comment, and UnifiedUndoE2ETests.swift's

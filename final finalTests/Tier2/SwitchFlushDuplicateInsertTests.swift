@@ -8,9 +8,10 @@
 //
 //  The setup: a typed paragraph is a pending, unconfirmed block-sync insert, and a Notes rebuild
 //  (`ContentView.handleNotesSectionChanged()`) is RUNNING when the user opens another project. That rebuild's first
-//  step is `pollBlockChangesNowForDatabaseRebuild()`, a FORCED poll that applies the pending insert. If the
-//  switch's own save then ran first, or if the rebuild's poll ran again after the whole-document save, the
-//  paragraph would be written twice (two rows).
+//  step is `blockSyncService.flushForDatabaseRebuild()`, which makes the page post every report it still holds and
+//  waits until the writer has decided them (`flushAndAck`), so it applies the pending insert. If the switch's own
+//  save then ran first, or if the rebuild's flush let the insert be applied again after the whole-document save,
+//  the paragraph would be written twice (two rows).
 //
 //  What this test PINS (item 33 asks every such test to name its mechanism, and the DEBUG line at the end of the
 //  test says so): the END STATE. FB, the queued whole-document write, replaces the block table with the editor's
@@ -21,10 +22,11 @@
 //
 //  What this test does NOT prove: that step 3 awaits a running rebuild BEFORE F. That order is proven by
 //  `LifecycleFlushGuardTests.runningRebuild_isAwaited_andLandsBeforeF` (Tier2), which records the rebuild's push and
-//  F's first poll in one log and compares their positions. This test would not necessarily fail with step 3's wait
-//  removed, because FB plus the epoch stamp already prevent the duplicate row on their own. The plan's other
-//  candidate, a "post-poll abort check" (abandon the switch if a rebuild's poll lands during it), is deliberately NOT
-//  built (round C4: it conflicts with awaiting the rebuild to completion), so it is not what protects the database.
+//  F's first page flush (`flushAndAck`; that harness's log calls it "poll") in one log and compares their positions.
+//  This test would not necessarily fail with step 3's wait removed, because FB plus the epoch stamp already prevent
+//  the duplicate row on their own. The plan's other candidate, a "post-poll abort check" (the plan's name for
+//  abandoning the switch if a rebuild's flush lands during it), is deliberately NOT built (round C4: it conflicts
+//  with awaiting the rebuild to completion), so it is not what protects the database.
 //
 //  Uses XCTest (not Swift Testing) because WKWebView requires a run loop -- same reasoning as
 //  QuitFlushDuplicateInsertTests.swift / CloseFlushDuplicateInsertTests.swift, whose harness this copies.
@@ -36,7 +38,7 @@ import WebKit
 
 final class SwitchFlushDuplicateInsertTests: XCTestCase {
 
-    /// Distinctive marker text: any row containing it came from the fresh write or a poll re-applying the insert.
+    /// Distinctive marker text: any row containing it came from the fresh write or the paragraph's report being applied again.
     private static let marker = "gnu pangolin ibex"
 
     private static let doc = """
@@ -82,7 +84,7 @@ final class SwitchFlushDuplicateInsertTests: XCTestCase {
         XCTAssertTrue(observed.contentMatches, "the typed marker never reached the editor; content=\(observed.content)")
         guard observed.isReady else { return }
 
-        // A Notes rebuild is RUNNING when the switch begins: the handler spawns its Task, which first forces a poll.
+        // A Notes rebuild is RUNNING when the switch begins: the handler spawns its Task, which first calls `flushForDatabaseRebuild()`.
         view.handleNotesSectionChanged()
         let rebuildsRunningAtArm = view.editorState.runningRebuildTasks.count
         XCTAssertEqual(
@@ -250,7 +252,7 @@ extension SwitchFlushDuplicateInsertTests {
 
         let view = ContentView()
         // Mirrors ContentView+ProjectLifecycle.swift's private configureSyncServices(): the same BlockSyncService
-        // instance backs the sequence's drain/poll/fetch and the rebuild handler's forced poll.
+        // instance backs the sequence's report flush and content fetch and the rebuild handler's `flushForDatabaseRebuild()`.
         view.blockSyncService.configure(database: db, projectId: pid, webView: helper.webView)
         view.editorState.blockSyncService = view.blockSyncService
         view.blockSyncService.editorState = view.editorState
