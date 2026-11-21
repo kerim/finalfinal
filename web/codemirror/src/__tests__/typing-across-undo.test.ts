@@ -1470,7 +1470,7 @@ describe('R11 the Markdown quick routes: Delete undo and redo with typing in the
     expect(occurrences(docText(), 'more')).toBe(1);
     expect(
       result.preRaw,
-      'preRaw is the live text with the typing: Swift saves it as the batch up to the press'
+      'preRaw is the live text with the typing (Swift saves it before the click only when prepareStructuralClick returns .started)'
     ).toContain('keep');
     expect(result.postRaw).toBe(docText());
     expect(deleted, 'PREMISE: the redo removed the same chapter the click did').not.toContain('Chapter 3');
