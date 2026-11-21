@@ -296,12 +296,12 @@ final class UnifiedUndoE2ETests: XCTestCase {
 
     // MARK: - Test 5: the H1 laundering probe
 
-    /// Structural undo -> wait 3+ idle poll cycles (`BlockSyncService.pollInterval` = 2.0s --
-    /// docs/architecture/unified-undo.md's "Checkpoints" section) -> assert at the DB level that
+    /// Structural undo -> wait an idle stretch (long enough for the page's reports to be posted
+    /// and written several times over) -> assert at the DB level that
     /// zero spurious inserts happened. This is the exact hazard the design's central
     /// "laundering" rule exists to prevent (architecture doc's "The problem this solves"): if
-    /// the block-sync poll ever mistook a structural undo's restored content for a fresh user
-    /// edit, it would write that back as a real, spurious insert/duplicate row.
+    /// the page ever reported a structural undo's restored content as a fresh user
+    /// edit, the writer would write that back as a real, spurious insert/duplicate row.
     func testStructuralUndoDoesNotLaunderSpuriousInserts() throws {
         launchAndWaitForEditor()
 
@@ -320,12 +320,13 @@ final class UnifiedUndoE2ETests: XCTestCase {
         let afterUndo = waitUntil(probe: { querySectionCount() }, predicate: { $0 == 2 })
         XCTAssertEqual(afterUndo, 2, "Undo should have actually restored the deleted section before the idle-wait probe below is meaningful")
 
-        // 3+ idle poll cycles at 2.0s each -- generous margin over the raw 6s minimum.
+        // Idle for 7s: the page posts at most one report per 250ms (and re-sends an unacknowledged
+        // one after 2s), so a report of the restored content would have been written by now.
         Thread.sleep(forTimeInterval: 7.0)
 
         XCTAssertEqual(
             querySectionCount(), baselineCount,
-            "Section count changed after 3+ idle block-sync poll cycles following a structural " +
+            "Section count changed after the idle wait following a structural " +
             "undo -- a spurious insert would show up here as extra rows (the H1 laundering hazard)"
         )
         XCTAssertEqual(
@@ -337,7 +338,7 @@ final class UnifiedUndoE2ETests: XCTestCase {
         // unchanged section -- block count must also be unchanged.
         XCTAssertEqual(
             queryBlockCount(), baselineBlockCount,
-            "Block count changed after 3+ idle block-sync poll cycles following a structural " +
+            "Block count changed after the idle wait following a structural " +
             "undo -- a laundered duplicate block wouldn't move section count or titles at all"
         )
     }

@@ -146,7 +146,7 @@ final class LifecycleFlushHarness {
                 self.noteFetch()
                 return self.fetchAnswer
             }
-            self.note("poll")
+            self.note("flush")
             return try await self.js.evaluate(script)
         }
         sync.testWriterEventHandler = { [writerEvents] event in writerEvents.append(event) }

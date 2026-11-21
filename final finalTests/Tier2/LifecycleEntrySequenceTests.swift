@@ -75,7 +75,7 @@ extension LifecycleEntryStatic {
             #expect(inside.texts.contains("fresh Y paragraph."), "FB must have landed before perform ran; got \(inside.texts)")
             #expect(inside.barrierRecorded, "the barrier is held while perform runs (N9: recorded in lifecycleBarrier)")
             #expect(inside.writerBarrier != nil, "and open on the writer")
-            let poll = try #require(rig.log.firstIndex(of: "poll"))
+            let poll = try #require(rig.log.firstIndex(of: "flush"))
             let fetch = try #require(rig.log.firstIndex(of: "fetch"))
             let perform = try #require(rig.log.firstIndex(of: "perform"))
             let tail = try #require(rig.log.firstIndex(of: "tail:close"))

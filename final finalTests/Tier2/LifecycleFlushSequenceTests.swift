@@ -53,7 +53,7 @@ struct LifecycleFlushSequenceTests {
         #expect(!texts.contains("one two three."), "the stale paragraph must be gone; got \(texts)")
         // F ran before the fetch: its `flushReports` call precedes the read.
         let firstFetch = try #require(rig.log.firstIndex(of: "fetch"))
-        let firstPoll = try #require(rig.log.firstIndex(of: "poll"))
+        let firstPoll = try #require(rig.log.firstIndex(of: "flush"))
         #expect(firstPoll < firstFetch)
     }
 
@@ -86,7 +86,7 @@ struct LifecycleFlushSequenceTests {
     // MARK: - U8
 
     @Test("""
-        U8: the WebView the sequence captured after the guard is what it fetches from and polls, even though the \
+        U8: the WebView the sequence captured after the guard is what it fetches from and flushes, even though the \
         service's own view reference is nil and the harness released the captured one right after handing it over
         """)
     func capturedWebView_survivesEveryOtherReferenceBeingReleased() async throws {
@@ -107,7 +107,7 @@ struct LifecycleFlushSequenceTests {
         #expect(result.fetchedContent == Self.fresh,
                 "the fetch must have asked the CAPTURED view (the service's own is nil, so its default path returns nil)")
         #expect(!result.usedFallback)
-        #expect(rig.log.contains("poll"), "F must have polled the captured view; log: \(rig.log)")
+        #expect(rig.log.contains("flush"), "F must have flushed the captured view; log: \(rig.log)")
         #expect(result.fbOutcome == .applied)
     }
 
@@ -123,7 +123,7 @@ struct LifecycleFlushSequenceTests {
         let paragraphIds = before.filter { $0.blockType == .paragraph }.map(\.id)
         #expect(paragraphIds.count == 2, "precondition: the seed has two paragraphs")
         #expect(!rig.editorState.content.isEmpty, "precondition: the stale content on hand is NON-empty")
-        // The forced poll carries the user's deletion of both paragraphs (2 of 4 blocks: not a 100% delete).
+        // F's page flush (`flushAndAck`) carries the user's deletion of both paragraphs (2 of 4 blocks: not a 100% delete).
         rig.js.answer("flushPendingBlockChanges", true)
         rig.js.reportOnFlush(BlockChanges(deletes: paragraphIds), to: rig.sync)
         rig.fetchAnswer = ""

@@ -249,12 +249,13 @@ final class EditorSmokeTests: XCTestCase {
         let marker = "persistence-smoke-\(UUID().uuidString.prefix(8))"
         app.typeTextVerifyingLanded(marker)
 
-        // The save this test is actually about is asynchronous: BlockSyncService polls the
-        // WebView every 2s and only then writes the block rows to disk. typeTextVerifyingLanded
+        // The save this test is actually about is asynchronous: the page posts each settled batch
+        // of block changes as a numbered report (at most one per 250 ms) and only when Swift's
+        // writer has taken it in are the block rows written to disk. typeTextVerifyingLanded
         // above only proves the marker reached the DOM, not that it reached disk -- and the
         // accessibility scan that helper uses to prove DOM landing keeps the app's main thread
-        // (the same thread the poll Timer and its evaluateJavaScript round-trip need) busy long
-        // enough that terminate() below could fire before the poll ever runs. Wait for the bytes
+        // (the same thread that receives the page's report) busy long
+        // enough that terminate() below could fire before the report is taken in. Wait for the bytes
         // on disk directly, so a failure here (a real save bug) is never conflated with a failure
         // in the relaunch assertion below (a reload bug).
         let persistDeadline = Date(timeIntervalSinceNow: 20)
@@ -275,7 +276,7 @@ final class EditorSmokeTests: XCTestCase {
         } while Date() < persistDeadline
         XCTAssertTrue(
             landedInDatabase,
-            "Typed text should reach the block table within 20s of typing (BlockSyncService's 2s poll)"
+            "Typed text should reach the block table within 20s of typing (the page's report and the writer's save)"
         )
 
         // The actual proof: terminate for real and relaunch against the same
