@@ -498,7 +498,7 @@ extension MarkdownBlockDiffTests {
         // Control: nothing typed since the load is an empty diff, and every parsed block lines up with its row.
         let untouched = MarkdownBlockDiff.diff(rows: rows, new: parse(loaded))
         #expect(untouched.isEmpty && untouched.filtered.total == 0)
-        #expect(MarkdownBlockDiff.align(parsed: parse(loaded), rows: rows) == rows.map { Optional($0.id) })
+        #expect(untouched.entries.map(\.id) == rows.map { Optional($0.id) })
 
         // Typed: edit "Para one.", delete "Para three.", append a closing paragraph after the end marker.
         var parts = loaded.components(separatedBy: "\n\n")
@@ -551,19 +551,20 @@ extension MarkdownBlockDiffTests {
         let assembled = BlockParser.assembleMarkdownForEditor(from: rows)
         let parsed = parse(assembled)
         #expect(parsed.count == rows.count, "\(doc.id): the reassembled text parses to the same number of blocks (\(doc.counts.summary))")
-        let ids = MarkdownBlockDiff.align(parsed: parsed, rows: rows)
+        let result = MarkdownBlockDiff.diff(rows: rows, new: parsed)
+        let ids = result.entries.map(\.id)
+        #expect(ids.count == parsed.count, "\(doc.id): the diff has one entry per parsed block")
         #expect(ids.allSatisfy { $0 != nil }, "\(doc.id): every parsed block has an aligned id")
         #expect(ids.compactMap { $0 } == rows.map(\.id), "\(doc.id): and it is its own row's id")
-        let result = MarkdownBlockDiff.diff(rows: rows, new: parsed)
         #expect(result.isEmpty && result.filtered.total == 0 && result.unaddressable == 0, "\(doc.id): reloading without typing is an empty diff")
     }
 
-    @Test("(u) round trip: assemble(rows) -> parse -> align gives an id for every block of the generated article")
+    @Test("(u) round trip: assemble(rows) -> parse -> diff keeps every block of the generated article on its own row's id")
     func roundTripArticle() {
         expectRoundTripAligns(Fixtures.article)
     }
 
-    @Test("(u) round trip: the same for the generated six-chapter book")
+    @Test("(u) round trip: the same for the generated six-chapter book, every block stays on its own row's id")
     func roundTripBook() {
         expectRoundTripAligns(Fixtures.book6)
     }
@@ -576,8 +577,9 @@ extension MarkdownBlockDiffTests {
         let parsed = parse(assembled)
         #expect(parsed.count == rows.count, "the marker is not a block, in the rows or in the parse")
         #expect(parsed.filter(\.endsBibliographyRun).count == 1)
-        #expect(MarkdownBlockDiff.align(parsed: parsed, rows: rows).allSatisfy { $0 != nil })
-        #expect(MarkdownBlockDiff.diff(rows: rows, new: parsed).isEmpty)
+        let result = MarkdownBlockDiff.diff(rows: rows, new: parsed)
+        #expect(result.isEmpty)
+        #expect(result.entries.map(\.id) == rows.map { Optional($0.id) })
     }
 
     // MARK: - (v) book length, (w) shared assembly order and the key, (x) temp ids
