@@ -6,10 +6,10 @@
 //  Finding #8 (Calm_InsertThenQuit, docs/architecture/tla/DocSyncCurrent.tla): a debounced
 //  footnote (Notes) update that fires during a close writes to the database and posts
 //  `.notesSectionChanged`, which `ContentView.handleNotesSectionChanged()` handles by spawning
-//  its own untracked `Task` that calls `blockSyncService.pollBlockChangesNowForDatabaseRebuild()`
-//  -- a forced poll that bypasses the drain the close already performed and re-applies the
-//  still-pending, unconfirmed marker-paragraph insert a SECOND time on top of the row the
-//  close's own whole-document write already wrote moments earlier.
+//  its own rebuild `Task` (registered in `runningRebuildTasks`): `blockSyncService.flushForDatabaseRebuild()`
+//  (the page posts every report it still holds and the writer decides them), then the blocks are read back
+//  from the database and pushed into the editor. Unsuppressed, that rebuild would run beside the close's own
+//  whole-document write, and the typed marker paragraph must still reach the database exactly once.
 //
 //  The armed lifecycle token (`EditorViewState.activeLifecycle`) closes this gap by
 //  making both `handleBibliographySectionChanged()` and `handleNotesSectionChanged()`
@@ -22,7 +22,7 @@
 //  `ContentView.performProjectClose(fetchContent:)`, is the unkeyed Getting Started path only now. As in the
 //  quit sibling (`QuitFlushDuplicateInsertTests` test 3, round C6), the rebuild notification arrives with the
 //  token armed and the test asserts the handler DEFERRED it (pending flag set, no rebuild Task, no forced
-//  poll) before the sequence runs; the sequence suspends the pending footnote debounce at arm, so the
+//  rebuild) before the sequence runs; the sequence suspends the pending footnote debounce at arm, so the
 //  notification is posted by the test rather than by a forced debounce (which no longer exists on this path).
 //  The assertion is unchanged: the footnote-triggering paragraph is written exactly once.
 //  (This file does not go through `LifecycleEntry.run` itself: XCTest cases are not serialized against the
@@ -56,8 +56,8 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
 
     /// Distinctive marker text for the reproducing paragraph — never appears
     /// anywhere else in the fixture, so any row containing it must have come from
-    /// either the close-time flush's fresh parse or a later poll cycle re-applying
-    /// the same still-pending insert.
+    /// either the close-time flush's fresh parse or a later report or rebuild
+    /// applying the same insert again.
     private static let marker = "zebra quokka marmot"
 
     private static let doc = """
@@ -77,7 +77,7 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
         hostWindow = nil
     }
 
-    // MARK: - Reproduction + regression: forced Notes rebuild poll during close
+    // MARK: - Reproduction + regression: Notes rebuild during close
 
     /// Reproduction + regression test for the rebuild handlers' deferral under an armed
     /// lifecycle token (formerly a close-only suppression flag): typing a new,
@@ -85,11 +85,10 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
     /// debounced Notes update is still pending, must write that paragraph to the
     /// database exactly once — never twice.
     ///
-    /// NO GATE/HOOK NEEDED HERE (unlike a periodic-poll-drain race test): the forced
-    /// rebuild poll `handleNotesSectionChanged()` spawns bypasses the contentState/
-    /// generation guards unconditionally (`force: true`), so once that handler's
-    /// `Task` is spawned there is nothing left to synchronize against except its own
-    /// ordinary completion, which the bounded poll loop below waits out -- same
+    /// NO GATE/HOOK NEEDED HERE: the handler decides between running and deferring
+    /// synchronously, from the armed token, so nothing has to be held parked mid-flight.
+    /// The only thing left to wait for is a rebuild `Task`'s own ordinary completion
+    /// (had one been spawned), which the bounded loop below waits out -- same
     /// pattern as QuitFlushDuplicateInsertTests.swift's own test 3.
     @MainActor
     func testCloseFlush_forcedNotesRebuildPoll_doesNotDuplicateParagraph() async throws {
@@ -178,8 +177,8 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
 
         // The close path: the close token is armed FIRST (as `LifecycleEntry.run` does), and the rebuild
         // notification a Notes update finishing during the close would post arrives with the token armed --
-        // the handler must DEFER it (set its pending flag, spawn no Task, run no forced poll) instead of
-        // re-applying the still-pending insert on top of the row the sequence writes. Then the sequence
+        // the handler must DEFER it (set its pending flag, spawn no Task, run no rebuild) instead of
+        // rebuilding the editor beside the row the sequence writes. Then the sequence
         // runs: it drains and force-sends the editor, fetches fresh WebView content (includes the typed
         // marker) and writes it once through the ordered queue (1 row).
         guard let closeToken = SwitchFlushTestSupport.arm(view.editorState, kind: .close) else {
@@ -192,9 +191,9 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
         XCTAssertTrue(view.editorState.runningRebuildTasks.isEmpty, "a deferred handler starts no rebuild task")
         await SwitchFlushTestSupport.flush(view.editorState, token: closeToken, webView: helper.webView)
 
-        // Bounded poll (not a fixed sleep-and-hope): gives handleNotesSectionChanged()'s
-        // fire-and-forget Task time to actually run its forced
-        // pollBlockChangesNowForDatabaseRebuild() call and land (or not) a second row.
+        // Bounded wait loop (not a fixed sleep-and-hope): gives a rebuild Task that
+        // handleNotesSectionChanged() spawned anyway (it should not have) time to run its
+        // flushForDatabaseRebuild() and land (or not) a second row.
         var markerRows = try countRows(containing: Self.marker, db: db, pid: pid)
         let deadline = Date().addingTimeInterval(3)
         while markerRows == 1, Date() < deadline {
@@ -215,9 +214,8 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
         XCTAssertEqual(
             markerRows, 1,
             "Close must write the footnote-triggering paragraph exactly once; found \(markerRows) " +
-            "rows containing '\(Self.marker)' (2+ means handleNotesSectionChanged()'s forced " +
-            "rebuild poll re-inserted the still-pending edit although the armed close token should " +
-            "have deferred the handler before it ever started its Task)"
+            "rows containing '\(Self.marker)' (2+ means a rebuild inserted the paragraph again " +
+            "although the armed close token should have deferred the handler before it ever started its Task)"
         )
     }
 }
@@ -232,7 +230,7 @@ final class CloseFlushDuplicateInsertTests: XCTestCase {
 
 extension CloseFlushDuplicateInsertTests {
     /// Number of blocks whose markdown contains `marker` — 1 is correct (the close
-    /// flush's own fresh parse); 2+ means a poll cycle re-inserted it.
+    /// flush's own fresh parse); 2+ means the paragraph was inserted again after it.
     private func countRows(containing marker: String, db: ProjectDatabase, pid: String) throws -> Int {
         try db.read { database in
             try Int.fetchOne(database, sql: """
@@ -369,9 +367,9 @@ extension CloseFlushDuplicateInsertTests {
         let view = ContentView()
         // Mirrors ContentView+ProjectLifecycle.swift's private configureSyncServices():
         // the same BlockSyncService instance must back both the close sequence's
-        // drain/fetch calls and handleNotesSectionChanged()'s forced rebuild poll, so
-        // the forced poll sees the pending insert the sequence itself never
-        // consumed.
+        // flush/fetch calls and handleNotesSectionChanged()'s rebuild (its
+        // flushForDatabaseRebuild() and block read), so both act on the same page's reports
+        // and the same database.
         view.blockSyncService.configure(database: db, projectId: pid, webView: helper.webView)
         view.editorState.blockSyncService = view.blockSyncService
         view.blockSyncService.editorState = view.editorState

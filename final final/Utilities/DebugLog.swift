@@ -1,5 +1,11 @@
 import Foundation
 
+/// An error that can say, in words that quote nothing from the document, what kind of error it is: its case name, plus (for an error that
+/// wraps another) the wrapped error's `DebugLog.errorKind`. `DebugLog.errorKind(_:)` uses it in place of the error's domain and code.
+protocol LogKindDescribing: Error {
+    var logKind: String { get }
+}
+
 /// Lightweight category-based debug logging.
 /// - Call sites are simple one-liners: `DebugLog.log(.sync, "message")`
 /// - In release builds `log()` has no console output; it still forwards to `DiagnosticLogFile` when the user's
@@ -122,6 +128,35 @@ enum DebugLog {
         if developerDetail { return "\"\(label)\"" }
         let isNumeric = !label.isEmpty && label.count <= 6 && label.allSatisfy { $0.isASCII && $0.isNumber }
         return isNumeric ? label : "custom(len=\(label.count))"
+    }
+
+    /// The file extensions `fileName(_:)` keeps: the image formats a writer drops, pastes or picks. The same list, in the same words, as
+    /// `IMAGE_EXTENSIONS` in `web/shared/log-safe.ts` (`DiagnosticLogImageNameTests` reads that file and compares).
+    static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "heif", "tif", "tiff", "bmp", "avif"
+    ]
+
+    /// How an image's file name appears in a log line (t-82bd373f): `len=<n> ext=.png` when the name ends in an image extension (png, jpg,
+    /// jpeg, gif, webp, svg, heic, heif, tif, tiff, bmp, avif; lower-cased), `len=<n> ext=none` for any other ending, never the name and
+    /// never a path. The ending is not taken as written: a name such as `J.Smith` would put its last word in the log. It is the twin of
+    /// `describeFileName` in `web/shared/log-safe.ts` and answers the same words for the same name: the length counts UTF-16 code units
+    /// (JavaScript's `length`). That does not make the Swift lines match the web drop line: the Swift lines that use this log the stored
+    /// `media/<name>` path (renamed on import, lower-cased, `media/` prefixed), so their `len` cannot be matched to the drop line's `len`
+    /// for the same file. Pass the name or the path as it is: only the length of the whole text and a whitelisted extension come out of it.
+    static func fileName(_ name: String) -> String {
+        let units = Array(name.utf16)
+        let ending = units.lastIndex(of: 0x2E).map { String(decoding: units[($0 + 1)...], as: UTF16.self).lowercased() } ?? ""
+        return imageExtensions.contains(ending) ? "len=\(units.count) ext=.\(ending)" : "len=\(units.count) ext=none"
+    }
+
+    /// How an error appears in a log line when its own description may name a file or quote text (t-82bd373f): the error's domain and
+    /// code, never its `localizedDescription` (Cocoa file errors put the file's name in it: "“<name>” couldn't be copied ...") and never
+    /// `\(error)` (which prints the `userInfo`, with the path). An error that knows its own safe words (`LogKindDescribing`, such as
+    /// `ImageImportService.ImportError`) answers with them, which name the case and, for a wrapped error, its domain and code.
+    static func errorKind(_ error: Error) -> String {
+        if let described = error as? LogKindDescribing { return described.logKind }
+        let nsError = error as NSError
+        return "\(nsError.domain) code=\(nsError.code)"
     }
 
     /// How a failed page call (`evaluateJavaScript`, `callAsyncJavaScript`) appears in a log line (t-c151766b): the error's domain and
