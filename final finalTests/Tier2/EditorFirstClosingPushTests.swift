@@ -55,6 +55,7 @@ struct EditorFirstClosingPushTests {
     ) async throws -> Scenario {
         let rig = try EditorFirstRig(markdown: EditorFirstFootnoteLifecycleTests.markedBook6, lifecycleServices: true)
         rig.modelsViewPushOfContent = true
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in rig.editorText }
         let chapter = try #require(try rig.chapterHeadings().dropFirst(2).first)
         try rig.setReply(.init(removedLeaderIds: [chapter.id]))

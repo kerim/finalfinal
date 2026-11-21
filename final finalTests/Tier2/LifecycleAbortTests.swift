@@ -58,6 +58,7 @@ extension LifecycleEntryStatic {
         private static let fresh = "# Alpha\n\nfresh Y paragraph.\n\n# Beta\n\nfour five six.\n"
 
         private func prime(_ rig: LifecycleFlushHarness) {
+            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = Self.fresh
         }
 
@@ -144,6 +145,7 @@ extension LifecycleEntryStatic {
             """)
         func postUnchangedFBThrow_repushesNothing() async throws {
             let rig = try LifecycleFlushHarness()
+            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = LifecycleFlushHarness.seed         // identical to the stored document: FB is a no-op
             rig.recordPushes()
             let idsBefore = try rig.blocks().map(\.id)

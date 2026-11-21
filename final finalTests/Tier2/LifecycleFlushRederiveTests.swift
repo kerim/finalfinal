@@ -46,6 +46,7 @@ private final class RenumberPostRecorder: @unchecked Sendable {
 struct LifecycleFlushRederiveTests {
 
     private func prime(_ rig: LifecycleFlushHarness, fetch: String) {
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = fetch
     }
 

@@ -343,6 +343,7 @@ extension LifecycleEntryStatic {
         private func makeRig(editorMode: EditorMode = .wysiwyg, fetch: String?) throws -> LifecycleFlushHarness {
             let rig = try LifecycleFlushHarness(content: staleOldProjectContent)
             rig.editorState.editorMode = editorMode
+            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = fetch
             return rig
         }

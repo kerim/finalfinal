@@ -35,6 +35,7 @@ struct LifecycleFlushSequenceTests {
     @Test("U2(a): fresh content Y fetched over a stale editorState.content is what the database ends with (FB applied once)")
     func freshContentOverStaleContent_isWrittenThroughFB() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh                                  // the editor's live document
         #expect(rig.editorState.content == LifecycleFlushHarness.seed, "precondition: the content on hand is stale")
 
@@ -90,6 +91,7 @@ struct LifecycleFlushSequenceTests {
         """)
     func capturedWebView_survivesEveryOtherReferenceBeingReleased() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         // The service's own view reference is cleared by a DEBUG seam (no waiting for ARC); the host hands
         // out a DIFFERENT view, which the sequence alone keeps alive once the harness lets go of it.
@@ -122,6 +124,7 @@ struct LifecycleFlushSequenceTests {
         #expect(paragraphIds.count == 2, "precondition: the seed has two paragraphs")
         #expect(!rig.editorState.content.isEmpty, "precondition: the stale content on hand is NON-empty")
         // F's page flush (`flushAndAck`) carries the user's deletion of both paragraphs (2 of 4 blocks: not a 100% delete).
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.js.reportOnFlush(BlockChanges(deletes: paragraphIds), to: rig.sync)
         rig.fetchAnswer = ""
 
@@ -143,6 +146,7 @@ struct LifecycleFlushSequenceTests {
     @Test("A fetch that returns nothing (nil) falls back to editorState.content, and FB writes that")
     func nilFetch_fallsBackToContentOnHand() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = nil
         let onHand = "# Alpha\n\non-hand paragraph.\n\n# Beta\n\nfour five six.\n"
         rig.editorState.content = onHand
@@ -163,6 +167,7 @@ struct LifecycleFlushSequenceTests {
         """)
     func fbLosingItsRace_isNotALoss_andIsNeverCancelled() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         // An editor sequence reserved and never settled: FB is queued behind it and cannot start.
         let blocker = try #require(rig.sync.testWriterHandle).reserve()
@@ -192,6 +197,7 @@ struct LifecycleFlushSequenceTests {
     @Test("A zoomed editor with no block range yet: FB is refused (.notWanted), counted as a loss, and nothing is written")
     func zoomedWithoutRange_isRefusedAndCountedLost() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let alpha = try #require(try rig.blocks().first { $0.blockType == .heading && $0.textContent == "Alpha" })
         rig.editorState.zoomedSectionId = alpha.id
@@ -216,6 +222,7 @@ struct LifecycleFlushSequenceTests {
         let sections = SectionSyncService()
         sections.configure(database: rig.db, projectId: rig.pid)
         rig.editorState.sectionSyncService = sections
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh + "\n# Gamma\n\nnew section.\n"
 
         let result = await rig.run()

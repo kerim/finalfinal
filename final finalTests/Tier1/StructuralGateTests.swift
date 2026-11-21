@@ -397,6 +397,7 @@ struct StructuralGateBarrierTests {
     @Test("A21: a close cancelled for a running section operation (through LifecycleEntry) opens the gate again, so a later command runs")
     func testCancelledCloseReopensTheGate() async throws {
         let rig = try LifecycleFlushHarness()
+        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = "# Alpha\n\nfresh Y paragraph.\n\n# Beta\n\nfour five six.\n"
         let controller = rig.controller
         rig.editorState.toastCenter = ToastCenter()

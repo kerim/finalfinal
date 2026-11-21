@@ -137,6 +137,7 @@ struct QuickUndoTamperTwinTests: QuickUndoFixtures {
     @Test("Twin of U15: a quit right after the quick undo, with the job pending, saves the section and the typing")
     func testQuitRightAfterQuickUndoWithTheJobPendingReleasesTheGate() async throws {
         let rig = try EditorFirstRig(markdown: Self.fourSections)
+        rig.js.answer("flushPendingBlockChanges", true)
         let sectionA = try rig.heading("Section A")
         let typedParagraph = try #require(try rig.blocks().first { $0.textContent == "The B body." })
         try rig.setReply(.init(removedLeaderIds: [sectionA.id]))
