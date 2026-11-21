@@ -252,7 +252,7 @@ private struct RawBlockSplitter {
     }
 
     /// A non-blank line either opens a footnote definition, interrupts the current
-    /// block with a list marker, or is simply appended to the current block.
+    /// block with a list marker or an ATX heading, or is simply appended to the current block.
     private mutating func consumeContentLine(line: String, trimmedLine: String) {
         if consumeBibliographyEndMarkerGlue(line: line) {
             return
@@ -405,6 +405,32 @@ private struct RawBlockSplitter {
             // marker-boundary flushes above) — a list interrupting a still-open
             // footnote definition would otherwise leave inFootnoteDef stuck true
             // past this flush, corrupting the next blank line's handling.
+            inFootnoteDef = false
+        } else if trimmedLine.hasPrefix("#"),
+                  case let indent = line.prefix(while: { $0 == " " }).count,
+                  indent <= 3 && line.dropFirst(indent).hasPrefix("#"),
+                  BlockParser.detectBlockType(trimmedLine).0 == .heading,
+                  !currentBlock.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // An ATX heading (`#` to `######`, then a space) with 0 to 3 leading spaces arriving with NO
+            // preceding blank line ends the block before it and starts its own, as in CommonMark: a heading
+            // interrupts a paragraph, a list item or a footnote definition. Without this the heading line
+            // was glued onto the paragraph above (one row `Paragraph\n# Heading`, no heading row), while
+            // the CodeMirror page counts it as a section leader (`scanDocument`, ATX_HEADING and
+            // `stripLeadingHidden` in web/codemirror/src/api-structural-markdown.ts), so the Outline missed
+            // the section and the Markdown Delete / Duplicate / drag / restore refused on the leader-count
+            // mismatch and took the old whole-document route (t-e4b78083).
+            //
+            // 0 to 3 spaces split, 4 or more spaces or a tab do not: remark (Rich Text) reads a line
+            // indented four spaces or by a tab as a continuation of the paragraph above, so splitting there
+            // would give the database a heading row the Rich Text editor does not have (the page counts the
+            // line as a leader whatever its indent, so the page and the rows still differ for that rare
+            // shape: left as it is, filed on the task board). The Rich Text serializer writes a `#` that
+            // starts a line inside a paragraph escaped (`\#`), which has no `#` first here, so a Rich Text
+            // document keeps its paragraph in one row. `#hashtag` (no space after the hashes) is not a
+            // heading for `detectBlockType` either. The splitter has no blockquote state: this branch
+            // interrupts a paragraph, a list item or a footnote definition. Same inFootnoteDef reset as
+            // every other flush site in this file.
+            flushCurrentBlockIfNotBlank()
             inFootnoteDef = false
         }
         currentBlock += line + "\n"
