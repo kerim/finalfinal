@@ -31,7 +31,6 @@ import WebKit
 extension LifecycleFlushSequenceTests {
 
     private func primeCheck(_ rig: LifecycleFlushHarness, fetch: String?) {
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = fetch
     }
 

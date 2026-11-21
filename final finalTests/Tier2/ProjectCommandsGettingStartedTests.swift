@@ -171,7 +171,6 @@ extension LifecycleEntryStatic {
         @Test("U5 for E9: a section operation that never clears CANCELS it -- Getting Started is not opened, the notice is shown")
         func gettingStartedIsCancelled_performNeverCalled() async throws {
             let rig = try LifecycleFlushHarness()
-            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = "# Alpha\n\nfresh Y paragraph.\n\n# Beta\n\nfour five six.\n"
             let toasts = ToastCenter()
             rig.editorState.toastCenter = toasts

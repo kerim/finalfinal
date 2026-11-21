@@ -54,7 +54,6 @@ struct EditorFirstJobWaitTests {
     /// A rig whose lifecycle fetch answers the document as the database holds it, with the page's reports answered "nothing pending".
     private func makeRig() throws -> EditorFirstRig {
         let rig = try EditorFirstRig(markdown: Self.threeSections)
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
         return rig
     }
@@ -206,7 +205,6 @@ struct LifecycleWaitsForGateTests {
         // the gate nor made after the barrier. The old version of this test put both undos on the gate directly, which the real app
         // never does, and so passed while the app dropped the second press.
         let rig = try EditorFirstRig(markdown: ComplexDocumentFixture.book6.editorMarkdown, configureSyncServices: false)
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
         let chapters = try rig.chapterHeadings()
         let first = try #require(chapters.first)
@@ -277,7 +275,6 @@ struct LifecycleWaitsForGateTests {
     @Test("Fix round 5: a held press that ends without a request (undoHeldPressSettled) lets the close finish, not wait out its whole budget")
     func testSettledHeldPressLetsTheCloseFinish() async throws {
         let rig = try EditorFirstRig(markdown: "# First Chapter\n\nBody one.\n\n## Second Section\n\nBody two.")
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
         let gate = rig.editorState.structuralGate
         // An undo is in flight (it holds the gate): the only time the editor holds a press, so the only time the close asks.
@@ -313,7 +310,6 @@ struct LifecycleWaitsForGateTests {
         // Idle gate: nothing is in flight, so the editor holds nothing and step 1 must not touch the view before its guard has cleared
         // (obligation N24; the older lifecycle tests pin the same thing through the rig log).
         let idle = try EditorFirstRig(markdown: "# First Chapter\n\nBody one.\n\n## Second Section\n\nBody two.")
-        idle.js.answer("flushPendingBlockChanges", true)
         idle.fetchAnswerProvider = { [unowned idle] in try? idle.assembledMarkdown() }
         idle.heldPressCountAnswer = 1   // would be counted if it were asked
         #expect(idle.editorState.structuralGate.isIdle)
@@ -324,7 +320,6 @@ struct LifecycleWaitsForGateTests {
 
         // Busy gate: an undo is in flight, so the editor may hold presses and the close counts them.
         let busy = try EditorFirstRig(markdown: "# First Chapter\n\nBody one.\n\n## Second Section\n\nBody two.")
-        busy.js.answer("flushPendingBlockChanges", true)
         busy.fetchAnswerProvider = { [unowned busy] in try? busy.assembledMarkdown() }
         busy.heldPressCountAnswer = 1
         let busyGate = busy.editorState.structuralGate

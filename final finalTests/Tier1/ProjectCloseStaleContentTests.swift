@@ -86,7 +86,6 @@ extension LifecycleEntryStatic {
         private func makeRig(dbContent: String, editorContent: String, fetch: String?) throws -> LifecycleFlushHarness {
             let rig = try LifecycleFlushHarness(content: dbContent)
             rig.editorState.content = editorContent
-            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = fetch
             return rig
         }

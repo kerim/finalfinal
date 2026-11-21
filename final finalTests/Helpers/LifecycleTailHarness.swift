@@ -89,7 +89,6 @@ final class LifecycleTailRig {
         backup.editorState = editorState
 
         if mountedEditor { view.findBarState.activeWebView = stub }
-        js.answer("flushPendingBlockChanges", true)
     }
 
     /// Whether the editor's reports were let flow again (`releaseReportHold`, which the abort routine sends without awaiting it):

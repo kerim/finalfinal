@@ -112,7 +112,6 @@ struct EditorFirstSwitchCaretTests {
     @Test("Round 9: a switch held for a delete's unfinished work is dropped, not run, when a close starts before that work ends")
     func testSwitchHeldForDeleteWorkIsDroppedWhenACloseStarts() async throws {
         let rig = try EditorFirstRig(markdown: "# First Chapter\n\nBody one.\n\n## Second Section\n\nBody two.")
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [weak rig] in try? rig?.assembledMarkdown() }
         let seen = GateOrderLog()
         let willObserver = NotificationCenter.default.addObserver(forName: .willToggleEditorMode, object: nil, queue: .main) { _ in
