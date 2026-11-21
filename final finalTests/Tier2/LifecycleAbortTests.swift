@@ -9,9 +9,9 @@
 //    - item 13 / N14: after FB, a `perform` throw re-pushes block ids BEFORE the editor's reports flow again, clears the token,
 //      and leaves no barrier open; `isResettingContent` is cleared only after the re-push
 //    - must-fix #3 / N23: a section-operation cancel (before FB) still lets the editor's reports flow again,
-//      and a LATER EDIT REACHES THE DATABASE through a report the test posts directly (a timer is
-//      not waited on: it does not reliably fire while the test host sits in a `Task.sleep` loop, see
-//      `QuitFlushDuplicateInsertTests`)
+//      and a LATER EDIT REACHES THE DATABASE through a report the test posts directly to the report applier, as
+//      the page's `blockReport` message would deliver it (the harness loads no page, so nothing would send one;
+//      posting it directly lets the test control when it arrives instead of waiting on the page's report timer)
 //    - a refused barrier (FB still queued behind a foreign one) waits for FB only within the abort's bound, then
 //      lets the reports flow again and shows the cancel notice naming the command
 //    - review row C8: a push that never returns cannot hold the abort past its bound, wedge the token, or stop a
