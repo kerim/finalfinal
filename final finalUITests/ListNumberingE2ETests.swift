@@ -128,7 +128,7 @@ final class ListNumberingE2ETests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        // Give the flush + BlockSyncService poll a moment to land on disk.
+        // Give the toggle's flush + the writer's save a moment to land on disk.
         Thread.sleep(forTimeInterval: 1.5)
 
         let allBlocks = try Self.queryAllBlocks(fixturePath: TestFixtureHelper.fixturePath)
@@ -203,17 +203,15 @@ final class ListNumberingE2ETests: XCTestCase {
 
         // Quiesce before triggering the flush below. This is a REAL
         // quiescence check on data that already exists, not a wait for the
-        // toggle itself to create it: BlockSyncService's periodic poll
-        // (BlockSyncService.swift, 2s Timer, gated on `contentState == .idle`)
-        // keeps running throughout ordinary typing -- typing never moves
-        // `contentState` off `.idle` (that only happens for zoom, mode
-        // switch, bibliography update, drag-reorder, etc., none of which are
-        // in play here) -- so by the time we reach this line, the periodic
-        // poll has almost certainly already fired at least once and persisted
-        // the `ordered_list` row from the typing above. Cmd+/'s own flush
+        // toggle itself to create it: the page reports each settled batch of
+        // block changes itself (a numbered report, at most one per 250ms,
+        // report-outbox.ts) and Swift's writer saves it, throughout ordinary
+        // typing -- so by the time we reach this line, the report of the typing
+        // above has almost certainly already been taken in and the
+        // `ordered_list` row persisted. Cmd+/'s own flush
         // (below) is not what first puts this row in the `block` table. What
-        // this poll still guards against is the app's periodic Swift<->JS
-        // sync possibly being mid-write when we read: it polls (bounded at
+        // this check still guards against is that report's save
+        // possibly being mid-write when we read: it polls (bounded at
         // 10s) until an ordered_list row exists and is byte-identical across
         // two reads 1s apart, rather than assuming typing has already settled
         // by the time we reach here. See waitForStableOrderedList's doc
@@ -492,9 +490,9 @@ final class ListNumberingE2ETests: XCTestCase {
     /// reads from it: polls (bounded at `timeout`, default 10s) until an
     /// `ordered_list` row exists AND the full block dump is byte-identical
     /// across two reads 1s apart, then returns that stable dump. Used both
-    /// before the Cmd+/ mode toggle (to avoid racing the app's periodic
-    /// Swift<->JS sync -- "500ms polling", per CLAUDE.md's core principle --
-    /// while it's still catching up on the typing above) and, in place of the
+    /// before the Cmd+/ mode toggle (to avoid racing the page's report and the
+    /// writer's save of it while they're still catching up on the typing
+    /// above) and, in place of the
     /// old fixed `Thread.sleep(1.5)`, before the final assertion read (to
     /// avoid racing the toggle-triggered flush described in the file header).
     ///

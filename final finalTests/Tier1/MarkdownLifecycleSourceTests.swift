@@ -6,13 +6,13 @@
 //  (source mode) branch of the lifecycle save sequence, `EditorViewState.runLifecycleFlush` with
 //  `editorMode == .source`.
 //
-//  What F means in Markdown: nothing is polled from CodeMirror (block-sync's poll belongs to the Milkdown
-//  editor) and the debounced re-parse that would have written its edits was cancelled at step 0, so there is NO
-//  drain and NO forced poll. The fresh fetch at step 5 reads CodeMirror's live document itself, through the
-//  CAPTURED view, and FB writes that.
+//  What F means in Markdown: nothing is flushed from CodeMirror (the page flush, `flushAndAck`, belongs to the
+//  Milkdown editor's block reports) and the debounced re-parse that would have written its edits was cancelled at
+//  step 0, so there is NO page flush. The fresh fetch at step 5 reads CodeMirror's live document itself, through
+//  the CAPTURED view, and FB writes that.
 //
 //    - U7(a): a Markdown quit writes CodeMirror's text, fetched from the captured (active) view, never the
-//      Milkdown view's and never through a Rich Text poll
+//      Milkdown view's and never through a Rich Text page flush
 //    - U7(c): writer nil (a launch straight into Markdown): the same body runs directly, the barrier is skipped,
 //      the sequence is `.flushed` and `perform` is called (#2)
 //    - U7(d): a fetch that answers nothing falls back to `editorState.content`
@@ -57,7 +57,7 @@ struct MarkdownLifecycleSourceTests {
 
     @Test("""
         U7(a): a Markdown quit writes CodeMirror's text, fetched from the captured (active) view -- never the \
-        Milkdown view's text, and never through a Rich Text poll
+        Milkdown view's text, and never through a Rich Text page flush
         """)
     func markdownQuit_writesCodeMirrorsText_notMilkdowns() async throws {
         let rig = try sourceRig()
@@ -82,7 +82,7 @@ struct MarkdownLifecycleSourceTests {
         #expect(!seen.views.isEmpty, "precondition: the fetch reached the JS layer")
         #expect(seen.views.allSatisfy { $0 == codeMirrorId }, "every JS call must go to the CAPTURED view (CodeMirror)")
         #expect(!seen.views.contains(milkdownId), "the block-sync service's own (Milkdown) view must never be asked")
-        #expect(!rig.log.contains("poll"), "Markdown has no F: no drain and no forced poll; log: \(rig.log)")
+        #expect(!rig.log.contains("flush"), "Markdown has no F: no drain and no page flush; log: \(rig.log)")
         let texts = try rig.paragraphTexts()
         #expect(texts.contains("CODEMIRROR typed paragraph."), "FB must write CodeMirror's text; got \(texts)")
         #expect(!texts.contains("MILKDOWN stale paragraph."))
@@ -226,7 +226,7 @@ struct MarkdownLifecycleSourceTests {
         #expect(result.opStillRunning)
         #expect(result.fbStatus == .skippedOpStillRunning)
         #expect(!rig.log.contains("fetch"), "no fetch: nothing would be written; log: \(rig.log)")
-        #expect(!rig.log.contains("poll"))
+        #expect(!rig.log.contains("flush"))
         #expect(try rig.paragraphTexts() == before)
         #expect(result.barrier == .waited(.reached), "the barrier is step 8 and still runs")
     }
