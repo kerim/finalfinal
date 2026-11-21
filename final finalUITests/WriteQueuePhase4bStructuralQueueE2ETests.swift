@@ -4241,8 +4241,8 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         if thenReopen {
             reopenAfterTheUndo(setup: setup, sentence: sentence, size: size)
         } else {
-            takeTheWaitTypingBack(
-                setup: setup, run: run, sentence: sentence, size: size, premiseIndex: premise?.index ?? 0, atPersonPace: atPersonPace)
+            takeTheWaitTypingBack(TakeBackContext(
+                setup: setup, run: run, sentence: sentence, size: size, premiseIndex: premise?.index ?? 0, atPersonPace: atPersonPace))
         }
     }
 
@@ -4351,13 +4351,25 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         }
     }
 
+    /// What `takeTheWaitTypingBack` needs from the carried-out undo that came before it: the set-up and the three log moments of the run, the
+    /// sentence typed in the wait, the book size, the log index of the page's `typing-since-press` line (the keys typed after it are counted)
+    /// and whether the test ran at a person's pace (the delete's job held, no press hold; the result line names it).
+    struct TakeBackContext {
+        let setup: Phase4bSqSlowUndoSetup
+        let run: Phase4bSqWaitRun
+        let sentence: String
+        let size: Phase4bDelSize
+        let premiseIndex: Int
+        let atPersonPace: Bool
+    }
+
     /// ONE further Cmd-Z after the carried-out undo (nothing awaited between the app's own settle and the press): it takes exactly the typing
     /// done in the wait away and nothing else. The editor decides it `fallthrough` (a plain text step: the swap's replay is ONE history step),
     /// no second swap runs, and the rows are the document before the delete, Notes and Bibliography included. Every key was typed before
     /// the page's re-check line (a TEST-SETUP failure otherwise: a sentence split across the swap is more than one undo step).
-    func takeTheWaitTypingBack(
-        setup: Phase4bSqSlowUndoSetup, run: Phase4bSqWaitRun, sentence: String, size: Phase4bDelSize, premiseIndex: Int, atPersonPace: Bool
-    ) {
+    func takeTheWaitTypingBack(_ context: TakeBackContext) {
+        let setup = context.setup, run = context.run, sentence = context.sentence
+        let size = context.size, premiseIndex = context.premiseIndex, atPersonPace = context.atPersonPace
         tail.poll()
         let keysAfterTheSwap = (premiseIndex..<tail.lines.count).filter { position in
             guard let key = Phase4bDelTypingParser.key(tail.lines[position].text) else { return false }

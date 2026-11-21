@@ -387,11 +387,11 @@ extension ProjectDatabase {
                     result: &result)
             } else {
                 var insertedImageSources: [String: String] = [:]
-                try processEditorInserts(
-                    db: db,
-                    request: EditorInsertRequest(
-                        inserts: changes.inserts, projectId: projectId, tombstones: tombstones, carrySources: carrySources),
-                    nextSortOrder: &nextSortOrder, insertedImageSources: &insertedImageSources, result: &result)
+                try processEditorInserts(db: db, inserts: changes.inserts, projectId: projectId,
+                                         nextSortOrder: &nextSortOrder, idMapping: &result.idMapping,
+                                         tombstones: tombstones, reanchored: &result.reanchoredInserts,
+                                         rejected: &result.rejectedStaleAnchorInserts,
+                                         insertedImageSources: &insertedImageSources, carrySources: carrySources)
             }
             result.writtenInsertIds = Array(result.idMapping.values)
 
@@ -592,10 +592,10 @@ extension ProjectDatabase {
             }
             if !options.dedupImagesWithinBatch { insertedImageSources = [:] }
             try processEditorInserts(
-                db: db,
-                request: EditorInsertRequest(
-                    inserts: [insert], projectId: projectId, tombstones: options.tombstones, carrySources: options.carrySources),
-                nextSortOrder: &nextSortOrder, insertedImageSources: &insertedImageSources, result: &result)
+                db: db, inserts: [insert], projectId: projectId, nextSortOrder: &nextSortOrder,
+                idMapping: &result.idMapping, tombstones: options.tombstones, reanchored: &result.reanchoredInserts,
+                rejected: &result.rejectedStaleAnchorInserts, insertedImageSources: &insertedImageSources,
+                carrySources: options.carrySources)
         }
         if !inserts.isEmpty, let old = try Self.renumberSortOrdersIfCrowded(db: db, projectId: projectId) {
             renumbers.append(old)

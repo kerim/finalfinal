@@ -13,45 +13,17 @@ import GRDB
 
 extension ProjectDatabase {
 
-    /// What `processEditorInserts` reads about the batch it writes (bundled to keep its parameter list short; the state it
-    /// changes is passed separately, as `inout`).
-    struct EditorInsertRequest {
-        /// The inserts to write, in order.
-        let inserts: [BlockInsert]
-        let projectId: String
-        /// The writer's tombstones: a late insert whose anchor a newer batch deleted re-anchors through them.
-        let tombstones: [String: DeletedAnchor]
-        /// The section metadata of the heading rows THIS batch deletes, by row id (t-b097670d); see `processEditorInserts`.
-        let carrySources: [String: SectionMetadataCarry]
-
-        init(
-            inserts: [BlockInsert],
-            projectId: String,
-            tombstones: [String: DeletedAnchor] = [:],
-            carrySources: [String: SectionMetadataCarry] = [:]
-        ) {
-            self.inserts = inserts
-            self.projectId = projectId
-            self.tombstones = tombstones
-            self.carrySources = carrySources
-        }
-    }
-
     /// Inserts editor-created blocks (sort order, image dedup) and records each temp-ID →
     /// permanent-ID mapping.
-    ///
-    /// What it reads is in `request`; what it changes is `nextSortOrder`, `insertedImageSources` and three fields of `result`
-    /// (`idMapping`, `reanchoredInserts`, `rejectedStaleAnchorInserts`; they used to be separate `inout` parameters). All of them are
-    /// `inout`, so the caller sees every write, including when the function throws part-way through. It touches no other field of `result`.
     ///
     /// Addendum A2 (t-94369a83) §2(a): an insert whose anchor is missing at write time has
     /// two possible causes now, not one — a structural rewrite (`replaceBlocks`) that
     /// replaced every row wholesale, in which case the whole coordinate space this batch
     /// was diffed against is gone and the insert is genuinely stale; or a late/abandoned
     /// batch's insert arriving after a NEWER batch deleted its anchor specifically (while
-    /// leaving the rest of the document intact), in which case `request.tombstones` lets it
+    /// leaving the rest of the document intact), in which case `tombstones` lets it
     /// re-anchor onto the deleted anchor's own predecessor instead of being dropped. Both
-    /// causes look identical here (anchor id resolves to nothing) — `request.tombstones` is what
+    /// causes look identical here (anchor id resolves to nothing) — `tombstones` is what
     /// tells them apart: only a genuinely tombstoned anchor gets the re-anchor treatment,
     /// so a wholesale-rewrite orphan (never tombstoned) still falls through to rejection.
     ///
@@ -61,26 +33,28 @@ extension ProjectDatabase {
     /// (`processEditorInsertsRenumberingIfCrowded`) decides whether the de-duplication spans the whole batch (Rich Text) or
     /// not (Markdown, which must keep two rows for two identical image lines); the plain path passes a fresh empty map.
     ///
-    /// `request.carrySources` (t-b097670d): the section metadata of the heading rows THIS batch deletes, by row id (read before the deletes,
+    /// `carrySources` (t-b097670d): the section metadata of the heading rows THIS batch deletes, by row id (read before the deletes,
     /// in the same transaction). A heading insert that names one of them (`carryMetadataFromId`) takes its six fields; one that carries
     /// the fields by value (`carriedMetadata`, from a row deleted in an earlier save) takes those; a name that is not in
-    /// `request.carrySources` (the delete was dropped or refused, so the row still exists) copies nothing.
+    /// `carrySources` (the delete was dropped or refused, so the row still exists) copies nothing.
     func processEditorInserts(
         db: Database,
-        request: EditorInsertRequest,
+        inserts: [BlockInsert],
+        projectId: String,
         nextSortOrder: inout Double,
+        idMapping: inout [String: String],
+        tombstones: [String: DeletedAnchor] = [:],
+        reanchored: inout [String],
+        rejected: inout [String],
         insertedImageSources: inout [String: String],
-        result: inout EditorApplyResult
+        carrySources: [String: SectionMetadataCarry] = [:]
     ) throws {
-        let projectId = request.projectId
-        let tombstones = request.tombstones
-        let carrySources = request.carrySources
-        for insert in request.inserts {
+        for insert in inserts {
             var effectiveInsert = insert
             var forceUnmanaged = false
             var wasReanchored = false
             if let rawAfterId = insert.afterBlockId {
-                let anchorId = result.idMapping[rawAfterId] ?? rawAfterId
+                let anchorId = idMapping[rawAfterId] ?? rawAfterId
                 if !anchorId.hasPrefix("temp-"), try Block.fetchOne(db, key: anchorId) == nil {
                     if let substitute = try resolveTombstoneChain(anchorId: anchorId, tombstones: tombstones, db: db) {
                         switch substitute {
@@ -95,13 +69,13 @@ extension ProjectDatabase {
                         // check below, wrongly counted a deduplicated insert too --
                         // one that never actually creates a new row (it just maps onto
                         // an already-inserted image's id). `wasReanchored` defers the
-                        // actual `result.reanchoredInserts.append` until after that dedup check has
+                        // actual `reanchored.append` until after that dedup check has
                         // had its chance to `continue` past this insert entirely.
                         wasReanchored = true
                         DebugLog.log(.data, "[Blocks] Re-anchored insert \(insert.tempId.prefix(13)): original anchor "
                             + "\(anchorId.prefix(8)) was deleted by a newer batch, substituted via tombstone chain")
                     } else {
-                        result.rejectedStaleAnchorInserts.append(insert.tempId)
+                        rejected.append(insert.tempId)
                         DebugLog.log(.data, "[Blocks] Rejecting stale insert \(insert.tempId.prefix(13)): anchor "
                             + "\(anchorId.prefix(8)) no longer exists (snapshot predates a structural rewrite, or "
                             + "the tombstone chain could not resolve it to a live row)")
@@ -110,7 +84,7 @@ extension ProjectDatabase {
                 }
             }
             let placement = try resolveInsertPlacement(
-                db: db, insert: effectiveInsert, projectId: projectId, idMapping: result.idMapping,
+                db: db, insert: effectiveInsert, projectId: projectId, idMapping: idMapping,
                 nextSortOrder: &nextSortOrder, forceUnmanaged: forceUnmanaged
             )
             var block = buildInsertedBlock(
@@ -123,12 +97,12 @@ extension ProjectDatabase {
 
             // Within-batch dedup: skip duplicate image inserts in the same sync cycle
             if block.blockType == .image, let src = block.imageSrc, !src.isEmpty, let existingId = insertedImageSources[src] {
-                result.idMapping[insert.tempId] = existingId
+                idMapping[insert.tempId] = existingId
                 DebugLog.log(.data, "[Blocks] Skipped duplicate image insert: \(DebugLog.fileName(src))")
                 continue
             }
 
-            if wasReanchored { result.reanchoredInserts.append(insert.tempId) }
+            if wasReanchored { reanchored.append(insert.tempId) }
 
             try block.insert(db)
 
@@ -138,7 +112,7 @@ extension ProjectDatabase {
             }
 
             // Record the mapping from temp ID to permanent ID
-            result.idMapping[insert.tempId] = permanentId
+            idMapping[insert.tempId] = permanentId
         }
     }
 
