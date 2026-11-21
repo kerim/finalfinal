@@ -908,8 +908,7 @@ function putBackSetAsideRedo(view: EditorView, opId: string, depthBeforeRedo: nu
  * document is the dry run's; a throw or a mismatch puts the state from before back.
  *
  * `preRaw` is the document AT THE PRESS, so Swift's typing batch up to the swap (`prepareStructuralClick`) finds nothing new: the replay is
- * the typing's only carrier (Swift's step-8 flush reads the live page text behind the job; that flush is skipped for an open code fence or `$$`
- * block (`.skippedOpenFence`), a refused or unreadable batch, or no writer, and the next save then writes the typing: nothing is lost, it is in the page).
+ * the typing's only carrier (Swift's step-8 flush reads the live page text behind the job).
  */
 function swapWithTypingReplay(
   view: EditorView,
@@ -1046,10 +1045,7 @@ export function markdownStructuralSwap(
     }
     traceDecision(typedSincePress ? 'rebased' : 'matched');
     if (!typedSincePress) return rerun;
-    // The reply's `preRaw` is the live text (typing included). Swift's typing batch up to the press saves it only when `prepareStructuralClick`
-    // returns `.started`; with the text ending inside an unclosed code fence or `$$` block (`.skippedOpenFence`), a refused or unreadable batch,
-    // or no writer, nothing is saved before the click (nothing is lost: the typing is in the page text and the next save writes it). Either
-    // way the page carries the typing in this reply, so the held push is not sent.
+    // The reply's `preRaw` is the live text (typing included), which Swift's typing batch up to the press saves: the held push is not sent.
     noteTypingReplayed();
     return { ...rerun, typingReplayed: true };
   }
