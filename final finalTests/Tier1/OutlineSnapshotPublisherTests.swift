@@ -166,11 +166,7 @@ struct OutlineSnapshotPublisherTests {
         #expect(await collector.wait { !$0.isEmpty })
 
         let heading = try headingBlock(in: db)
-        // The same direct write `ContentView.updateSection` makes for a status edit.
-        try db.write {
-            try $0.execute(sql: "UPDATE block SET status = ?, updatedAt = ? WHERE id = ?",
-                           arguments: [SectionStatus.review.rawValue, Date(), heading.id])
-        }
+        try db.updateBlockStatus(id: heading.id, status: .review)
 
         #expect(await collector.wait { $0.last?.blocks.first(where: { $0.id == heading.id })?.status == .review })
     }

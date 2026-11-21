@@ -469,20 +469,20 @@ class SectionViewModel: Identifiable {
         self.goalType = block.goalType
         self.aggregateGoal = block.aggregateGoal
         self.aggregateGoalType = block.aggregateGoalType
-        self.wordCount = 0  // Patched in from the snapshot's word counts (`EditorViewState.mergeSections`)
+        self.wordCount = 0  // Populated externally via sectionOnlyWordCount
         self.startOffset = 0  // Not used for blocks (scroll by block ID)
     }
 
     /// Update this view model in place from a re-fetched `Block`, preserving object identity
     /// so SwiftUI's per-card `@Observable` dependency tracking doesn't tear down and reinstall
-    /// on every outline snapshot (see `EditorViewState.mergeSections`).
+    /// on every database tick (see `EditorViewState.mergeSections`).
     ///
     /// Deliberately excludes `wordCount`, `aggregateWordCount`, and `startOffset`: those are
-    /// placeholders in `init(from block: Block)` that the caller patches in afterward from the
-    /// snapshot's word counts. Copying them here would write `wordCount = 0` on every
+    /// placeholders in `init(from block: Block)` that the caller patches in afterward from a
+    /// separate batch word-count fetch. Copying them here would write `wordCount = 0` on every
     /// merge before the counts loop overwrites it (an extra `@Observable` write per section per
-    /// keystroke, undermining the fix this method exists for) and would zero out the count of any
-    /// row the snapshot has no count for (a section break), instead of retaining the last-known value.
+    /// keystroke, undermining the fix this method exists for) and would zero out counts whenever
+    /// that batch fetch fails, instead of retaining the last-known value.
     ///
     /// Also deliberately excludes `parentId`: NOT because the source value is always `nil`
     /// (were this to assign it, it would read `block.sectionParentId`, matching `init(from:)`

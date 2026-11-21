@@ -10,9 +10,8 @@
 //  its number is higher than the one the sidebar already shows. The two ways in are kept:
 //
 //   - a TICK: a transaction that touched the block table committed and the publisher read a snapshot for it. As before, a tick is
-//     ignored while `contentState != .idle` (a zoom, a Rich Text/Markdown switch, a hierarchy fix, a bibliography, Notes or footnote
-//     rebuild, an annotation text edit or a structural undo is in progress; a sidebar drag does not set `contentState`);
-//     `withContentStateRecovery` asks for a fresh reading at every return to idle, so nothing is lost.
+//     ignored while `contentState != .idle` (a drag, a zoom, a hierarchy fix is in progress); `withContentStateRecovery` asks for a
+//     fresh reading at every return to idle, so nothing is lost.
 //   - an EXPLICIT refresh: a caller (`StructuralUndoController`'s sequences, the settles of the editor-first commands) wants the list
 //     to be at least as fresh as its own database change. It waits for the first reading that STARTS after the call, and it is not
 //     gated by `contentState`, as before.

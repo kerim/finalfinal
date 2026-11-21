@@ -227,7 +227,7 @@ struct EditorFirstReorderFollowUpTests: QuickUndoFixtures {
 
     // MARK: - C2a
 
-    // C2a (EVERYDAY): while the editor's JavaScript runs, an outline snapshot adds a card to the sidebar's list (a heading typed a
+    // C2a (EVERYDAY): while the editor's JavaScript runs, the outline observation adds a card to the sidebar's list (a heading typed a
     // moment ago, Delta, right after Alpha). The plan was made before and does not have it. After the click the card is still there,
     // placed by the overlay rule: right after the nearest listed section before it in the list as it is (Alpha), which moved.
     @Test("aCardArrivingDuringTheClickIsKeptAndPlacedByTheOverlayRule")
@@ -256,7 +256,7 @@ struct EditorFirstReorderFollowUpTests: QuickUndoFixtures {
 
     // G10 (EVERYDAY): the old whole-document body (Markdown mode here). Bravo was made a sub-section a moment ago, in the text and in the
     // table; the sidebar still says level 1 when the in-gate plan is made (`levelsBefore` is taken there, from the gate). Before the
-    // sequence starts it waits for the running rebuilds, and meanwhile an outline snapshot catches the card up to level 2. The
+    // sequence starts it waits for the running rebuilds, and meanwhile the outline observation catches the card up to level 2. The
     // sequence writes only the levels the PLAN changed relative to `levelsBefore` from the gate: none, so Bravo keeps level 2. Taken at
     // the sequence's start instead, `levelsBefore` would already say 2 and the plan's 1 would be written over it.
     // The seam that lands the refresh between the plan and the sequence: a rebuild task registered with the editor state

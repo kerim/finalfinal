@@ -44,6 +44,11 @@ struct Project: Codable, Identifiable, Equatable, Sendable, FetchableRecord, Mut
         self.updatedAt = updatedAt
     }
 
+    /// Whether this project uses the new block-based architecture
+    var usesBlocks: Bool {
+        schemaVersion == .blockBased
+    }
+
     /// Goal status for the document based on a given word count
     func documentGoalStatus(wordCount: Int) -> GoalStatus {
         GoalStatus.calculate(wordCount: wordCount, goal: documentGoal, goalType: documentGoalType)

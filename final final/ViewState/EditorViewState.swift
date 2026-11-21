@@ -245,7 +245,7 @@ class EditorViewState {
     let efJobRegistry = EFJobRegistry()
 
     /// The leader ids (headings and section breaks) of sections an editor-first delete has already taken off the screen but whose
-    /// job has not applied yet. The outline snapshot loop and `refreshSectionsAwaiting` drop them from every result, so the
+    /// job has not applied yet. The outline observation loop and `refreshSectionsAwaiting` drop them from every result, so the
     /// sidebar never shows a section the user just deleted while the database still holds its rows (plan D1.6, Q10).
     @ObservationIgnored
     var pendingRemovalIds: Set<String> = []
@@ -715,7 +715,7 @@ class EditorViewState {
     var excludeBibliography: Bool = false
 
     /// Filtered word count respecting excludeBibliography setting
-    /// Used by the StatusBar (the sidebar's `FilteredWordCountLabel` sums its own visible sections the same way)
+    /// Used by both OutlineFilterBar and StatusBar for consistency
     var filteredTotalWordCount: Int {
         sections
             .filter { !excludeBibliography || !$0.isBibliography }
@@ -912,7 +912,7 @@ class EditorViewState {
     @ObservationIgnored
     var staleOutlineDropCount: Int = 0
 
-    /// Callback invoked after an outline snapshot is shown (or an explicit refresh is refused as stale), see `acceptOutlineSnapshot`
+    /// Callback invoked after sections are updated from database observation
     /// Used by ContentView to enforce hierarchy constraints after slash command changes
     var onSectionsUpdated: (() -> Void)?
 
@@ -1098,7 +1098,7 @@ class EditorViewState {
     /// calling `withUpdates`, which returns a new object instance. This method is shared by two
     /// callers with different cadences. The real per-tick caller is `applySectionsUpdate`
     /// (above, in this file, at the `recalculateParentRelationships()` call inside it) -- it
-    /// runs on every outline snapshot tick, which can fire every keystroke, so replacing
+    /// runs on every database observation tick, which can fire every keystroke, so replacing
     /// identities here would undo Fix 2 on the very next line. The drag-reorder path
     /// (`StructuralUndoController.performSectionReorder`'s `mutate` closure, Phase 7 --
     /// absorbed the old `ContentView+SectionManagement.swift` `finalizeSectionReorder`) is the
@@ -1117,7 +1117,7 @@ class EditorViewState {
     /// `SectionHierarchy.parentIds` requires of its callers.
     ///
     /// Computed ONCE for the whole `sections` array rather than per-index: this method runs on
-    /// every outline snapshot tick (which can fire every keystroke), and the old per-index helper it
+    /// every observation tick (which can fire every keystroke), and the old per-index helper it
     /// replaced rebuilt `entries` and re-ran `SectionHierarchy.parentIds` from scratch for every
     /// section just to return one answer -- O(N^2) work and N array allocations for a document
     /// with N headings.

@@ -67,8 +67,8 @@ struct Block: Codable, Identifiable, Equatable, Sendable, FetchableRecord, Mutab
     /// Persisted section-hierarchy parent: the id of the nearest preceding outline block
     /// (heading or pseudo-section) with a strictly lower heading level, or `nil` for a
     /// level-1 heading -- the exact rule `SectionHierarchy.parentIds(for:)` implements and
-    /// `EditorViewState.recalculateParentRelationships()` derives in memory every outline
-    /// snapshot tick. Kept up to date by `ProjectDatabase.recomputeSectionParents(db:projectId:)`,
+    /// `EditorViewState.recalculateParentRelationships()` derives in memory every observation
+    /// tick. Kept up to date by `ProjectDatabase.recomputeSectionParents(db:projectId:)`,
     /// called at the end of every DB write that can change section structure or ordering
     /// (reorder, replace, editor-diff apply, section delete/duplicate).
     ///

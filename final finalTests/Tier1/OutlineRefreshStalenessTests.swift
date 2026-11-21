@@ -18,7 +18,6 @@
 
 import Testing
 import Foundation
-import GRDB
 @testable import final_final
 
 @MainActor
@@ -331,11 +330,7 @@ struct OutlineRefreshStalenessTests {
         #expect(await waitFor { state.sections.first?.wordCount != wordsBefore }, "a typed word reaches the card's count")
 
         let headingId = try #require(state.sections.first?.id)
-        // The same direct write `ContentView.updateSection` makes for a status edit.
-        try db.write {
-            try $0.execute(sql: "UPDATE block SET status = ?, updatedAt = ? WHERE id = ?",
-                           arguments: [SectionStatus.review.rawValue, Date(), headingId])
-        }
+        try db.updateBlockStatus(id: headingId, status: .review)
         #expect(await waitFor { state.sections.first?.status == .review }, "a status edit reaches the card")
     }
 }

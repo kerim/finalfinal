@@ -77,8 +77,8 @@ final class ReorderRig {
     var refuseNextClickWith: String?
     /// The reasons of the clicks the editor refused, in order.
     private(set) var refusedClicks: [String] = []
-    /// Runs inside the next clicks' answers, before the reply is built: whatever arrives while the editor's JavaScript runs (a card an
-    /// outline snapshot adds to the sidebar's list, say).
+    /// Runs inside the next clicks' answers, before the reply is built: whatever arrives while the editor's JavaScript runs (a card the
+    /// outline observation adds to the sidebar's list, say).
     var onClick: (() -> Void)?
     /// The rows of the document the editor holds after this stub's last move, in the editor's order, each with the editor's text.
     private var modeledRows: [Block]?

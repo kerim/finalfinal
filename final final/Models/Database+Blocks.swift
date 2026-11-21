@@ -163,6 +163,25 @@ extension ProjectDatabase {
         }
     }
 
+    /// Fetch blocks within a sort order range (for getting blocks "under" a heading)
+    func fetchBlocksInRange(
+        projectId: String,
+        afterSortOrder: Double,
+        beforeSortOrder: Double?
+    ) throws -> [Block] {
+        try read { db in
+            var query = Block
+                .filter(Block.Columns.projectId == projectId)
+                .filter(Block.Columns.sortOrder > afterSortOrder)
+
+            if let before = beforeSortOrder {
+                query = query.filter(Block.Columns.sortOrder < before)
+            }
+
+            return try query.order(Block.Columns.sortOrder).fetchAll(db)
+        }
+    }
+
     // MARK: - Insert/Update Operations
 
     /// Insert a new block
@@ -179,6 +198,27 @@ extension ProjectDatabase {
         updated.updatedAt = Date()
         try write { db in
             try updated.update(db)
+        }
+    }
+
+    /// Update block status (for heading blocks)
+    func updateBlockStatus(id: String, status: SectionStatus?) throws {
+        let statusValue = status.map { $0 == .final_ ? "final" : $0.rawValue }
+        try write { db in
+            try db.execute(
+                sql: "UPDATE block SET status = ?, updatedAt = ? WHERE id = ?",
+                arguments: [statusValue, Date(), id]
+            )
+        }
+    }
+
+    /// Update block word goal
+    func updateBlockWordGoal(id: String, goal: Int?) throws {
+        try write { db in
+            try db.execute(
+                sql: "UPDATE block SET wordGoal = ?, updatedAt = ? WHERE id = ?",
+                arguments: [goal, Date(), id]
+            )
         }
     }
 
@@ -208,6 +248,23 @@ extension ProjectDatabase {
             try db.execute(
                 sql: "UPDATE block SET aggregateGoalType = ?, updatedAt = ? WHERE id = ?",
                 arguments: [goalType.rawValue, Date(), id]
+            )
+        }
+    }
+
+    /// Update block tags
+    func updateBlockTags(id: String, tags: [String]?) throws {
+        let tagsString: String?
+        if let tags = tags {
+            let tagsData = try JSONEncoder().encode(tags)
+            tagsString = String(data: tagsData, encoding: .utf8)
+        } else {
+            tagsString = nil
+        }
+        try write { db in
+            try db.execute(
+                sql: "UPDATE block SET tags = ?, updatedAt = ? WHERE id = ?",
+                arguments: [tagsString, Date(), id]
             )
         }
     }
