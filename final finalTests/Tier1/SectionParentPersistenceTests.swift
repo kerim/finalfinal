@@ -5,7 +5,7 @@
 //  Tier 1: Silent Killers
 //
 //  A section's parent heading used to be a purely derived in-memory value
-//  (EditorViewState.recalculateParentRelationships(), recomputed every observation tick) with
+//  (EditorViewState.recalculateParentRelationships(), recomputed every outline snapshot tick) with
 //  nothing persisting it to disk -- anything reading parent relationships straight from the
 //  database (rather than through a live EditorViewState) got stale or absent answers. These
 //  tests pin `Block.sectionParentId` actually landing on disk, surviving a reorder, agreeing
@@ -111,8 +111,8 @@ struct SectionParentPersistenceTests {
         }
 
         // In-memory expectation: feed the SAME outline blocks through the exact merge +
-        // recalculation sequence `EditorViewState.applySectionsUpdate` runs every observation
-        // tick (mergeSections, then recalculateParentRelationships()).
+        // recalculation sequence `EditorViewState.applySectionsUpdate` runs every outline
+        // snapshot tick (mergeSections, then recalculateParentRelationships()).
         let state = EditorViewState()
         var vms: [SectionViewModel] = []
         _ = EditorViewState.mergeSections(into: &vms, from: outline, counts: [:])

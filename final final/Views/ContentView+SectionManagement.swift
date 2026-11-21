@@ -134,8 +134,8 @@ extension ContentView {
             unifiedUndoService.invalidateAll(reason: "section metadata edited (status/tags/wordGoal)")
         }
 
-        // Save all section metadata in a single atomic transaction to prevent
-        // intermediate ValueObservation fires from resetting fields.
+        // Save all section metadata in a single atomic transaction, so the outline snapshot the commit
+        // triggers never reads a half-written edit and resets the other fields.
         let statusValue = section.status == .final_ ? "final" : section.status.rawValue
         let tagsString: String? = {
             let data = try? JSONEncoder().encode(section.tags)

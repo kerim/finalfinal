@@ -689,7 +689,7 @@ extension View {
     }
 
     /// Refreshes sidebar sections when contentState returns to idle,
-    /// recovering any ValueObservation updates dropped during non-idle transitions.
+    /// recovering any outline snapshot ticks skipped while it was not idle.
     @MainActor
     func withContentStateRecovery(
         editorState: EditorViewState
