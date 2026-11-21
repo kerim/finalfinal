@@ -31,7 +31,6 @@ struct LifecycleFlushBarrierTests {
     private static let fresh = "# Alpha\n\nfresh Y paragraph.\n\n# Beta\n\nfour five six.\n"
 
     private func prime(_ rig: LifecycleFlushHarness) {
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
     }
 
@@ -238,7 +237,6 @@ struct LifecycleFlushBarrierTests {
         let seed = "Body[^1] text.\n\n# Notes\n\n[^1]: First note.\n"
         let rig = try LifecycleFlushHarness(content: seed)
         let footnotes = rig.attachFootnoteService()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = "Body[^1] and new[^2] text.\n\n# Notes\n\n[^1]: First note.\n"
         rig.editorState.contentState = .structuralUndo
         defer { rig.editorState.contentState = .idle }

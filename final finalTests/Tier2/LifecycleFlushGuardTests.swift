@@ -61,7 +61,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 0: the Markdown re-parse task is cancelled, before anything else")
     func armCancelsTheReparse() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let reparse = Task<Void, Never> { try? await Task.sleep(for: .seconds(30)) }
         rig.editorState.blockReparseTask = reparse
@@ -77,7 +76,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 1: a section operation that clears at 0.15s lets a close proceed to FB", arguments: OperationSignal.allCases)
     func closeProceeds_whenTheOperationClearsInTime(signal: OperationSignal) async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         beginOperation(signal, rig)
         let clearer = Task { @MainActor in
@@ -101,7 +99,6 @@ struct LifecycleFlushGuardTests {
           arguments: OperationSignal.allCases)
     func closeIsCancelled_whenTheOperationNeverClears(signal: OperationSignal) async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let frontierBefore = try #require(rig.sync.testWriterHandle).testFrontier
         beginOperation(signal, rig)
@@ -130,7 +127,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 1: a quit whose section operation never clears CONTINUES: F runs, opStillRunning is set, FB is not attempted")
     func quitContinues_withOpStillRunning_noFB() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         rig.editorState.contentState = .structuralUndo
         defer { rig.editorState.contentState = .idle }
@@ -152,7 +148,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 2 (N24): a mode toggle that finishes DURING the guard is what the sequence captures")
     func captureIsTakenAfterTheGuard_soAModeToggleDuringTheWaitIsSeen() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         rig.editorState.editorMode = .source
         rig.editorState.contentState = .structuralUndo
@@ -174,7 +169,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 3: a rebuild task running at arm is awaited, and its push lands BEFORE F's first flush")
     func runningRebuild_isAwaited_andLandsBeforeF() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let gate = LifecycleEntryHarness.Gate()
         rig.editorState.registerRebuildTask(Task { @MainActor in
@@ -202,7 +196,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 3: every running rebuild is awaited (item 21: a collection, not one slot)")
     func everyRunningRebuild_isAwaited() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let gateA = LifecycleEntryHarness.Gate()
         let gateB = LifecycleEntryHarness.Gate()
@@ -227,7 +220,6 @@ struct LifecycleFlushGuardTests {
     @Test("Step 3: a rebuild that never finishes does not hold the sequence past its bound")
     func aRebuildThatNeverFinishes_isWaitedForOnlyUpToItsBound() async throws {
         let rig = try LifecycleFlushHarness()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswer = Self.fresh
         let neverOpened = LifecycleEntryHarness.Gate()
         rig.editorState.registerRebuildTask(Task { @MainActor in await neverOpened.wait() })

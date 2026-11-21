@@ -272,7 +272,6 @@ struct TypingAcrossUndoReviewTests: QuickUndoFixtures {
 
     private func closeRig() throws -> EditorFirstRig {
         let rig = try EditorFirstRig(markdown: Self.fourSections)
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
         return rig
     }

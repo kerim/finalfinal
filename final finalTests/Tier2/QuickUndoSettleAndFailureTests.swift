@@ -24,7 +24,6 @@ struct QuickUndoSettleAndFailureTests: QuickUndoFixtures {
     @Test("U-Q9: a close pressed right after the quick undo waits for the reinsert and its settle, then saves the restored section")
     func testCloseRightAfterQuickUndoWaitsForReinsert_book6() async throws {
         let rig = try makeBookRig()
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [weak rig] in try? rig?.assembledMarkdown() }
         let deleted = try await delete(rig)
         let settleMayGo = LifecycleEntryHarness.Gate()

@@ -126,7 +126,6 @@ final class ScriptedJSEvaluator {
         if script.contains("ackReports") { return "ackReports" }
         if script.contains("reportOutboxSince") { return "reportOutboxSince" }
         if script.contains("releaseReportHold") { return "releaseReportHold" }
-        if script.contains("flushPendingBlockChanges") { return "flushPendingBlockChanges" }
         if script.contains("confirmBlockIds") { return "confirmBlockIds" }
         return nil
     }

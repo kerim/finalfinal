@@ -217,7 +217,6 @@ extension LifecycleEntryStatic {
             """)
         func repairIsCancelled_performNeverCalled() async throws {
             let rig = try LifecycleFlushHarness()
-            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = "# Alpha\n\nfresh Y paragraph.\n\n# Beta\n\nfour five six.\n"
             let toasts = ToastCenter()
             rig.editorState.toastCenter = toasts

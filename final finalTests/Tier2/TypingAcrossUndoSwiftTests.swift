@@ -217,7 +217,6 @@ struct TypingAcrossUndoSwiftTests: QuickUndoFixtures {
     @Test("D1: a close asks the editor to release the typing it held for a waiting Cmd-Z before it asks the page to flush its reports")
     func testCloseReleasesTheHeldTypingPushesBeforeTheForcedPoll() async throws {
         let rig = try EditorFirstRig(markdown: Self.fourSections)
-        rig.js.answer("flushPendingBlockChanges", true)
         rig.fetchAnswerProvider = { [unowned rig] in try? rig.assembledMarkdown() }
         var flushesAskedWhenReleased: Int?
         rig.releaseHeldPushesHold = { [unowned rig] in flushesAskedWhenReleased = rig.flushReportsCalls }

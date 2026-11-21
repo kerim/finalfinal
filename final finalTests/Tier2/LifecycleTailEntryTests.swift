@@ -150,7 +150,6 @@ extension LifecycleEntryStatic {
             """)
         func safetyNetReleasesABarrierATailLeftHeld() async throws {
             let rig = try LifecycleFlushHarness()
-            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = LifecycleTailRig.fresh
 
             try await rig.withEntry {
@@ -167,7 +166,6 @@ extension LifecycleEntryStatic {
         @Test("N32: a quit that joined DURING perform keeps its barrier: the task's end releases nothing and records nothing")
         func joinedQuitKeepsItsBarrierThroughACompletedTail() async throws {
             let rig = try LifecycleFlushHarness()
-            rig.js.answer("flushPendingBlockChanges", true)
             rig.fetchAnswer = LifecycleTailRig.fresh
             var joinedKind: LifecycleKind?
 
