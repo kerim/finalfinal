@@ -386,10 +386,7 @@ struct AnnotationPanel: View {
         let inlineAnnotations = editorState.displayAnnotations
         let docAnnotations = editorState.displayDocumentAnnotations
         return ScrollView {
-            // A plain VStack, not a LazyVStack: a lazy stack of variable-height hover cards hangs the
-            // main thread on hover (docs/lessons/swiftui-lazyvstack-hover-layout-hang.md, t-39912ef5).
-            // Hover state stays inside each card (`AnnotationCardView`), so a hover redraws one card.
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 // Document Notes section
                 if !docAnnotations.isEmpty || !editorState.isDocumentNotesCollapsed {
                     documentNotesSection(docAnnotations)

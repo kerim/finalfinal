@@ -43,17 +43,9 @@
 //  remembered. Rich Text's own editing never reads or writes this memory (a heading cut or pasted in Rich Text is not covered). Rich Text
 //  zoom can reach it through the old zoom path (`flushContentToDatabase` calls `applyZoomedRangeWrite`, the zoom transition's fallback),
 //  and so can the bibliography flush's fallback; that is harmless: it only puts fields back on a heading with an identical line.
-//  In zoomed Markdown a sub-heading RENAME keeps its row and fields when the save holds exactly that one rename (t-47694cc4,
-//  `ProjectDatabase.renameInPlacePartner`), and then records nothing. Two renames in one save, a rename that changes the level, or a
-//  rename together with a new, removed or moved heading are still a delete plus an insert: the old line's fields are recorded, and if
-//  the new line equals the line of a heading deleted earlier it takes that heading's fields. A stated limit. A heading cut and a different
+//  In zoomed Markdown a sub-heading RENAME is still a delete plus an insert (until t-47694cc4): it records the old line's fields, and if the
+//  new line equals the line of a heading deleted earlier it takes that heading's fields. A stated limit. A heading cut and a different
 //  heading's whole selected line pasted over it in the same pause also stays as it is (the region pairing makes it a rename in place).
-//  One more way a zoomed rename reaches this memory: the user types a sub-heading's title away down to the bare marker (`## `), the save
-//  pauses there, and the title is typed again. The first save sees no heading (`detectBlockType` calls a lone marker a paragraph, t-315a5733)
-//  and deletes the heading row, so it is remembered, with the id of the bare-marker paragraph the save wrote at the same place in the chapter
-//  (`Item.bareMarkerId`). The second save's new heading, at that same place over that same paragraph and of the same level, takes the item
-//  whatever its title is. Fields only, not the old id (that row is gone). Strict: one place, one level, one marker row; any other save in
-//  between (it gives the paragraph a fresh id) or any move of the heading leaves the old behaviour (a fresh heading, the item kept).
 //
 //  Pure and main-actor free: no database, no editor.
 //
@@ -71,10 +63,6 @@ struct RemovedHeadingMemory: Sendable {
         let metadata: SectionMetadataCarry
         /// Where the deleted row sat, as stored when it was deleted. Hands several items of one line out in document order.
         let sortOrder: Double
-        /// Only the zoomed save sets this (t-47694cc4, the bare marker): the id of the bare-marker paragraph row (`##` and no title) that
-        /// sits where the deleted heading sat. The heading that is typed over that row takes this item whatever title it gets
-        /// (`ProjectDatabase.applyRememberedHeadings`). nil for every other item, and always for the per-block save's.
-        var bareMarkerId: String?
     }
 
     /// What `record` is given for one deleted heading row.
@@ -82,8 +70,6 @@ struct RemovedHeadingMemory: Sendable {
         let key: MarkdownBlockDiff.Key
         let metadata: SectionMetadataCarry
         let sortOrder: Double
-        /// See `Item.bareMarkerId`.
-        var bareMarkerId: String?
     }
 
     /// The most items kept; the oldest go first.
@@ -110,7 +96,7 @@ struct RemovedHeadingMemory: Sendable {
             // `updateRemovedHeadings` and the zoomed save's `recordZoomedHeadingCarry`) come through here.
             items.append(Item(
                 token: nextToken, key: MarkdownBlockDiff.headingLineKey(of: removal.key), metadata: removal.metadata,
-                sortOrder: removal.sortOrder, bareMarkerId: removal.bareMarkerId))
+                sortOrder: removal.sortOrder))
             nextToken += 1
         }
         let limit = max(Self.capacity, removals.count)

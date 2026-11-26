@@ -21,8 +21,38 @@ extension EditorViewState {
     var zoomMustWaitForTransition: Bool {
         switch contentState {
         case .editorTransition, .zoomTransition: return true
-        default: return transitionHolds.zoomRunning || transitionHolds.switchRunning || markdownPageLoading
+        default:
+            return transitionHolds.zoomRunning || transitionHolds.switchRunning || markdownPageLoading || zoomedUndoPressRunning
         }
+    }
+
+    /// True from a zoomed Cmd-Z or Cmd-Shift-Z being requested until it has answered (`TransitionHoldState.zoomedUndoPresses`), so an Exit
+    /// Zoom pressed while it waits at the gate or reads the snapshot is held too, not only one pressed once it has set `.structuralUndo`.
+    /// ONE definition for the check a zoom press makes (`zoomMustWaitForTransition`) and the wait a held press runs
+    /// (`waitUntilZoomMayRun`), so the two cannot disagree.
+    var zoomedUndoPressRunning: Bool { transitionHolds.zoomedUndoPresses > 0 }
+
+    /// True while a user zoom OUT must wait: everything `zoomMustWaitForTransition` holds for, and a structural sequence that is running
+    /// (`.structuralUndo`: a zoomed Cmd-Z or Cmd-Shift-Z, or a zoomed drag). The Exit Zoom button and the breadcrumb stay clickable then
+    /// (`zoomExitClickable`), so the click has to be held, not run beside the sequence; it runs when the sequence is over. Not part of
+    /// `zoomMustWaitForTransition` itself: the heading Cmd-click router reads that one and drops, not holds, a click in this state.
+    var zoomOutMustWait: Bool {
+        zoomMustWaitForTransition || contentState == .structuralUndo
+    }
+
+    /// Holds a user zoom out when it must wait (`zoomOutMustWait`): returns true when it was held (and will run afterwards, through
+    /// `holdZoomUntilTransitionEnds`), false when the caller may run it now. The one decision `performUserZoomOut` makes.
+    func holdUserZoomOutIfNeeded(_ run: @escaping @MainActor () -> Void) -> Bool {
+        guard zoomOutMustWait else { return false }
+        holdZoomUntilTransitionEnds(run)
+        return true
+    }
+
+    /// Whether the Exit Zoom controls (the status bar's chevron, the breadcrumb's "All Sections", the sidebar's own exit chevron) accept a
+    /// click: while idle, as always, and while a zoomed Cmd-Z, Cmd-Shift-Z or drag runs (`.structuralUndo` with the editor zoomed). In
+    /// that state the click goes into `performUserZoomOut`, whose hold covers it. Every other state keeps the control disabled.
+    var zoomExitClickable: Bool {
+        contentState == .idle || (contentState == .structuralUndo && zoomedSectionId != nil)
     }
 
     /// True while a switch between Rich Text and Markdown must wait for a zoom (Cmd-/ pressed during a zoom).
@@ -68,8 +98,8 @@ extension EditorViewState {
                 continue
             }
             switch contentState {
-            case .editorTransition, .zoomTransition: break
-            default: if !transitionHolds.zoomRunning, !transitionHolds.switchRunning { return }
+            case .editorTransition, .zoomTransition, .structuralUndo: break
+            default: if !transitionHolds.zoomRunning, !transitionHolds.switchRunning, !zoomedUndoPressRunning { return }
             }
             try? await Task.sleep(for: .milliseconds(50))
         }

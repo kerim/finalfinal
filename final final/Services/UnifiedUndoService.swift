@@ -194,6 +194,12 @@ final class UnifiedUndoService {
     /// equality check once cleared.
     var clearStructuralRegistry: (() -> Void)?
 
+    /// Set alongside `clearStructuralRegistry` for a user zoom-out's carry (`carryAcrossZoomOut`): clears the active editor's JS registry
+    /// EXCEPT the named entries (`window.FinalFinal.clearStructuralUndoRegistry([ids])`) and resets its descriptor, so a Cmd-Z pressed
+    /// while the zoom out is under way is a plain text undo (as it was when the zoom out wiped the timeline); `ContentView.settleZoomOutCarry`
+    /// pushes the descriptor again once the page's swap has re-anchored the kept entries. Like that closure it leaves the text history alone.
+    var pruneStructuralRegistry: (([UUID]) -> Void)?
+
     /// Set by `StructuralUndoController.configure`: called with the id of an editor-first section delete's entry whenever the
     /// timeline permanently discards it (eviction, a fresh op abandoning the redo branch, `invalidateAll`), so its slot is removed
     /// (which unpins the slot's snapshot) and its job record forgotten. Nothing else here knows the slot exists: the entry itself
@@ -313,9 +319,11 @@ final class UnifiedUndoService {
     }
 
     /// Removes one entry from whichever stack holds it, unpinning its snapshots (and, for an editor-first section delete, dropping
-    /// its slot through `discardEditorFirstEntry`). Used when such a delete's background job did not apply (t-94369a83 Phase 4b
-    /// slice 2a, plan D6): the entry promises an undo of a delete that never reached the database. Unlike `invalidateAll` it keeps
-    /// every other entry, and it does not bump `generation`, so a sequence running right now is not made to fail.
+    /// its slot through `discardEditorFirstEntry`). Two callers: when an editor-first section delete's background job did not apply
+    /// (t-94369a83 Phase 4b slice 2a, plan D6: the entry promises an undo of a delete that never reached the database), and
+    /// `ContentView.settleZoomOutCarry`, for a kept entry the page did not carry across a zoom out (typing since the drag, a zoom out that
+    /// took the legacy or catch-up road). Unlike `invalidateAll` it keeps every other entry, and it does not bump `generation`, so a
+    /// sequence running right now is not made to fail.
     func removeEntry(opId: UUID) {
         if let index = undoStack.firstIndex(where: { $0.id == opId }) {
             unpinSnapshots(of: undoStack.remove(at: index))
@@ -345,6 +353,37 @@ final class UnifiedUndoService {
         for entry in redoStack { unpinSnapshots(of: entry) }
         redoStack.removeAll()
         generation += 1
+    }
+
+    /// What a USER zoom-out does to the timeline instead of wiping it (docs/architecture/unified-undo.md, "Undo across a zoom"): keeps the
+    /// entry on top of the undo stack and the entry on top of the redo stack, unpins and drops every other, bumps `generation` (a sequence
+    /// that was in flight sees the timeline change, as after `invalidateAll`) and tells the page to prune its registry to the two ids. The
+    /// two entries still describe the ZOOMED document: the zoom-out's own page swap re-anchors them to the whole book and the caller then
+    /// calls `removeEntry` for any the page did not carry. Only the entries on top are kept because an older one is not reachable by
+    /// Cmd-Z until the newer ones are undone, and every one of them was made while zoomed (a zoom IN is still a wipe). Returns the ids kept.
+    ///
+    /// `zoomedSectionId` is the editor's own, read at the moment the zoom-out press actually runs. A second Exit Zoom press held behind the
+    /// first runs on an editor that is already out of the zoom: with no zoomed section this returns nil and changes nothing at all (no
+    /// stack, no registry, no `generation`), so a second press can never take the entries the first one carried. The guard lives here, in
+    /// the one function production calls, so the unit test that pins it hits the real thing.
+    @discardableResult
+    func carryAcrossZoomOut(reason: String, zoomedSectionId: String?) -> (undo: UUID?, redo: UUID?)? {
+        guard zoomedSectionId != nil else { return nil }
+        generation += 1
+        let keptUndo = undoStack.last
+        let keptRedo = redoStack.last
+        if undoStack.count > 1 || redoStack.count > 1 {
+            DebugLog.log(
+                .undo,
+                "[UnifiedUndoService] carryAcrossZoomOut: \(reason) (undo=\(undoStack.count) redo=\(redoStack.count)) -- keeping the top of each"
+            )
+        }
+        for entry in undoStack.dropLast() { unpinSnapshots(of: entry) }
+        for entry in redoStack.dropLast() { unpinSnapshots(of: entry) }
+        undoStack = keptUndo.map { [$0] } ?? []
+        redoStack = keptRedo.map { [$0] } ?? []
+        pruneStructuralRegistry?([keptUndo?.id, keptRedo?.id].compactMap { $0 })
+        return (keptUndo?.id, keptRedo?.id)
     }
 
     /// Barrier: wipes the timeline (see docs/architecture/unified-undo.md's Barriers

@@ -10,7 +10,7 @@ struct AnnotationCardView: View {
     @Bindable var annotation: AnnotationViewModel
     /// Esc-ladder live state for this window (UX contract §6). Optional so existing preview/
     /// test call sites keep compiling unchanged.
-    var escapeLadder: EscapeLadderContext?
+    var escapeLadder: EscapeLadderContext? = nil
     let onTap: () -> Void
     let onToggleCompletion: () -> Void
     let onUpdateText: ((AnnotationViewModel, String) -> Void)?
@@ -164,14 +164,12 @@ struct AnnotationCardView: View {
             onAutoEditStarted?()
         }
         .onDisappear {
-            // A GENUINE SwiftUI unmount of this row -- e.g. the document/project switching out
-            // from under it, a filter change dropping the card, or the section/list being
-            // rebuilt (scrolling no longer unmounts: AnnotationPanel has used a plain VStack,
-            // not a LazyVStack, since 2026-11-21) -- but `annotation` (AnnotationViewModel) is
-            // identity-preserved across remounts (EditorViewState+ObservableListDiff.swift's
-            // mergeAnnotations reuses the same instance by id) -- its `isEditing`/`editText`
-            // no longer reset on unmount the way SwiftUI @State would have. A card mid-edit
-            // when it disappears this way must
+            // A GENUINE SwiftUI unmount of this row -- e.g. scrolled out of the LazyVStack
+            // inside AnnotationPanel's ScrollView, or the document/project switching out from
+            // under it -- but `annotation` (AnnotationViewModel) is identity-preserved across
+            // remounts (EditorViewState+ObservableListDiff.swift's mergeAnnotations reuses the
+            // same instance by id) -- its `isEditing`/`editText` no longer reset on unmount the
+            // way SwiftUI @State would have. A card mid-edit when it disappears this way must
             // not reappear still showing as being edited with stale text, so this discards the
             // in-progress edit the same way `cancelEdit()` does on a user-initiated cancel, in
             // addition to unregistering so the Esc ladder never holds a stale entry for a card
@@ -249,11 +247,8 @@ struct AnnotationCardView: View {
         // reference) would capture the WHOLE struct, including its own `escapeLadder`
         // reference: a retain cycle (escapeLadder -> this closure -> the struct ->
         // escapeLadder again), and a risk of acting on a stale `@State` box if SwiftUI ever
-        // unmounts and remounts this row (a document switch, a filter change, or the list
-        // being rebuilt). Scrolling no longer does -- `AnnotationPanel` has used a plain
-        // `VStack` since 2026-11-21 -- but this guard stays as a safeguard: it was first
-        // needed when a `LazyVStack` recycled cards on scroll. `model` and `ladder` are
-        // captured weakly so the closure itself never
+        // recycles this row (these cards live in a `LazyVStack` inside `AnnotationPanel`'s
+        // `ScrollView`). `model` and `ladder` are captured weakly so the closure itself never
         // keeps either alive past its natural lifetime. Re-registering (e.g. a second
         // startEditing() while already open) is safe: registerAnnotationEdit replaces the
         // prior entry for this id, so a fresh registration always overwrites any stale one.

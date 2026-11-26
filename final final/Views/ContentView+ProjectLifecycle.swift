@@ -399,6 +399,7 @@ extension ContentView {
                 // bibliography-end terminator when the doc ends in bibliography content —
                 // see BlockParser.bibliographyEndMarker's doc comment.
                 editorState.content = BlockParser.assembleMarkdownForEditor(from: existingBlocks)
+                editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
                 DebugLog.log(.lifecycle, "[LOAD] Assembled \(existingBlocks.count) blocks -> content length=\(editorState.content.count)")
                 // INTENTIONAL REPLACEMENT: initial project load -- no prior local edits to
                 // protect, and the freshly-opened editor must show the real document.
@@ -447,12 +448,14 @@ extension ContentView {
                     // assignment on the far side of that call would show the user an EMPTY
                     // document instead of their actual (just-parsed) content.
                     editorState.content = BlockParser.assembleMarkdownForEditor(from: blocks)
+                    editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
                     // INTENTIONAL REPLACEMENT: initial project load (legacy content path).
                     updateSourceContentIfNeeded(intentionalReplacement: true)
 
                     try db.replaceBlocks(blocks, for: pid)
                 } else {
                     editorState.content = ""
+                    editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
                     // INTENTIONAL REPLACEMENT: initial project load (empty-document path).
                     updateSourceContentIfNeeded(intentionalReplacement: true)
                 }
@@ -529,6 +532,7 @@ extension ContentView {
                 if let result = fetchBlocksWithIds() {
                     // Sync editorState.content so the next view update does not re-push over the atomic push
                     editorState.content = result.markdown
+                    editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
                     // INTENTIONAL REPLACEMENT: project (re)open/restore. (Guarded by
                     // editorMode == .wysiwyg above, so today this is a no-op --
                     // updateSourceContentIfNeeded itself only acts in Source mode -- but

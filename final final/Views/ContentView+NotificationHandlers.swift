@@ -124,6 +124,7 @@ extension ContentView {
             }
 
             editorState.content = result.markdown  // sidebar sync (won't trigger WKWebView push)
+            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
             // DERIVED REFRESH (default): notification-driven bibliography resync -- can fire
             // at arbitrary moments, including mid-typing (the undo-mode-switch-focus root
             // cause scenario). Must go through the settle-window guard, never force through.
@@ -155,6 +156,7 @@ extension ContentView {
             // editorState.content now, while still inside this same notification's handling --
             // NOT the stale, pre-merge value assigned before the push.
             if let merged, merged != result.markdown {
+                editorState.markRebuildMerge(merged)   // t-ba597502 (fix B): the check of this text must not trust its references
                 editorState.content = merged
                 // #12 (round-3 review): keep the Markdown-mode source copy from going stale --
                 // it was already updated once above from the PRE-merge `result.markdown`; the
@@ -366,8 +368,15 @@ extension ContentView {
     /// Notes section was updated in the database - rebuild editor content
     @MainActor
     func handleNotesSectionChanged() {
+        // Round 3 (diagnosis 1): this handler is where Swift's copy of the text catches up with a posted renumber (`editorState.content` is
+        // assigned the database's text below), and `noteSwiftCopyReplaced` tells the footnote service so. The early returns: while zoomed
+        // and for an empty document the copy is not the whole text this rebuild would have replaced, so the service forgets its record
+        // (nothing can be skipped against text that is not the document); a DEFERRED rebuild (below) and a failed read do NOT forget it:
+        // the copy still lags the page there, which is exactly the window `resyncNow`'s skip exists for, and the rebuild that runs later
+        // replaces the copy and forgets then.
         guard editorState.zoomedSectionId == nil else {
             FootnoteDiag.log("notesSectionChanged handler: skipped while zoomed")
+            editorState.noteSwiftCopyReplaced()
             return
         }
         // Also deferred while a close / switch / quit holds the editor -- see `handleBibliographySectionChanged`
@@ -380,6 +389,7 @@ extension ContentView {
         }
         guard !editorState.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             FootnoteDiag.log("notesSectionChanged handler: skipped, the document is empty")
+            editorState.noteSwiftCopyReplaced()
             return
         }
         let diagStart = FootnoteDiag.nowMs()
@@ -414,6 +424,7 @@ extension ContentView {
                 // Markdown: only the Notes region is replaced, in place (O28); the record takes the page's text (O30).
                 await holdRebuildFlushWindowForUITesting()
                 await pushRebuildToMarkdownEditor([.notes], result: result, read: sourceRead, stamp: rebuildStamp, kind: "notes")
+                editorState.noteSwiftCopyReplaced()   // round 3: the record takes the page's text (O30)
                 editorState.isResettingContent = false
                 editorState.contentState = .idle
                 await sectionSyncService.syncNow(editorState.content)
@@ -422,6 +433,7 @@ extension ContentView {
             }
 
             editorState.content = result.markdown
+            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy has caught up with the database (and so with the posted renumber)
             // DERIVED REFRESH (default): notification-driven Notes/footnote-definitions
             // resync -- same reasoning as handleBibliographySectionChanged above.
             updateSourceContentIfNeeded()
@@ -450,6 +462,7 @@ extension ContentView {
             // t-6a0d195d: see handleBibliographySectionChanged's matching comment above -- the
             // merged push's actual markdown can differ from result.markdown.
             if let merged, merged != result.markdown {
+                editorState.markRebuildMerge(merged)   // t-ba597502 (fix B): see handleBibliographySectionChanged
                 editorState.content = merged
                 updateSourceContentIfNeeded() // #12: keep the Markdown-mode source copy in sync
             }
@@ -547,20 +560,15 @@ extension ContentView {
         // Zoom-out completed - trigger bibliography sync with full document content
         // Citations added during zoom need to be processed now
         guard let projectId = documentManager.projectId else { return }
-        let citekeys = BibliographySyncService.extractCitekeys(from: editorState.content)
-        bibliographySyncService.checkAndUpdateBibliography(
-            currentCitekeys: citekeys,
-            projectId: projectId
-        )
-
-        // Sync footnotes with full document content
-        // Updates lastKnownRefs to prevent debounce from deleting definitions
-        let footnoteRefs = FootnoteSyncService.extractFootnoteRefs(from: editorState.content)
-        footnoteSyncService.checkAndUpdateFootnotes(
-            footnoteRefs: footnoteRefs,
-            projectId: projectId,
-            fullContent: editorState.content
-        )
+        // The bibliography check and the footnote check of the whole text (`content` is the full document this zoom-out just put in, read
+        // now), in `EditorViewState.syncDerivedContentAfterZoomOut` so a unit test can run exactly what this handler runs.
+        // t-8dc76a0b (fix A3 / review F3): a section drag made while zoomed skipped its bibliography resync, and moved citations without
+        // changing the citekey SET; the owed flag makes the bibliography check run anyway. Round 2 (G4): the same drag also skipped its
+        // footnote renumber (`forceResyncDerivedContent`); its owed flag makes this zoom-out renumber at once instead of after a 3 s burst.
+        // Without a drag's flag the footnote check is the ordinary one, which also updates `lastKnownRefs` so the debounce does not delete
+        // definitions.
+        editorState.syncDerivedContentAfterZoomOut(
+            bibliographyService: bibliographySyncService, footnoteService: footnoteSyncService, projectId: projectId)
     }
 
     /// Must-fix 7 (judge round): fires on `.zoomStateCleared`, posted by
@@ -680,10 +688,8 @@ extension ContentView {
     func performUserZoomOut(reason: String) {
         // Phase 5 job A7: ignored during a close, quit or project switch; held behind a switch or another zoom (see `performUserZoomIn`).
         guard zoomMayStart(direction: "out") else { return }
-        if editorState.zoomMustWaitForTransition {
-            editorState.holdZoomUntilTransitionEnds { performUserZoomOut(reason: reason) }
-            return
-        }
+        // Also held while a structural sequence runs (`zoomOutMustWait`): the Exit Zoom controls stay clickable during a zoomed Cmd-Z.
+        if editorState.holdUserZoomOutIfNeeded({ performUserZoomOut(reason: reason) }) { return }
         // t-94369a83 Phase 4b slice 2a (plan D7, addendum A2): wait for a pending editor-first delete job before any state
         // change, as `performUserZoomIn` does. Delete is refused while zoomed, so this is almost never taken; it is the plan's
         // listed wait site for zoom out. It waits for the Markdown writer's structural hold too (see `performUserZoomIn`).
@@ -699,8 +705,13 @@ extension ContentView {
             }
             return
         }
-        unifiedUndoService.invalidateAll(reason: reason)
         let savedSectionId = editorState.zoomedSectionId
+        // Undo across a zoom (docs/architecture/unified-undo.md): leaving a zoom no longer wipes the undo timeline. The entries on top of the
+        // two stacks are kept and handed to the zoom-out's own page swap, which re-anchors the ones that still match and drops the rest
+        // (`settleZoomOutCarry`, below, tells the timeline which). A press that finds the editor NOT zoomed (a second Exit Zoom, held behind
+        // the first and run after it) touches the timeline not at all: there is nothing to carry, and a second wipe would take the entries
+        // the first one just carried.
+        let zoomOutCarry = beginZoomOutCarry(zoomedSectionId: savedSectionId, reason: reason)
         findBarState.clearSearch()
         let carried = editorState.usesCarriedZoom
         // Today's path sets the state at once; the carried path (Phase 5 job A7) sets it only after its barrier.
@@ -720,6 +731,7 @@ extension ContentView {
             }
             DebugLog.log(.zoom, "[ZoomClick] zoomOut() settled in \(Date().timeIntervalSince(zoomOutStart))s")
             if setsIdle { editorState.contentState = .idle }
+            await settleZoomOutCarry(zoomOutCarry)
             NotificationCenter.default.post(name: .didZoomOut, object: nil)
             if let sectionId = savedSectionId {
                 // KEPT even though zoomOut() above already resolved and landed on this same

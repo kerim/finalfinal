@@ -43,6 +43,16 @@ final class TransitionHoldState {
     /// The one zoom held behind a transition (the newest press replaces an older one: the last wish wins), and the task waiting to run it.
     var heldZoom: (@MainActor () -> Void)?
     var heldZoomTask: Task<Void, Never>?
+    /// Undo across a zoom (docs/architecture/unified-undo.md): the number of Cmd-Z / Cmd-Shift-Z presses that were made while the editor was
+    /// ZOOMED and have not finished (raised in `StructuralUndoController.handleStructuralRequest`, before the press waits at the gate, and
+    /// lowered when it has answered). A zoom pressed meanwhile is held (`zoomMustWaitForTransition`), so the press never meets a zoom state
+    /// that changes under it: an Exit Zoom there would zoom the user out in the middle of the press, or a re-zoom would undo it.
+    var zoomedUndoPresses = 0
+    /// Undo across a zoom: the ids `UnifiedUndoService.carryAcrossZoomOut` kept for the zoom OUT now under way (set by `performUserZoomOut`,
+    /// consumed by the page swap, which hands them to the page as an argument of that one call).
+    var zoomOutCarry: (undo: UUID?, redo: UUID?)?
+    /// What the page reported it carried in that swap; nil when no swap carried anything (the legacy or catch-up road, an abandoned zoom).
+    var zoomOutCarried: (undo: Bool, redo: Bool)?
     /// Phase 5 job A8: the text a carried Markdown zoom made the content record (`adoptMarkdownPageText`) when nothing was replayed. Today's
     /// zoom assigns its text while the state is not idle, so the content observer ignores it; the carried zoom is idle at once, so the
     /// observer skips exactly this text once instead (`consumeSettledContent`). Any other text clears it.
@@ -178,11 +188,21 @@ extension EditorViewState {
         NotificationCenter.default.post(name: .setZoomFootnoteState, object: nil, userInfo: ["zoomed": false, "maxLabel": 0])
         isZoomingContent = true
         isResettingContent = true
-        let payload = TransitionSwapPayload(
+        var payload = TransitionSwapPayload(
             markdown: target.markdown, blockIds: target.blockIds, expected: target.expected,
             managedBlockIds: Array(target.managedBlockIds), imageMeta: TransitionSwapPayload.images(target.imageMeta),
             zoomMode: false, scrollToStart: false, scrollToBlockId: restoreScrollToSectionId)
-        switch await blockSync.swapTransition(token: token, payload: payload) { // step 6: TransPushFrom + TransReplay
+        // Undo across a zoom: the entries a user zoom out keeps are handed to the page as an argument of this one swap.
+        let holds = transitionHolds
+        if let carry = holds.zoomOutCarry {
+            holds.zoomOutCarry = nil
+            payload.carryUndoOpId = carry.undo?.uuidString
+            payload.carryRedoOpId = carry.redo?.uuidString
+        }
+        let swap = await blockSync.swapTransition(token: token, payload: payload) { undo, redo in
+            holds.zoomOutCarried = (undo, redo)
+        }
+        switch swap { // step 6: TransPushFrom + TransReplay
         case .swapped(let replayed, let outside):
             isResettingContent = false
             guard zoomEpoch == myEpoch else { // a project switch completed during the swap: touch nothing of it
@@ -196,6 +216,7 @@ extension EditorViewState {
             zoomedSectionIds = nil
             zoomedSectionId = nil
             zoomedBlockRange = nil
+            zoomedMode = .full
             DebugLog.alwaysPersisted("[TRANS] swapped kind=zoom out replayed=\(replayed)")
             isZoomingContent = false
             contentState = .idle // step 7
@@ -258,6 +279,7 @@ extension EditorViewState {
         }
         zoomedSectionIds = target.descendantIds
         zoomedBlockRange = target.range
+        zoomedMode = mode
         NotificationCenter.default.post(name: .setZoomFootnoteState, object: nil, userInfo: ["zoomed": true, "maxLabel": target.maxLabel])
         zoomedSectionId = sectionId
         isZoomingContent = true
@@ -293,6 +315,7 @@ extension EditorViewState {
     /// today's path does, cost 100 to 700 ms per zoom in the A/B runs (the acknowledgement often came before the wait began).
     private func noteSwappedContent(_ markdown: String) {
         sectionSyncService?.noteContentAlreadySynced(markdown)
+        noteSwiftCopyReplaced()   // round 3: called on the line before each swap's `content = ...` (both zoom swaps): the copy is replaced
     }
 
     /// The zoom in could not read its target after the barrier: the hold ends (the typing goes out as the page's next report) and the zoom is

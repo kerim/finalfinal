@@ -211,8 +211,15 @@ extension FootnoteSyncService {
     ///
     /// A section drag (`resyncNow(forgetCommittedHash:)`) calls it too and rewrites no rows: the order of the references changed but the set
     /// of labels did not (1...N before and after), so without the forget the hash guard would skip the settle's renumber.
+    ///
+    /// Round 3 (diagnosis 1): it clears `postedRenumberAwaitsCopy` and `lastPostedRenumberContent` too. The Notes rows the last post was
+    /// written for are not what the table holds now (a quick undo put the earlier ones back), so "the page already carries that renumber"
+    /// no longer says anything about the rows, and the same text coming back is a real request. `resyncNow` decides its skip before it
+    /// forgets, so its own forget cannot hide a resync it has just skipped.
     func forgetCommittedNotesState() {
         lastRenumberedHash = 0
+        setPostedRenumberAwaitsCopy(false, "forgetCommittedNotesState")
+        lastPostedRenumberContent = nil
         FootnoteDiag.log("committed Notes state forgotten (a structural job rewrote rows, or a drag reordered refs): lastRenumberedHash cleared")
     }
 

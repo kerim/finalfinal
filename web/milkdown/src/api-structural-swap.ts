@@ -96,6 +96,7 @@ import {
   adoptReplayedTyping,
   cancelPendingInsertions,
   closeEditingPopupsAndClearBoundaryState,
+  entryCheckpointFor,
   finishStructuralSwapSettle,
   getInFlightOpId,
   getInFlightPress,
@@ -245,7 +246,7 @@ export function structuralSwapEditorFirst(
 
     // (c) the target
     const entry = entryBefore;
-    const target = direction === 'undo' ? entry?.checkpoint : entry?.redoCheckpoint;
+    const target = entryCheckpointFor(entry, direction); // a zoom-carried entry offers none (undo-coordinator.ts `zoomCarried`)
     if (!entry || !target) {
       detail = entry ? 'the entry has no redo checkpoint' : 'no registry entry';
       decide('noEntry');

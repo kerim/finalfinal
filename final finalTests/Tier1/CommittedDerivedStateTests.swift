@@ -23,44 +23,56 @@ struct CommittedDerivedStateTests {
 
     // MARK: - U-Q47: footnotes
 
-    @Test("U-Q47 (VM bug): after forgetCommittedNotesState the same references perform again, with their renumber")
+    // t-e5a271c1 (fix A1): the guard skips a resync only when nothing needs renumbering AND the references equal the committed ones. The
+    // original form of this test used references that DID need a renumber (1, 41, 42: 42 renumbers to 2); since fix A1 those always perform,
+    // with or without a forget, so they no longer show what the forget is for. The same flow is kept with references that need no renumber
+    // (1, 2, in order), observed through the Notes rows instead of the renumber notification.
+    @Test("U-Q47 (VM bug): after forgetCommittedNotesState the same in-order references perform again, and write the Notes")
     func testForgetCommittedNotesStateLetsTheSameRefsPerformAgain() async throws {
         let text = """
         # Chapter
 
-        Alpha[^1] beta[^41] gamma[^42].
+        Alpha[^1] beta[^2] gamma[^3].
 
         # Notes
 
         [^1]: One.
 
-        [^41]: Forty-one.
+        [^2]: Two.
 
-        [^42]: Forty-two.
+        [^3]: Three.
         """
         let db = try TestFixtureFactory.createTemporary(content: text)
         let pid = try TestFixtureFactory.getProjectId(from: db)
         let service = FootnoteSyncService()
         service.configure(database: db, projectId: pid)
-        let posted = GateOrderLog()
-        // The second reference was deleted: 1 and 42 remain, and 42 renumbers to 2. The mapping is the marker (labels nobody else uses).
-        let observer = NotificationCenter.default.addObserver(forName: .renumberFootnotes, object: nil, queue: .main) { note in
-            let mapping = (note.userInfo?["mapping"] as? [String: String]) ?? [:]
-            MainActor.assumeIsolated { if mapping == ["42": "2"] { posted.note("renumber") } }
+        func noteLabels() throws -> [String] {
+            try db.fetchBlocks(projectId: pid)
+                .filter { $0.isNotes && $0.blockType != .heading }
+                .sorted { $0.sortOrder < $1.sortOrder }
+                .compactMap { $0.markdownFragment.hasPrefix("[^") ? String($0.markdownFragment.prefix { $0 != "]" }.dropFirst(2)) : nil }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        #expect(try noteLabels() == ["1", "2", "3"], "set-up: the table starts with three definitions")
 
-        await service.resyncNow(footnoteRefs: ["1", "42"], projectId: pid, fullContent: text)
-        #expect(posted.items.count == 1, "precondition: the first resync is performed and renumbers 42 to 2")
-        await service.resyncNow(footnoteRefs: ["1", "42"], projectId: pid, fullContent: text)
-        #expect(posted.items.count == 1, "precondition: the same references again are skipped as already written")
+        // The third reference was deleted: 1 and 2 remain, in order, so nothing renumbers and the write only drops row 3.
+        await service.resyncNow(footnoteRefs: ["1", "2"], projectId: pid, fullContent: text)
+        #expect(try noteLabels() == ["1", "2"], "precondition: the first resync is performed and drops the third definition")
+
+        // What the quick undo does: the pre-delete rows come back without the service being told.
+        try db.write { database in
+            try FootnoteSyncService.reconcileNotesBlocks(db: database, projectId: pid, targetRefs: ["1", "2", "3"])
+        }
+        #expect(try noteLabels() == ["1", "2", "3"], "precondition: the table holds the third definition again")
+        await service.resyncNow(footnoteRefs: ["1", "2"], projectId: pid, fullContent: text)
+        #expect(try noteLabels() == ["1", "2", "3"], "precondition: the same references again are skipped as already written")
 
         service.forgetCommittedNotesState()   // what the quick undo does: the table is not what this service last wrote
-        await service.resyncNow(footnoteRefs: ["1", "42"], projectId: pid, fullContent: text)
+        await service.resyncNow(footnoteRefs: ["1", "2"], projectId: pid, fullContent: text)
 
+        let afterForget = try noteLabels()
         #expect(
-            posted.items.count == 2,
-            "expected the write applied and .renumberFootnotes posted after forgetCommittedNotesState, got \(posted.items.count) renumber(s) in all")
+            afterForget == ["1", "2"],
+            "expected the write applied and the third definition dropped again after forgetCommittedNotesState, got \(afterForget)")
     }
 
     // MARK: - U-Q47b: bibliography

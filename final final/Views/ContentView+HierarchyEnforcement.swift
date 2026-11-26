@@ -190,6 +190,7 @@ extension ContentView {
             guard let bss = editorState.blockSyncService else { return }
             if let updatedContent = await bss.updateHeadingLevels(headingChanges) {
                 editorState.content = updatedContent
+                editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
             } else {
                 // Fallback if JS call fails (e.g., temp IDs not found)
                 DebugLog.log(.sync, "[SYNC-DIAG:Hierarchy] updateHeadingLevels returned nil, falling back to string replacement")
@@ -238,6 +239,7 @@ extension ContentView {
         }
 
         editorState.content = content
+        editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
 
         // Update sourceContent if in source mode
         if editorState.editorMode == .source,
@@ -341,10 +343,7 @@ extension ContentView {
         //
         // STAYS BEFORE THE AWAIT (§2.6): this must run in the same synchronous window the
         // rest of the pre-write capture above does.
-        let controller = DocumentManager.shared.structuralUndoController
-        if controller?.isPerforming != true {
-            controller?.unifiedUndoService?.invalidateAll(reason: "hierarchy enforcement")
-        }
+        invalidateUndoTimelineUnlessPerforming()
 
         guard !changes.isEmpty else { return }
 
@@ -412,45 +411,68 @@ extension ContentView {
         }
 
         do {
-            // Recalculate zoomedBlockRange after heading levels changed -- only if the
-            // zoom itself hasn't changed since this pass started (captured above).
-            if editorState.zoomedBlockRange != nil,
-               editorState.zoomedSectionIds == zoomedSectionIdsAtStart,
-               let zoomedIds = zoomedSectionIdsAtStart {
-                // Find the zoomed heading's new sort order
-                let primaryId = zoomedIds.first ?? ""
-                if let headingBlock = try db.fetchBlock(id: primaryId),
-                   let headingLevel = headingBlock.headingLevel {
-                    let allBlocks = try db.fetchBlocks(projectId: pid)
-                    var endSortOrder: Double?
-                    for block in allBlocks where block.sortOrder > headingBlock.sortOrder {
-                        if block.blockType == .heading, let level = block.headingLevel, level <= headingLevel {
-                            endSortOrder = block.sortOrder
-                            break
-                        }
-                    }
-                    editorState.zoomedBlockRange = (start: headingBlock.sortOrder, end: endSortOrder)
-                } else {
-                    // Heading not found — clear zoom range to prevent stale state
-                    editorState.zoomedBlockRange = nil
-                }
-            }
-
-            // Also persist to legacy section table -- unchanged, still a direct write
-            // (Legacy `applySectionChanges` uses the captured `db`, per §2.6).
-            var sectionChanges: [SectionChange] = []
-            for (index, viewModel) in editorState.sections.enumerated() {
-                let updates = SectionUpdates(
-                    headerLevel: viewModel.headerLevel,
-                    sortOrder: index,
-                    markdownContent: viewModel.markdownContent
-                )
-                sectionChanges.append(.update(id: viewModel.id, updates: updates))
-            }
-            try db.applySectionChanges(sectionChanges, for: pid)
+            try recomputeZoomedBlockRange(editorState: editorState, zoomedSectionIdsAtStart: zoomedSectionIdsAtStart, db: db, pid: pid)
+            try persistLegacySectionTable(editorState: editorState, db: db, pid: pid)
         } catch {
             DebugLog.log(.sync, "[ContentView] Error persisting enforced sections: \(error)")
         }
+    }
+
+    /// The barrier in `persistEnforcedSections` (see the comment at its call site there): invalidates the undo timeline unless an
+    /// audited structural sequence is the caller (`isPerforming`).
+    @MainActor
+    private static func invalidateUndoTimelineUnlessPerforming() {
+        let controller = DocumentManager.shared.structuralUndoController
+        if controller?.isPerforming != true {
+            controller?.unifiedUndoService?.invalidateAll(reason: "hierarchy enforcement")
+        }
+    }
+
+    /// Part of `persistEnforcedSections`, after its write applied: recalculate zoomedBlockRange after heading levels changed -- only
+    /// if the zoom itself hasn't changed since this pass started (`zoomedSectionIdsAtStart`, captured before the write).
+    @MainActor
+    private static func recomputeZoomedBlockRange(
+        editorState: EditorViewState, zoomedSectionIdsAtStart: Set<String>?, db: ProjectDatabase, pid: String
+    ) throws {
+        if editorState.zoomedBlockRange != nil,
+           editorState.zoomedSectionIds == zoomedSectionIdsAtStart,
+           let zoomedIds = zoomedSectionIdsAtStart {
+            // Find the zoomed heading's new sort order
+            let primaryId = zoomedIds.first ?? ""
+            if let headingBlock = try db.fetchBlock(id: primaryId),
+               let headingLevel = headingBlock.headingLevel {
+                let allBlocks = try db.fetchBlocks(projectId: pid)
+                var endSortOrder: Double?
+                for block in allBlocks where block.sortOrder > headingBlock.sortOrder {
+                    if block.blockType == .heading, let level = block.headingLevel, level <= headingLevel {
+                        endSortOrder = block.sortOrder
+                        break
+                    }
+                }
+                // The start stays below the heading's number when a block was put above the heading while zoomed (t-ef12ff75).
+                let rangeStart = editorState.zoomRangeStart(headingSortOrder: headingBlock.sortOrder, allBlocks: allBlocks)
+                editorState.zoomedBlockRange = (start: rangeStart, end: endSortOrder)
+            } else {
+                // Heading not found — clear zoom range to prevent stale state
+                editorState.zoomedBlockRange = nil
+            }
+        }
+    }
+
+    /// Part of `persistEnforcedSections`: also persist to legacy section table -- unchanged, still a direct write
+    /// (Legacy `applySectionChanges` uses the captured `db`, per §2.6).
+    @MainActor
+    private static func persistLegacySectionTable(editorState: EditorViewState, db: ProjectDatabase, pid: String) throws {
+        var sectionChanges: [SectionChange] = []
+        for (index, viewModel) in editorState.sections.enumerated() {
+            let updates = SectionUpdates(
+                headerLevel: viewModel.headerLevel,
+                sortOrder: index,
+                markdownContent: viewModel.markdownContent
+            )
+            sectionChanges.append(.update(id: viewModel.id, updates: updates))
+        }
+        try db.applySectionChanges(sectionChanges, for: pid)
     }
 
     /// Phase 2 (t-94369a83), §2.6: the heading-level system-write body. Re-reads each

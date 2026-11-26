@@ -374,6 +374,16 @@ struct ContentView: View {
                     }
                 }
             }
+            // A user zoom-out keeps the entries on top of the two stacks (`UnifiedUndoService.carryAcrossZoomOut`): the page drops the rest.
+            unifiedUndoService.pruneStructuralRegistry = { [weak controller] keptIds in
+                guard let webView = controller?.activeWebView else { return }
+                let list = keptIds.map { "'\($0.uuidString)'" }.joined(separator: ",")
+                webView.evaluateJavaScript("window.FinalFinal.clearStructuralUndoRegistry([\(list)])") { _, error in
+                    if let error {
+                        DebugLog.log(.undo, "[ContentView] pruneStructuralRegistry failed: \(error.localizedDescription)")
+                    }
+                }
+            }
             await initializeProject()
 
             // Restore focus mode from previous session if needed. The launch race between

@@ -169,10 +169,12 @@ final class BibliographySyncService {
 
     /// Called after SectionSyncService completes a sync
     /// Checks if bibliography needs updating based on current document citekeys
-    func checkAndUpdateBibliography(
-        currentCitekeys: [String],
-        projectId: String
-    ) {
+    ///
+    /// `force` (t-8dc76a0b, fix A3 / review F3): skips the "same citekey SET" gate below. A section drag made while zoomed moves citations
+    /// to a new ORDER without changing which keys there are, and a numeric style numbers the bibliography by that order; the zoom-out
+    /// completion passes true after such a drag (`EditorViewState.checkBibliographyAfterZoomOut`). The run's own guard (the generated
+    /// content, `lastGeneratedHash`) still skips the write when the order does not change the bibliography.
+    func checkAndUpdateBibliography(currentCitekeys: [String], projectId: String, force: Bool = false) {
         // Skip if auto-update is disabled
         guard isAutoUpdateEnabled else { return }
 
@@ -189,7 +191,7 @@ final class BibliographySyncService {
         // Allow transition-to-empty so bibliography can be removed when all citations are deleted
         let currentSet = Set(currentCitekeys)
         let isTransitioningToEmpty = currentSet.isEmpty && !lastKnownCitekeys.isEmpty
-        guard currentSet != lastKnownCitekeys || isTransitioningToEmpty else { return }
+        guard force || currentSet != lastKnownCitekeys || isTransitioningToEmpty else { return }
 
         // Debounce the update
         syncGeneration += 1
@@ -700,6 +702,9 @@ final class BibliographySyncService {
     /// `checkAndUpdateBibliography()` call has actually scheduled pending work" rather
     /// than guessing at a wall-clock delay for the retry's `Task` to run.
     var testHasPendingUpdate: Bool { pendingUpdate != nil }
+
+    /// Test-only: the citekey set the last successful write committed (otherwise only a real write, which needs Zotero, sets it).
+    func testSeedLastKnownCitekeys(_ keys: Set<String>) { lastKnownCitekeys = keys }
 
     /// Test-only hook -- see the call site inside `performBibliographyUpdate` for the
     /// full doc comment.

@@ -108,6 +108,7 @@ extension EditorViewState {
         // happens in Rich Text only, whose switch to Markdown already waited for every delete job before it changed anything.
         flushContentToDatabase(overrideContent: plainText, skipUnchangedWrite: true)
         content = plainText
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
     }
 
     /// Runs `body` (the switch between Rich Text and Markdown) once every structural command ahead of it has finished and every

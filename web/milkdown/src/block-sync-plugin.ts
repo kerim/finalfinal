@@ -62,6 +62,11 @@ export interface BlockInsert {
   headingLevel?: number;
   afterBlockId?: string;
   atDocumentStart?: boolean;
+  /** Zoom mode only (t-ef12ff75): the first block after this one that has a real (non-`temp-`) id, set when the new block is the
+   * zoomed view's first block. It has no block before it (no `afterBlockId`) and zoom mode never claims `atDocumentStart` (the zoomed
+   * view's start is not the book's), so without this Swift would place it at the END of the whole book. Swift puts it just before
+   * this block. Never set together with `afterBlockId`. */
+  beforeBlockId?: string;
 }
 
 export interface BlockChanges {
@@ -1038,6 +1043,7 @@ export function computeChangeOps(
       // Find the block before this one for ordering
       let afterBlockId: string | undefined;
       let atDocumentStart: boolean | undefined;
+      let beforeBlockId: string | undefined;
       const sortedBlocks = Array.from(newSnapshot.entries()).sort((a, b) => a[1].pos - b[1].pos);
 
       for (let i = 0; i < sortedBlocks.length; i++) {
@@ -1046,6 +1052,11 @@ export function computeChangeOps(
             afterBlockId = sortedBlocks[i - 1][0];
           } else if (!getBlockIdZoomMode()) {
             atDocumentStart = true;
+          } else {
+            // Zoomed, and the first block of the zoomed view: name the first block after it that Swift already has a row for
+            // (t-ef12ff75). A temp block cannot be named (its row may not exist yet, and a chain of new blocks on top is placed by
+            // the second one following the first, above). None left (every block after it is new too): no anchor, as before.
+            beforeBlockId = sortedBlocks.slice(i + 1).find(([otherId]) => !otherId.startsWith('temp-'))?.[0];
           }
           break;
         }
@@ -1061,11 +1072,12 @@ export function computeChangeOps(
           headingLevel: newBlock.headingLevel,
           afterBlockId,
           atDocumentStart,
+          beforeBlockId,
         },
       });
       syncLog(
         'BlockSync:detect',
-        `INSERT tempId=${id.slice(0, 13)} type=${newBlock.blockType} L${newBlock.headingLevel ?? '-'} after=${afterBlockId?.slice(0, 8) ?? 'none'} len=${newBlock.textContent.length}`
+        `INSERT tempId=${id.slice(0, 13)} type=${newBlock.blockType} L${newBlock.headingLevel ?? '-'} after=${afterBlockId?.slice(0, 8) ?? 'none'}${beforeBlockId ? ` before=${beforeBlockId.slice(0, 8)}` : ''} len=${newBlock.textContent.length}`
       );
     }
   }

@@ -1,4 +1,4 @@
-// swiftlint:disable type_body_length file_length
+// swiftlint:disable type_body_length
 //
 //  OutlineSidebar.swift
 //  final final
@@ -601,78 +601,20 @@ struct OutlineSidebar: View {
     /// Handle drop onto a section card with position awareness
     /// Uses the constrained level from drop position (determined by horizontal position)
     private func handleDrop(dropped: SectionTransfer, position: DropPosition, targetSection: SectionViewModel) {
-        let newLevel = position.level
-
         // Self-drop: only proceed if level is changing
         if dropped.id == targetSection.id {
-            guard dropped.headerLevel != newLevel else { return }
+            guard dropped.headerLevel != position.level else { return }
         }
 
-        // Calculate target section ID (the section we insert AFTER)
-        // This ID is stable across zoom/filter states, unlike index-based positioning
-        let targetSectionId: String?
-        let insertionIndexForParent: Int  // Only used for parent calculation within filteredSections
-
-        switch position {
-        case .insertBefore(let idx, _):
-            // Insert BEFORE section at idx means insert AFTER section at idx-1
-            targetSectionId = idx > 0 ? filteredSections[idx - 1].id : nil
-            insertionIndexForParent = idx
-        case .insertAfter(let idx, _):
-            targetSectionId = filteredSections[idx].id
-            insertionIndexForParent = idx + 1
-        }
-
-        // Find parent based on level - look backwards for a section with level < newLevel
-        // Exclude the dragged section to prevent circular parent references
-        let newParentId = findParentId(forLevel: newLevel, insertionIndex: insertionIndexForParent, excludingId: dropped.id)
-
-        // Notify parent with structured request using stable section ID
-        let request = SectionReorderRequest(
-            sectionId: dropped.id,
-            targetSectionId: targetSectionId,
-            newLevel: newLevel,
-            newParentId: newParentId,
-            isSubtreeDrag: dropped.isSubtreeDrag,
-            childIds: dropped.childIds
-        )
-        onSectionReorder?(request)
+        // The request names the section to insert AFTER by its stable id, never by index (see `OutlineSidebar+DropRequest.swift`:
+        // a drop above the first VISIBLE card is "after the section in front of it in the document", not "at the start of the document").
+        onSectionReorder?(Self.reorderRequest(for: position, dropped: dropped, visible: filteredSections, all: sections))
     }
 
     /// Handle drop at end of list
     private func handleDropAtEnd(dropped: SectionTransfer, position: DropPosition) {
-        // Use level from drop position (constrained by predecessor)
-        let newLevel = position.level
-        let newParentId = findParentId(forLevel: newLevel, insertionIndex: filteredSections.count, excludingId: dropped.id)
-
-        // Target is the last visible section (insert after it)
-        let targetSectionId = filteredSections.last?.id
-
-        let request = SectionReorderRequest(
-            sectionId: dropped.id,
-            targetSectionId: targetSectionId,
-            newLevel: newLevel,
-            newParentId: newParentId,
-            isSubtreeDrag: dropped.isSubtreeDrag,
-            childIds: dropped.childIds
-        )
-        onSectionReorder?(request)
-    }
-
-    /// Find the appropriate parent ID for a section at the given level and insertion point
-    /// - Parameter excludingId: The ID of the section being moved (to prevent circular references)
-    private func findParentId(forLevel level: Int, insertionIndex: Int, excludingId: String) -> String? {
-        guard level > 1 else { return nil }
-
-        // Look backwards from insertion point for a section with lower level
-        for i in stride(from: insertionIndex - 1, through: 0, by: -1) {
-            let section = filteredSections[i]
-            // Prevent circular reference: exclude the section being moved
-            if section.id != excludingId && section.headerLevel < level {
-                return section.id
-            }
-        }
-        return nil
+        // Level from the drop position (constrained by predecessor); target is the last visible section (insert after it)
+        onSectionReorder?(Self.reorderRequestAtEnd(for: position, dropped: dropped, visible: filteredSections))
     }
 
     private var emptyState: some View {
@@ -735,8 +677,7 @@ struct OutlineSidebar: View {
     }
 }
 // swiftlint:enable type_body_length
-// file_length stays disabled (see the file header) -- it's a whole-file rule, so a scoped
-// enable here wouldn't cover the violation SwiftLint reports at the file's actual end.
+// (The file's `file_length` disable is gone: the drop-request logic moved to OutlineSidebar+DropRequest.swift and the file is under 800 lines.)
 
 /// Leaf view for the sidebar's hover tooltip (bt t-ef411da3, sidebar re-render investigation).
 /// Extracted from `OutlineSidebar.sectionsList`'s `.overlay` closure so that the truncation check

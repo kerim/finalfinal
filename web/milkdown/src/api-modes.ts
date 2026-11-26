@@ -1,7 +1,7 @@
 // Editor mode, cursor, and misc API method implementations for window.FinalFinal
 
 import { type Editor, editorViewCtx, parserCtx, serializerCtx } from '@milkdown/kit/core';
-import { type Node as ProseNode, type ResolvedPos, Slice } from '@milkdown/kit/prose/model';
+import { Slice } from '@milkdown/kit/prose/model';
 import { Selection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { getMarkdown } from '@milkdown/kit/utils';
@@ -144,39 +144,6 @@ export function setTheme(cssVariables: string): void {
     });
 }
 
-/** A textblock's or a Markdown line's text the way the cursor matching compares it: trimmed, runs of whitespace as one space. */
-function normalizedText(text: string): string {
-  return text.trim().replace(/\s+/g, ' ');
-}
-
-/**
- * Whether a Markdown line whose text (syntax stripped) is `strippedLine` stands for a textblock whose text is `blockText`: the same text,
- * or one is the start of the other when the shorter has at least 10 characters (a long line the editor wraps differently). The ONE rule
- * both the choice of the line and the count of earlier copies use, so the count and the candidates agree.
- */
-function lineMatches(strippedLine: string, blockText: string): boolean {
-  if (!strippedLine || !blockText) return false;
-  if (strippedLine === blockText) return true;
-  if (blockText.startsWith(strippedLine) && strippedLine.length >= 10) return true;
-  if (strippedLine.startsWith(blockText) && blockText.length >= 10) return true;
-  return false;
-}
-
-/** How many textblocks before the textblock holding `$pos` match `blockText` under `lineMatches`: the copies of it that come first. */
-function countEarlierMatchingTextblocks(
-  view: import('@milkdown/kit/prose/view').EditorView,
-  $pos: ResolvedPos,
-  blockText: string
-): number {
-  let count = 0;
-  view.state.doc.nodesBetween(0, $pos.before($pos.depth), (node) => {
-    if (!node.isTextblock) return true;
-    if (lineMatches(normalizedText(node.textContent), blockText)) count++;
-    return false;
-  });
-  return count;
-}
-
 /**
  * Map a ProseMirror position to a 1-indexed markdown line number.
  * Uses: text matching → table detection → block-counting fallback.
@@ -184,7 +151,7 @@ function countEarlierMatchingTextblocks(
 function pmPosToMdLine(view: import('@milkdown/kit/prose/view').EditorView, pmPos: number, mdLines: string[]): number {
   const $pos = view.state.doc.resolve(pmPos);
   const parentNode = $pos.parent;
-  const parentText = normalizedText(parentNode.textContent);
+  const parentText = parentNode.textContent.trim().replace(/\s+/g, ' ');
 
   let line = 1;
   let matched = false;
@@ -232,18 +199,28 @@ function pmPosToMdLine(view: import('@milkdown/kit/prose/view').EditorView, pmPo
     }
   }
 
-  // Standard text matching (skip if already matched via table). Every Markdown line that stands for the caret's paragraph is a candidate;
-  // when the paragraph's text repeats (every chapter of a book can carry the same one), the caret's copy is picked by counting: the
-  // (k+1)-th candidate, k being the earlier textblocks that match the same way -- not always the first. Fewer candidates than that: the last.
-  if (!matched) {
-    const candidates: number[] = [];
-    for (let i = 0; i < mdLines.length; i++) {
-      if (lineMatches(stripMarkdownSyntax(mdLines[i]), parentText)) candidates.push(i + 1);
-    }
-    if (candidates.length > 0) {
-      const earlier = $pos.parent.isTextblock ? countEarlierMatchingTextblocks(view, $pos, parentText) : 0;
-      line = candidates[Math.min(earlier, candidates.length - 1)];
+  // Standard text matching (skip if already matched via table)
+  for (let i = 0; i < mdLines.length && !matched; i++) {
+    const stripped = stripMarkdownSyntax(mdLines[i]);
+
+    if (stripped && stripped === parentText) {
+      line = i + 1;
       matched = true;
+      break;
+    }
+
+    // Partial match (for long lines)
+    if (stripped && parentText && parentText.startsWith(stripped) && stripped.length >= 10) {
+      line = i + 1;
+      matched = true;
+      break;
+    }
+
+    // Reverse partial match
+    if (stripped && parentText && stripped.startsWith(parentText) && parentText.length >= 10) {
+      line = i + 1;
+      matched = true;
+      break;
     }
   }
 
@@ -526,31 +503,20 @@ export function setCursorPosition(lineCol: { line: number; column: number }): vo
       });
     }
 
-    // Standard text matching. When the text repeats, the Nth copy on the Markdown side goes to the Nth copy here: k is the number of
-    // earlier Markdown lines with exactly this text, and the (k+1)-th matching block is taken (the last if there are fewer). A block
-    // nested in a matching block (a list item and its paragraph, a quote and its paragraph) is the same copy, so it is not counted again.
+    // Standard text matching
     if (!found) {
-      let earlierCopies = 0;
-      if (targetText) {
-        for (let i = 0; i < line - 1; i++) {
-          if (stripMarkdownSyntax(lines[i]) === targetText) earlierCopies++;
-        }
-      }
-      const matches: { pos: number; node: ProseNode }[] = [];
       view.state.doc.descendants((node, pos) => {
-        if (node.isBlock && normalizedText(node.textContent) === targetText) {
-          matches.push({ pos, node });
+        if (found) return false;
+
+        if (node.isBlock && node.textContent.trim().replace(/\s+/g, ' ') === targetText) {
+          pmPos = pos + 1 + Math.min(textOffset, node.content.size);
+          found = true;
+          matchedBlockStart = pos;
+          matchedBlockEnd = pos + node.nodeSize;
           return false;
         }
         return true;
       });
-      const chosen = matches[Math.min(earlierCopies, matches.length - 1)];
-      if (chosen) {
-        pmPos = chosen.pos + 1 + Math.min(textOffset, chosen.node.content.size);
-        found = true;
-        matchedBlockStart = chosen.pos;
-        matchedBlockEnd = chosen.pos + chosen.node.nodeSize;
-      }
     }
 
     // Fallback: map markdown line to PM block via content line index

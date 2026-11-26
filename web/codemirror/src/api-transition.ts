@@ -31,7 +31,7 @@ import { setContent } from './api';
 import { getEditorView } from './editor-state';
 import { holdTypingPushes, releaseTypingPushes } from './typing-push-hold';
 import { dispatchAsTyping, isTypingTransaction, typingReplay } from './typing-rebase';
-import { isLatched } from './undo-coordinator';
+import { getRegistry, isLatched, matchUndoCarry, reanchorUndoCarry, type UndoCarryIds } from './undo-coordinator';
 
 export interface MarkdownTransitionBeginOk {
   ok: true;
@@ -51,6 +51,12 @@ export interface MarkdownSwapOptions {
   /** `in`: the target is a chapter of the step-1 text. `out`: the step-1 text (a zoomed chapter) is part of the target. */
   kind: 'in' | 'out';
   scrollToStart?: boolean;
+  /** A user zoom OUT only (Swift's `carryAcrossZoomOut`): the ids of the entries on top of the undo and the redo stack. The outgoing
+   * (zoomed) text is compared with each one's saved copy BEFORE the replace; a match is re-anchored to the incoming text right after it,
+   * BEFORE the replay, and the reply says which were carried. An entry the outgoing text does not match is dropped. The ids are an
+   * ARGUMENT of this one swap: nothing is remembered between calls. Absent: the registry is not touched. */
+  carryUndoOpId?: string;
+  carryRedoOpId?: string;
 }
 
 export interface MarkdownSwapOk {
@@ -61,6 +67,8 @@ export interface MarkdownSwapOk {
   raw: string;
   /** Zoom in only: the step-1 text with only the typing done outside the zoomed chapter applied, or null when there was none. */
   outside: string | null;
+  /** Which of the asked-for undo entries were re-anchored to the incoming text (only when the options asked for any). */
+  carried?: { undo: boolean; redo: boolean };
 }
 export interface MarkdownSwapRefused {
   ok: false;
@@ -294,15 +302,41 @@ export function swapTransition(which: number, options: MarkdownSwapOptions): Mar
     if (swapped.update(replaySpec).state.doc.toString() !== plan.expected) return refuse('a filter changed the replay');
   }
 
+  // The undo carry (a user zoom out): which saved copies the outgoing text still matches, read BEFORE anything is replaced.
+  const asksCarry = options.carryUndoOpId !== undefined || options.carryRedoOpId !== undefined;
+  const carryAsked: UndoCarryIds = {
+    ...(options.carryUndoOpId !== undefined ? { undo: options.carryUndoOpId } : {}),
+    ...(options.carryRedoOpId !== undefined ? { redo: options.carryRedoOpId } : {}),
+  };
+  const carryMatched: UndoCarryIds = asksCarry ? matchUndoCarry(carryAsked, live) : {};
+  const registryBefore = asksCarry ? new Map(getRegistry()) : null;
+
   // Recording stops before the swap's own transactions.
   token = null;
   recorded = [];
   baseText = '';
-  setContent(options.text, { scrollToStart: options.scrollToStart === true, origin: 'intentional' });
-  if (replaySpec) dispatchAsTyping(view, replaySpec);
-  // The replay's own 50 ms push carries the text; the push owed for the typing is dropped (noteTypingReplayed's rule).
-  if (!isLatched()) releaseTypingPushes('discard');
-  return { ok: true, replayed: plan.replayed, raw: view.state.doc.toString(), outside: plan.outside };
+  try {
+    setContent(options.text, { scrollToStart: options.scrollToStart === true, origin: 'intentional' });
+    // Re-anchored to the incoming text BEFORE the replay, so the replayed typing sits above the anchor and is never baked into it.
+    const carried: UndoCarryIds = asksCarry ? reanchorUndoCarry(carryMatched, view.state.doc) : {};
+    if (replaySpec) dispatchAsTyping(view, replaySpec);
+    // The replay's own 50 ms push carries the text; the push owed for the typing is dropped (noteTypingReplayed's rule).
+    if (!isLatched()) releaseTypingPushes('discard');
+    return {
+      ok: true,
+      replayed: plan.replayed,
+      raw: view.state.doc.toString(),
+      outside: plan.outside,
+      ...(asksCarry ? { carried: { undo: carried.undo !== undefined, redo: carried.redo !== undefined } } : {}),
+    };
+  } catch (error) {
+    if (registryBefore) {
+      const registry = getRegistry();
+      registry.clear();
+      for (const [opId, entry] of registryBefore) registry.set(opId, entry);
+    }
+    throw error;
+  }
 }
 
 /** Test-only: forgets every transition (web tests). */

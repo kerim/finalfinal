@@ -73,8 +73,10 @@ struct StatusBar: View {
                     // guards the re-entrant zoom-out race -- a click during the async zoom-out
                     // transition (contentState != .idle) must not fire a second, concurrent
                     // performUserZoomOut/zoomOut() call. Mirrors ZoomBreadcrumb's own exit
-                    // button and HeadingZoomClickRouter.decide's contentState == .idle gate.
-                    .disabled(editorState.contentState != .idle)
+                    // button and HeadingZoomClickRouter.decide's contentState == .idle gate. Since the undo-across-a-zoom change it
+                    // is also clickable while a zoomed Cmd-Z / Cmd-Shift-Z / drag runs (`zoomExitClickable`): the click is held by
+                    // `performUserZoomOut`, not run beside the sequence.
+                    .disabled(!editorState.zoomExitClickable)
                     // Must-fix E (review-fix round): one Title-Case phrase for both the tooltip
                     // and the VoiceOver label -- see `zoomExitActionLabel`'s doc comment.
                     .help(zoomExitActionLabel)

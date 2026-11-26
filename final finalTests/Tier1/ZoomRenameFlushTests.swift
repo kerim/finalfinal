@@ -141,10 +141,6 @@ struct ZoomRenameFlushTests {
     // moved away from AT THE FLUSH LEVEL (`EditorViewState.flushContentToDatabase`'s own
     // `zoomedSectionIds = (zoomedSectionIds ?? []).union(...)` line). This test exercises that
     // real call site directly.
-    //
-    // Since t-47694cc4 a sub-heading renamed ALONE keeps its row (see the next test), so it no longer produces the fresh id this
-    // test needs. The rename here is therefore typed together with a new sub-heading, which is not a rename in place: the renamed
-    // child is a fresh row as before, and the new sub-heading is another one.
 
     @Test("renaming a child while zoomed stays in the sidebar, and zoomedSectionIds only grows (never swaps)")
     func renameChildWhileZoomedStaysInSidebar() throws {
@@ -162,28 +158,23 @@ struct ZoomRenameFlushTests {
         ### Child Renamed
 
         Child body.
-
-        ### Extra
-
-        Extra body.
         """
         fixture.state.flushContentToDatabase()
 
         let output = try sidebarOutput(db: fixture.db, pid: fixture.pid, zoomedIds: fixture.state.zoomedSectionIds)
         let titles = Set(output.map { $0.title })
         #expect(titles.contains("Child Renamed"), "sidebar should show the child's new title")
-        #expect(titles.contains("Extra"), "sidebar should show the new sub-heading")
 
         let updatedIds = fixture.state.zoomedSectionIds ?? []
         #expect(originalIds.isSubset(of: updatedIds), "add-only: every original id must still be present")
         #expect(
             updatedIds.count > originalIds.count,
             """
-            M7: a genuinely NEW id (the renamed child's and the new sub-heading's fresh rows) must be ADDED alongside the \
+            M7: a genuinely NEW id (the renamed child's fresh row) must be ADDED alongside the \
             old ones, not substituted in their place -- proves this is a union, not a swap: a \
             regression back to `zoomedSectionIds = newIds` (replace) would still pass the \
             isSubset check above whenever the new set happened to be a superset by coincidence, \
-            but would fail this count check the moment a save actually produces a fresh id \
+            but would fail this count check the moment a rename actually produces a fresh id \
             while the old (now-dead) id is dropped instead of kept
             """
         )
@@ -492,36 +483,5 @@ struct ZoomRenameFlushTests {
             isolatedToastCenter.current == nil,
             "the toast must auto-dismiss once zoom state clears, regardless of which zoom-out path cleared it"
         )
-    }
-}
-
-// MARK: - t-47694cc4: a lone rename keeps its row (an extension: the struct above is at swiftlint's type_body_length limit)
-
-extension ZoomRenameFlushTests {
-    @Test("renaming a child alone while zoomed keeps its row: the sidebar shows the new title and zoomedSectionIds is unchanged")
-    func renameChildAloneWhileZoomedKeepsItsRow() throws {
-        let fixture = try makeFixture()
-        let blocks = try TestFixtureFactory.fetchBlocks(from: fixture.db)
-        let beta = blocks.first { $0.id == fixture.betaId }!
-        let originalIds: Set<String> = [fixture.alphaId, fixture.childId]
-        try zoomOnto(fixture, rootId: fixture.alphaId, sectionIds: originalIds, endSortOrder: beta.sortOrder)
-
-        fixture.state.content = """
-        ## Alpha
-
-        Body.
-
-        ### Child Renamed
-
-        Child body.
-        """
-        fixture.state.flushContentToDatabase()
-
-        let renamed = try #require(
-            try TestFixtureFactory.fetchBlocks(from: fixture.db).first { $0.textContent == "Child Renamed" }, "the renamed child is stored")
-        #expect(renamed.id == fixture.childId, "t-47694cc4: a sub-heading renamed alone keeps its row")
-        #expect(fixture.state.zoomedSectionIds == originalIds, "no fresh id: nothing is added to the zoomed ids")
-        let output = try sidebarOutput(db: fixture.db, pid: fixture.pid, zoomedIds: fixture.state.zoomedSectionIds)
-        #expect(Set(output.map { $0.title }).contains("Child Renamed"), "sidebar should show the child's new title")
     }
 }

@@ -76,11 +76,15 @@ import { buildReplayDryRun, inspectPress, type PressInspection, rebaseTypingStep
 import { idsByOffsetFromPayload, idsOfDocumentAtPress } from './typing-route';
 import {
   allocatePressNumber,
+  getRegistry,
   getTransitionConfirms,
   getTransitionToken,
   getTypingCollector,
   isLatched,
+  matchUndoCarry,
+  reanchorUndoCarry,
   setTransitionToken,
+  type UndoCarryIds,
 } from './undo-coordinator';
 
 export interface TransitionBeginOk {
@@ -108,6 +112,13 @@ export interface SwapTransitionOptions {
   /** Phase 5 job A10: typing replayed at the very point where the target inserted text goes after that text (the target's text there was
    * typed first, in the outgoing Markdown page). Default false (the zoom). */
   carriedTextFirst?: boolean;
+  /** A user zoom OUT only (Swift's `carryAcrossZoomOut`): the ids of the entries on top of the undo and the redo stack. The outgoing
+   * (zoomed) document is compared with each one's saved copy BEFORE the replace; a match is re-anchored to the incoming document right
+   * after it, BEFORE the replay (so the replayed typing sits above the anchor as history steps), and the reply says which were carried.
+   * An entry the outgoing document does not match (typing since the drag, before the transition or during it) is dropped. The ids are an
+   * ARGUMENT of this one swap: nothing is remembered between calls. Absent: the registry is not touched (every other transition). */
+  carryUndoOpId?: string;
+  carryRedoOpId?: string;
 }
 
 export interface SwapTransitionOk {
@@ -118,6 +129,8 @@ export interface SwapTransitionOk {
   dropped: number;
   /** Typing in blocks the target does not hold, as an ordinary batch: Swift writes it through the queue right after the swap. */
   outside: BlockChanges;
+  /** Which of the asked-for undo entries were re-anchored to the incoming document (only when the options asked for any). */
+  carried?: { undo: boolean; redo: boolean };
 }
 export interface SwapTransitionRefused {
   ok: false;
@@ -395,6 +408,14 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
     if (!check.ok) return refuse(`unplaceable: ${check.reason ?? ''}`);
   }
 
+  // The undo carry (a user zoom out): which saved copies the outgoing document still matches, read BEFORE anything is replaced.
+  const asksCarry = options.carryUndoOpId !== undefined || options.carryRedoOpId !== undefined;
+  const carryAsked: UndoCarryIds = {
+    ...(options.carryUndoOpId !== undefined ? { undo: options.carryUndoOpId } : {}),
+    ...(options.carryRedoOpId !== undefined ? { redo: options.carryRedoOpId } : {}),
+  };
+  const carryMatched: UndoCarryIds = asksCarry ? matchUndoCarry(carryAsked, view.state.doc) : {};
+
   // (4)
   flushPendingBlockChanges();
   taken = getBlockChanges();
@@ -408,6 +429,9 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
     managed: getManagedBlockIds(),
     zoomMode: getBlockIdZoomMode(),
   };
+  // The registry as it is now, put back with the document when a failure after the replace undoes it (the carry rewrites it below).
+  const registryBefore = asksCarry ? new Map(getRegistry()) : null;
+  let carried: UndoCarryIds | null = null;
   let replayed = 0;
   let dropped = 0;
   try {
@@ -448,6 +472,10 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
     }
     afterReplaceHook?.();
 
+    // The undo carry, step 2: the matched entries are re-anchored to the incoming document BEFORE the replay, so the replayed typing sits
+    // above the anchor (as history steps) and is never baked into it; every other entry is dropped.
+    if (asksCarry) carried = reanchorUndoCarry(carryMatched, view.state.doc);
+
     // (6) synchronous, where setContentWithBlockIds defers to the next animation frame: a key in that frame would be swallowed.
     resetAndSnapshot(view.state.doc);
     setSyncPaused(false);
@@ -485,9 +513,20 @@ export function swapTransition(token: number, options: SwapTransitionOptions): S
       `transition swap token=${token} ok=true blocks=${options.blockIds.length} replayed=${replayed} dropped=${dropped} ` +
         `outside ${sizeOf(outside)} jsMs=${Math.round(performance.now() - began)}`
     );
-    return { ok: true, replayed, dropped, outside };
+    return {
+      ok: true,
+      replayed,
+      dropped,
+      outside,
+      ...(asksCarry ? { carried: { undo: carried?.undo !== undefined, redo: carried?.redo !== undefined } } : {}),
+    };
   } catch (e) {
     putBack(view, saved);
+    if (registryBefore) {
+      const registry = getRegistry();
+      registry.clear();
+      for (const [opId, entry] of registryBefore) registry.set(opId, entry);
+    }
     const message = describeError(e);
     return refuse(`exception: ${message}`.slice(0, 200));
   }

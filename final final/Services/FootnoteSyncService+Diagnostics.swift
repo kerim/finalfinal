@@ -189,4 +189,24 @@ extension FootnoteSyncService {
     func fnDiagLifecycle(_ what: String) {
         FootnoteDiag.log("lifecycle \(what) pending=\(pendingUpdate != nil) deferredCheck=\(deferredCheck != nil) state=\(state)")
     }
+
+    // MARK: - the posted-renumber guards (round 3, diagnosis 1)
+
+    /// Sets `postedRenumberAwaitsCopy` and logs every set to true and every true -> false change, naming who did it (a call site, or the
+    /// post). A no-change write logs nothing.
+    func setPostedRenumberAwaitsCopy(_ value: Bool, _ why: String) {
+        let was = postedRenumberAwaitsCopy
+        postedRenumberAwaitsCopy = value
+        guard value || was else { return }
+        FootnoteDiag.log("posted-renumber flag \(was) -> \(value) by \(why) postedRefs=\(FootnoteDiag.labels(lastPostedRenumberRefs ?? [])) " +
+            "generation=\(syncGeneration)")
+    }
+
+    /// What `resyncNow` found when its read came back: the flag, whether a text record exists and whether it equals the text read, and which
+    /// of the two decides the skip. Lengths and booleans only, never text.
+    func fnDiagResyncRead(refs: [String], content: String, hasRead: Bool, allowRenumber: Bool, textMatches: Bool) {
+        FootnoteDiag.log("resyncNow read: refs=\(FootnoteDiag.labels(refs)) chars=\(content.utf16.count) hasRead=\(hasRead) " +
+            "allowRenumber=\(allowRenumber) flag=\(postedRenumberAwaitsCopy) textRecord=\(lastPostedRenumberContent != nil) " +
+            "textMatches=\(textMatches) postedRefs=\(FootnoteDiag.labels(lastPostedRenumberRefs ?? [])) generation=\(syncGeneration)")
+    }
 }

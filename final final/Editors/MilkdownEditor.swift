@@ -135,6 +135,10 @@ struct MilkdownEditor: NSViewRepresentable {
     /// Used for acknowledgement-based sync during zoom transitions
     var onContentAcknowledged: (() -> Void)?
 
+    /// t-ba597502 (fix B): told when `handleContentPush` refuses a page report that carries text Swift does not hold (see the Coordinator
+    /// property of the same name).
+    var onContentPushDropped: (() -> Void)?
+
     /// Callback to provide the WebView reference (for find operations)
     var onWebViewReady: ((WKWebView) -> Void)?
 
@@ -235,6 +239,7 @@ struct MilkdownEditor: NSViewRepresentable {
         context.coordinator.contentState = contentState
         context.coordinator.contentGeneration = contentGeneration
         context.coordinator.onContentAcknowledged = onContentAcknowledged
+        context.coordinator.onContentPushDropped = onContentPushDropped
         context.coordinator.onSectionIdChange = onSectionIdChange
         context.coordinator.onSelectionChange = onSelectionChange
 

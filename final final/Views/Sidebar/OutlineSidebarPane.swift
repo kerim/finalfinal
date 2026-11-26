@@ -123,7 +123,7 @@ struct OutlineSidebarPane: View {
                 ZoomBreadcrumb(
                     zoomedSection: zoomedSection,
                     onZoomOut: onZoomOutFromBreadcrumb,
-                    isZoomOutDisabled: editorState.contentState != .idle
+                    isZoomOutDisabled: !editorState.zoomExitClickable
                 )
                 Divider()
             }
@@ -159,7 +159,7 @@ struct OutlineSidebarPane: View {
                 currentSectionId: editorState.currentSectionId,
                 onZoomToSection: onZoomToSection,
                 onZoomOut: onZoomOutFromSidebar,
-                canZoomOut: editorState.contentState == .idle,
+                canZoomOut: editorState.zoomExitClickable,
                 onDragStarted: onDragStarted,
                 onDragEnded: onDragEnded,
                 onDuplicateSection: onDuplicateSection,

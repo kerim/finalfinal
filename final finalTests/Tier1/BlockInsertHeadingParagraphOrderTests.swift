@@ -198,4 +198,178 @@ struct BlockInsertHeadingParagraphOrderTests {
             + "(heading=\(headingSO), paragraph=\(paragraphSO)) — otherwise export would show the paragraph before its own heading"
         #expect(headingSO < paragraphSO, Comment(rawValue: regressionMessage))
     }
+
+    // MARK: - Scenario E: zoomed front insert (t-ef12ff75, reproducer R4)
+    //
+    // Zoomed into a section, the user puts a new first block above the zoomed heading (caret at the start of the heading, Return, type).
+    // In zoom mode the editor never sends `atDocumentStart` (the zoomed view's position 0 is not the document's), and a block at position 0
+    // has no block before it in the zoomed view, so it also has no `afterBlockId`: the insert carries NO placement at all and Swift falls
+    // back to appending it at the END of the whole book (zoom out shows "front test" after the last chapter). The editor now names the
+    // block that FOLLOWS the new one (`beforeBlockId`, the first following block with a real id) and Swift places the row between that
+    // block's predecessor and the block itself.
+
+    @Test("E: a zoomed front insert (no afterBlockId, no atDocumentStart) lands directly before its anchor heading, not at the end")
+    func zoomFrontInsertLandsBeforeAnchorNotAtEnd() throws {
+        let content = """
+        # One
+
+        Paragraph of One.
+
+        # Two
+
+        Paragraph of Two.
+        """
+        let db = try TestFixtureFactory.createTemporary(content: content)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let rows = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
+        #expect(rows.count == 4, "precondition: heading, paragraph, heading, paragraph; got \(rows.map(\.textContent))")
+        let paragraphOfOne = try #require(rows.first { $0.textContent == "Paragraph of One." })
+        let headingTwo = try #require(rows.first { $0.textContent == "Two" })
+
+        // Zoomed into "Two": the page holds [new paragraph, "Two", "Paragraph of Two."]. The new block is the zoomed view's first, so it
+        // names the block that follows it: the heading "Two".
+        let changes = BlockChanges(inserts: [
+            BlockInsert(tempId: "temp-front", blockType: "paragraph", textContent: "front test",
+                        markdownFragment: "front test", headingLevel: nil, afterBlockId: nil, beforeBlockId: headingTwo.id)
+        ])
+        let mapping = try db.applyBlockChangesFromEditor(changes, for: pid)
+
+        let after = try TestFixtureFactory.fetchBlocks(from: db)
+        let inserted = try #require(after.first { $0.id == mapping["temp-front"] }, "the insert was not applied: \(mapping)")
+        #expect(
+            inserted.sortOrder > paragraphOfOne.sortOrder && inserted.sortOrder < headingTwo.sortOrder,
+            Comment(rawValue: "sortOrder \(inserted.sortOrder) is not between \(paragraphOfOne.sortOrder) and \(headingTwo.sortOrder): " +
+                "the front insert landed at the end of the book"))
+    }
+
+    // MARK: - Scenario E, the other ways a zoomed front insert reaches the database (t-ef12ff75)
+
+    private static let twoChapters = """
+    # One
+
+    Paragraph of One.
+
+    # Two
+
+    Paragraph of Two.
+    """
+
+    private func frontInsert(_ tempId: String, text: String, afterBlockId: String? = nil, beforeBlockId: String?) -> BlockInsert {
+        BlockInsert(tempId: tempId, blockType: "paragraph", textContent: text, markdownFragment: text, headingLevel: nil,
+                    afterBlockId: afterBlockId, beforeBlockId: beforeBlockId)
+    }
+
+    @Test("E2: zoomed into the FIRST chapter, a front insert lands above its heading, which is the first row of the book")
+    func zoomFrontInsertAboveTheFirstRowOfTheBook() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let headingOne = try #require(try TestFixtureFactory.fetchBlocks(from: db).first { $0.textContent == "One" })
+
+        let mapping = try db.applyBlockChangesFromEditor(
+            BlockChanges(inserts: [frontInsert("temp-front", text: "front test", beforeBlockId: headingOne.id)]), for: pid)
+
+        let order = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
+        #expect(order.map(\.textContent) == ["front test", "One", "Paragraph of One.", "Two", "Paragraph of Two."],
+                "the new block is the first row of the book, above the zoomed heading: \(order.map(\.textContent))")
+        #expect(order.first?.id == mapping["temp-front"])
+    }
+
+    @Test("E3: two new blocks on top of the zoomed view: the first names the heading, the second follows the first; both sit above the heading")
+    func twoZoomFrontInsertsInOneBatch() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let headingTwo = try #require(try TestFixtureFactory.fetchBlocks(from: db).first { $0.textContent == "Two" })
+
+        let changes = BlockChanges(inserts: [
+            frontInsert("temp-a", text: "front A", beforeBlockId: headingTwo.id),
+            frontInsert("temp-b", text: "front B", afterBlockId: "temp-a", beforeBlockId: nil)
+        ])
+        _ = try db.applyBlockChangesFromEditor(changes, for: pid)
+
+        let order = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }.map(\.textContent)
+        #expect(order == ["One", "Paragraph of One.", "front A", "front B", "Two", "Paragraph of Two."], "got \(order)")
+    }
+
+    @Test("E4: a before-anchor that a newer batch deleted re-anchors after the deleted row's own predecessor, never at the end")
+    func zoomFrontInsertWhoseAnchorWasDeletedFollowsTheTombstone() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let paragraphOfOne = try #require(try TestFixtureFactory.fetchBlocks(from: db).first { $0.textContent == "Paragraph of One." })
+
+        // "gone-heading" was the row right after "Paragraph of One."; a newer batch deleted it, and the writer kept that as a tombstone.
+        let result = try db.applyBlockChangesFromEditor(
+            BlockChanges(inserts: [frontInsert("temp-front", text: "front test", beforeBlockId: "gone-heading")]),
+            for: pid, stamp: .unguarded, tombstones: ["gone-heading": .after(paragraphOfOne.id)])
+
+        #expect(result.reanchoredInserts == ["temp-front"])
+        let order = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }.map(\.textContent)
+        #expect(order == ["One", "Paragraph of One.", "front test", "Two", "Paragraph of Two."], "got \(order)")
+    }
+
+    // Judge ruling (t-ef12ff75, F7/F18): the text the user typed is kept, not dropped as stale. An `afterBlockId` whose row is gone with
+    // no tombstone is still rejected (the whole coordinate space may be gone); a zoomed front insert has no other placement to fall back
+    // to than the one an insert with no anchor always had, the end of the book.
+    @Test("E5: a before-anchor that is gone with no tombstone keeps the text: the row is made at the end of the book, nothing is rejected")
+    func zoomFrontInsertWithAnUnknownAnchorIsKeptAtTheEndOfTheBook() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+
+        let result = try db.applyBlockChangesFromEditor(
+            BlockChanges(inserts: [frontInsert("temp-front", text: "front test", beforeBlockId: "never-existed")]),
+            for: pid, stamp: .unguarded)
+
+        #expect(result.rejectedStaleAnchorInserts.isEmpty, "the insert is not dropped as stale")
+        let order = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }
+        #expect(order.map(\.textContent) == ["One", "Paragraph of One.", "Two", "Paragraph of Two.", "front test"],
+                "the text is kept, after the last row of the book: \(order.map(\.textContent))")
+        #expect(order.last?.id == result.idMapping["temp-front"], "the new row is the one the insert's temp id was confirmed to")
+    }
+
+    @Test("E5b: the same for an afterBlockId whose row is gone with no tombstone: still rejected, still no row (unchanged rule)")
+    func staleAfterAnchorWithNoTombstoneIsStillRejected() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let before = try TestFixtureFactory.fetchBlocks(from: db).count
+
+        let result = try db.applyBlockChangesFromEditor(
+            BlockChanges(inserts: [frontInsert("temp-after", text: "after test", afterBlockId: "never-existed", beforeBlockId: nil)]),
+            for: pid, stamp: .unguarded)
+
+        #expect(result.rejectedStaleAnchorInserts == ["temp-after"])
+        #expect(try TestFixtureFactory.fetchBlocks(from: db).count == before, "no row was made for the stale insert")
+    }
+
+    @Test("E6: a zoomed front insert cancelled by its own delete hands its before-anchor on to the insert that followed it")
+    func cancelledZoomFrontInsertHandsItsBeforeAnchorOn() throws {
+        let db = try TestFixtureFactory.createTemporary(content: Self.twoChapters)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let headingTwo = try #require(try TestFixtureFactory.fetchBlocks(from: db).first { $0.textContent == "Two" })
+
+        // Return, Return, then Backspace over the first new block: A is inserted and deleted in one batch; B followed A.
+        let changes = BlockChanges(inserts: [
+            frontInsert("temp-a", text: "front A", beforeBlockId: headingTwo.id),
+            frontInsert("temp-b", text: "front B", afterBlockId: "temp-a", beforeBlockId: nil)
+        ], deletes: ["temp-a"])
+        _ = try db.applyBlockChangesFromEditor(changes, for: pid)
+
+        let order = try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }.map(\.textContent)
+        #expect(order == ["One", "Paragraph of One.", "front B", "Two", "Paragraph of Two."], "got \(order)")
+    }
+
+    @Test("E7: beforeBlockId is optional on the wire: an older batch decodes without it, a newer one keeps it")
+    func beforeBlockIdIsOptionalOnTheWire() throws {
+        let older = Data(#"{"tempId":"temp-1","blockType":"paragraph","textContent":"x","markdownFragment":"x","afterBlockId":"blk-1"}"#.utf8)
+        let decodedOlder = try JSONDecoder().decode(BlockInsert.self, from: older)
+        #expect(decodedOlder.beforeBlockId == nil)
+        #expect(decodedOlder.afterBlockId == "blk-1")
+
+        let newer = Data(#"{"tempId":"temp-2","blockType":"paragraph","textContent":"y","markdownFragment":"y","beforeBlockId":"blk-2"}"#.utf8)
+        let decodedNewer = try JSONDecoder().decode(BlockInsert.self, from: newer)
+        #expect(decodedNewer.beforeBlockId == "blk-2")
+        #expect(decodedNewer.afterBlockId == nil)
+
+        // Re-anchoring after a temp id was minted keeps the before-anchor; a tombstone substitute replaces it.
+        #expect(decodedNewer.reanchored(afterBlockId: nil, atDocumentStart: nil).beforeBlockId == "blk-2")
+        #expect(decodedNewer.reanchored(afterBlockId: "blk-3", atDocumentStart: nil, beforeBlockId: nil).beforeBlockId == nil)
+    }
 }

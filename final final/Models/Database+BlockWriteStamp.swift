@@ -512,7 +512,8 @@ extension ProjectDatabase {
     }
 
     /// Whether inserting `insert` where it is anchored would leave a gap below `crowdedSortOrderGap` (the new
-    /// row lands at the midpoint, so each side gets half of the gap that exists now). False for an append at the
+    /// row lands at the midpoint, so each side gets half of the gap that exists now; the same for a zoomed front insert,
+    /// which lands just before its `beforeBlockId`). False for an append at the
     /// end (it lands a full 1.0 after the last row) and for an anchor that does not resolve (`processEditorInserts`
     /// rejects it or falls back as it always does).
     private static func insertWouldCrowd(
@@ -531,6 +532,17 @@ extension ProjectDatabase {
             guard let first = try Double.fetchOne(
                 db, sql: "SELECT MIN(sortOrder) FROM block WHERE projectId = ?", arguments: [projectId]) else { return false }
             return first / 2.0 < crowdedSortOrderGap
+        }
+        if let rawBeforeId = insert.beforeBlockId {
+            // t-ef12ff75: a zoomed front insert lands between the row before its anchor and the anchor (half way down from the top when
+            // nothing is before it, like the doc-start case).
+            let beforeId = idMapping[rawBeforeId] ?? rawBeforeId
+            guard let before = try Double.fetchOne(
+                db, sql: "SELECT sortOrder FROM block WHERE id = ?", arguments: [beforeId]) else { return false }
+            let previous = try Double.fetchOne(
+                db, sql: "SELECT MAX(sortOrder) FROM block WHERE projectId = ? AND sortOrder < ?",
+                arguments: [projectId, before]) ?? 0
+            return (before - previous) / 2.0 < crowdedSortOrderGap
         }
         return false
     }

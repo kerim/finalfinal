@@ -259,6 +259,7 @@ extension ContentView {
             at: annotation.charOffset,
             isCompleted: annotation.isCompleted
         )
+        editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
 
         // Database will be updated via sync service when content changes
     }
@@ -314,6 +315,7 @@ extension ContentView {
 
         // 5. Push to editor
         editorState.content = result.markdown
+        editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
 
         // 6. Re-enable sync after delay
         Task {
@@ -495,6 +497,7 @@ extension ContentView {
             // `handleProjectClosed`) already uses.
             let fresh = await blockSyncService.fetchContentFromWebView(timeout: .seconds(2)) ?? editorState.content
             editorState.content = fresh
+            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
 
             // Recalculate zoom range using count-based boundary. Reads `editorState.
             // content`, already updated to `fresh` above, so this and everything below
@@ -517,6 +520,7 @@ extension ContentView {
 
             let combined = body + miniNotesSection
             editorState.content = combined
+            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
             // Set pending image meta for CodeMirror (footnote insertion doesn't change figures)
             if let result = fetchBlocksWithIds() {
                 editorState.pendingImageMeta = result.imageMeta
@@ -566,7 +570,7 @@ extension ContentView {
               let zoomedId = editorState.zoomedSectionId,
               let headingBlock = try? db.fetchBlock(id: zoomedId) else { return }
 
-        let newStart = headingBlock.sortOrder
+        let headingStart = headingBlock.sortOrder
 
         // Count body blocks in zoom scope (same approach as flushContentToDatabase)
         let (body, _) = SectionSyncService.stripZoomNotes(from: editorState.content)
@@ -579,9 +583,14 @@ extension ContentView {
             projectId: projectId,
             notesHeaderName: try? db.fetchNotesHeadingTitle(projectId: projectId)
         )
-        let newEnd = newStart + Double(bodyBlocks.count)
-
         let allBlocks = (try? db.fetchBlocks(projectId: projectId)) ?? []
+        // t-ef12ff75: the start is the zoomed heading's number, or lower when a block was put above the heading while zoomed (a zoomed
+        // front insert: `widenZoomedBlockRange`). Resetting it to the heading's would drop that block from the next refilter.
+        let newStart = editorState.zoomRangeStart(headingSortOrder: headingStart, allBlocks: allBlocks)
+        // The body count includes the blocks above the heading, which sit BELOW `headingStart`: the end is that many rows nearer, or it
+        // would overshoot into the next section by as many rows.
+        let rowsAboveHeading = allBlocks.filter { $0.sortOrder >= newStart && $0.sortOrder < headingStart }.count
+        let newEnd = headingStart + Double(bodyBlocks.count - rowsAboveHeading)
         let blockAtEnd = allBlocks.first { $0.sortOrder >= newEnd }
 
         editorState.zoomedBlockRange = (start: newStart, end: blockAtEnd?.sortOrder)

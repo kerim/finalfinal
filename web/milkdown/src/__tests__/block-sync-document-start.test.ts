@@ -126,6 +126,76 @@ describe('detectChanges — atDocumentStart flag on position-0 inserts', () => {
     expect(trailingInsert?.afterBlockId).toBe(existingId);
     expect(trailingInsert?.atDocumentStart).toBeFalsy();
   });
+
+  // t-ef12ff75 (reproducer R5): zoomed into a section, a new block above the zoomed heading is the zoomed view's
+  // first block. It has no block before it (so no afterBlockId) and zoom mode suppresses atDocumentStart, so the
+  // insert carried NO placement and Swift appended it at the END of the whole book. The insert must name the
+  // block that FOLLOWS it (`beforeBlockId`, the first following block with a real, non-temp id).
+  // `beforeBlockId` is read through a loose type here: the field is added to BlockInsert by the fix.
+  type InsertWithBefore = {
+    tempId: string;
+    afterBlockId?: string;
+    atDocumentStart?: boolean;
+    beforeBlockId?: string;
+    textContent: string;
+  };
+
+  // The zoomed view the app has: one block whose id Swift supplied (a real row id, not a `temp-` one) and zoom mode
+  // on. (A bare makeEditor() gives every block a `temp-` id, which the fix must skip.) Fake timers carry the
+  // RAF-deferred unpause of setContentWithBlockIds and the 100 ms detect debounce; always drained and restored.
+  async function withZoomedRealBlock(run: (editor: Editor) => Promise<void>): Promise<void> {
+    const editor = await makeEditor('Old unrelated content.');
+    setEditorInstance(editor);
+    vi.useFakeTimers();
+    try {
+      setContentWithBlockIds('Existing paragraph.', ['real-para-id'], { zoomMode: true, scrollToStart: true });
+      await vi.runOnlyPendingTimersAsync();
+      expect(getAllBlockIds().get(0)).toBe('real-para-id');
+      await run(editor);
+    } finally {
+      while (vi.getTimerCount() > 0) {
+        await vi.runOnlyPendingTimersAsync();
+      }
+      vi.useRealTimers();
+    }
+  }
+
+  it('zoom mode: a new first block carries beforeBlockId of the next real block', async () => {
+    await withZoomedRealBlock(async (editor) => {
+      const view = editor.ctx.get(editorViewCtx);
+      const headingNode = view.state.schema.nodes.heading!.create({ level: 2 }, view.state.schema.text('Front block'));
+      view.dispatch(view.state.tr.insert(0, headingNode));
+      await vi.advanceTimersByTimeAsync(100);
+
+      const changes = getBlockChanges();
+      const frontInsert = changes.inserts.find((i) => i.textContent === 'Front block') as InsertWithBefore | undefined;
+      expect(frontInsert).toBeDefined();
+      expect(frontInsert?.afterBlockId).toBeUndefined();
+      expect(frontInsert?.atDocumentStart).toBeFalsy();
+      expect(frontInsert?.beforeBlockId).toBe('real-para-id');
+    });
+  });
+
+  it('zoom mode: two new blocks on top: the first names the real block after them, the second follows the first', async () => {
+    await withZoomedRealBlock(async (editor) => {
+      const view = editor.ctx.get(editorViewCtx);
+      const schema = view.state.schema;
+      const first = schema.nodes.paragraph!.create({}, schema.text('Front one'));
+      const second = schema.nodes.paragraph!.create({}, schema.text('Front two'));
+      view.dispatch(view.state.tr.insert(0, [first, second]));
+      await vi.advanceTimersByTimeAsync(100);
+
+      const changes = getBlockChanges();
+      const firstInsert = changes.inserts.find((i) => i.textContent === 'Front one') as InsertWithBefore | undefined;
+      const secondInsert = changes.inserts.find((i) => i.textContent === 'Front two') as InsertWithBefore | undefined;
+      expect(firstInsert).toBeDefined();
+      expect(secondInsert).toBeDefined();
+      expect(firstInsert?.afterBlockId).toBeUndefined();
+      expect(firstInsert?.beforeBlockId).toBe('real-para-id');
+      expect(secondInsert?.afterBlockId).toBe(firstInsert?.tempId);
+      expect(secondInsert?.beforeBlockId).toBeUndefined();
+    });
+  });
 });
 
 // Regression tests for the zoom-entry "atDocumentStart" flag race window.

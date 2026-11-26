@@ -99,6 +99,9 @@ extension StructuralUndoController {
     func queuedSnapshotUndo(entry: StructuralEntry, direction: UndoDirection, snapshotId: String) async -> UndoResult? {
         let result = await queuedSnapshotUndoRoute(entry: entry, direction: direction, snapshotId: snapshotId)
         if result == nil { await releaseHeldTypingForOldBody() }
+        // Undo across a zoom: an entry a zoom out carried has no usable saved editor state, so this press put the snapshot's document in
+        // with the whole replace; its saved copies are pointed at what is on screen now (StructuralUndoController+ZoomedUndo.swift).
+        if result == .performed { await reanchorCarriedEntryAfterPress(opId: entry.id, direction: direction) }
         return result
     }
 

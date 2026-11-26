@@ -171,7 +171,8 @@ declare global {
       // clearStructuralUndoState (eviction), does NOT clear editor text-undo history.
       clearFailedStructuralOpEntry: (opId: string) => void;
       // Barrier/eviction JS-side clears (Phase 5, plan §4.1/§4.5/§5 backlog).
-      clearStructuralUndoRegistry: () => void;
+      // `keep` (optional): a user zoom-out's carry, the ids of the entries that survive the clear (see undo-coordinator.ts).
+      clearStructuralUndoRegistry: (keep?: readonly string[]) => void;
       // MF-1 (Phase 5 review round): scoped to one evicted opId, not a whole-registry clear.
       clearStructuralUndoState: (opId: string) => void;
       // Editor-first structural commands in Markdown mode (t-4a8fd8af). The JSON contract is documented at the top of

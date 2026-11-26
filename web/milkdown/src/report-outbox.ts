@@ -210,7 +210,8 @@ export function applyOps(
   }
 }
 
-/** Every pending insert anchored on `cancelled` is placed where `cancelled` was to go: after the same block, or at the document start.
+/** Every pending insert anchored on `cancelled` is placed where `cancelled` was to go: after the same block, at the document start, or
+ * (the zoomed view's first block, t-ef12ff75) before the same block.
  * A chain cancelled one by one resolves itself, because each cancel copies an anchor that is already resolved. The map's order does
  * not change, so Swift (which places a batch's inserts in order and resolves a temp-id anchor from the ids it has just made) still
  * has the new anchor before it is needed. */
@@ -221,6 +222,7 @@ function reanchorInsertsAfter(maps: PendingMaps, cancelled: BlockInsert): void {
       ...insert,
       afterBlockId: cancelled.afterBlockId,
       atDocumentStart: cancelled.atDocumentStart,
+      beforeBlockId: cancelled.beforeBlockId,
     });
   }
 }

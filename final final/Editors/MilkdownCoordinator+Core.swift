@@ -45,6 +45,10 @@ extension MilkdownEditor {
         /// Callback for selection changes (selected text; empty = deselected)
         var onSelectionChange: ((String) -> Void)?
 
+        /// t-ba597502 (fix B): called by `handleContentPush` when it refuses a page report (a rebuild or transition is running) whose text
+        /// differs from the one Swift holds (`lastPushedContent`). ContentView records it (`EditorViewState.notePageReportDropped`).
+        var onContentPushDropped: (() -> Void)?
+
         var pollingTimer: Timer?
         var lastReceivedFromEditor: Date = .distantPast
         var lastPushedContent: String = ""

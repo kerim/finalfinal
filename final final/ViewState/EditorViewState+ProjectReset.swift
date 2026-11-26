@@ -25,6 +25,7 @@ extension EditorViewState {
 
         // Reset content
         content = ""
+        resetRebuildMergeState()   // t-ba597502: the editor's last report, a marked merge and a refused report belonged to the project going away
         sourceContent = ""
         sourceAnchors = []
 

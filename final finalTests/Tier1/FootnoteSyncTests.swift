@@ -650,3 +650,428 @@ extension FootnoteSyncTests {
         #expect(afterLabels == Set(["1", "2", "3"]), "Guaranteed resync recovers the dropped [^2] entry")
     }
 }
+
+// MARK: - Out-of-order references after a committed write (t-e5a271c1 / t-8dc76a0b, reproducer R1)
+//
+// A section move (drag in the Outline sidebar) changes the ORDER of the footnote references in the text but not which labels exist. The
+// renumber the service would make ends in 1..N, the same list it last committed. `performFootnoteUpdate` hashes that AFTER-renumber list
+// and returned at its `contentHash != lastRenumberedHash` guard, so a reorder that nothing had made the service forget (a zoomed drag, a
+// timer check after a move, the settle of a second command) was skipped for good: references and Notes stayed out of reading order. The
+// guard must skip only when there is nothing to renumber AND the labels equal the committed ones.
+
+/// The `.renumberFootnotes` notifications posted while it is alive, with their mappings (the same recorder as ReorderFootnoteSettleTests
+/// keeps private). Observed without a queue, so a post made on the main thread has been recorded when `post` returns.
+private final class FootnoteSyncRenumberLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [[String: String]] = []
+    private var token: NSObjectProtocol?
+
+    init() {
+        token = NotificationCenter.default.addObserver(forName: .renumberFootnotes, object: nil, queue: nil) { [weak self] note in
+            guard let self else { return }
+            let mapping = (note.userInfo?["mapping"] as? [String: String]) ?? [:]
+            self.lock.lock()
+            self.recorded.append(mapping)
+            self.lock.unlock()
+        }
+    }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
+    var mappings: [[String: String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+}
+
+extension FootnoteSyncTests {
+    @Test("""
+        R1: after a write committed [1,2,3], a resync whose references read [3,1,2] (the chapter holding [^3] was moved to the top) \
+        renumbers them to 1,2,3 and moves each Notes definition with its reference, instead of being skipped as "nothing changed"
+        """)
+    @MainActor
+    func outOfOrderRefsAfterCommittedWriteStillRenumber() async throws {
+        let original = """
+        Alpha[^1] beta[^2] gamma[^3].
+
+        # Notes
+
+        [^1]: Text of A.
+
+        [^2]: Text of B.
+
+        [^3]: Text of C.
+        """
+        // The text after a move that put the paragraph with [^3] first. A move never touches the editor's Notes.
+        let moved = """
+        Gamma[^3] alpha[^1] beta[^2].
+
+        # Notes
+
+        [^1]: Text of A.
+
+        [^2]: Text of B.
+
+        [^3]: Text of C.
+        """
+        let db = try TestFixtureFactory.createTemporary(content: original)
+        let projectId = try TestFixtureFactory.getProjectId(from: db)
+        let service = FootnoteSyncService()
+        service.configure(database: db, projectId: projectId)
+
+        // The write every session starts with (the open-time check): [1,2,3] is committed, the Notes already match.
+        await service.resyncNow(footnoteRefs: ["1", "2", "3"], projectId: projectId, fullContent: original)
+        #expect(service.lastKnownRefs == ["1", "2", "3"], "precondition: [1,2,3] is committed")
+        let log = FootnoteSyncRenumberLog()
+
+        // The move's resync. The references read in the new order; the rule (renumber into reading order) says 3->1, 1->2, 2->3.
+        await service.resyncNow(footnoteRefs: ["3", "1", "2"], projectId: projectId, fullContent: moved)
+
+        let expectedMapping = ["3": "1", "1": "2", "2": "3"]
+        let ours = log.mappings.filter { $0 == expectedMapping }
+        #expect(
+            ours.count == 1,
+            "the editor was never told to renumber [3,1,2] into [1,2,3] (the lastRenumberedHash guard skipped it): posted \(log.mappings)")
+
+        // Row k holds the note of the reference that now reads k-th: C, A, B.
+        let definitions = try TestFixtureFactory.fetchBlocks(from: db)
+            .filter { $0.isNotes && $0.blockType == .paragraph }
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map(\.markdownFragment)
+        #expect(
+            definitions == ["[^1]: Text of C.", "[^2]: Text of A.", "[^3]: Text of B."],
+            "the Notes did not follow the references into reading order: \(definitions)")
+        #expect(service.lastKnownRefs == ["1", "2", "3"], "the service must hold 1,2,3 afterwards: \(service.lastKnownRefs)")
+    }
+}
+
+// MARK: - A renumber the editor could not apply is not posted again (t-8dc76a0b, review F4)
+//
+// Since fix A1 `performFootnoteUpdate` no longer skips references that read out of order just because their renumbered list equals the
+// committed one. If the editor cannot apply a mapping (a `[^9]` inside inline code is read by the service's scanner but is no reference in
+// the editor), the references still read the same at the next check, and every debounced burst would post the same mapping again. The
+// service remembers the references the last POSTED mapping was computed from (`lastPostedRenumberRefs`) and skips a debounced renumber for
+// those very references; any check that reads different references (the editor moved on) forgets it, so a later real move with the same
+// reference order is renumbered again. An explicit resync (`resyncNow`, a structural command's settle) always renumbers once (R1 above).
+
+extension FootnoteSyncTests {
+    @Test("""
+        F4: a renumber posted for the references [3,1,2] that left them reading [3,1,2] (the editor could not apply it) is not posted \
+        again by the next debounced burst; once a check has read different references, the same out-of-order list is renumbered again
+        """)
+    @MainActor
+    func renumberIsNotPostedAgainForReferencesTheEditorCouldNotApply() async throws {
+        let original = "Alpha[^1] beta[^2] gamma[^3].\n\n# Notes\n\n[^1]: Text of A.\n\n[^2]: Text of B.\n\n[^3]: Text of C."
+        let moved = "Gamma[^3] alpha[^1] beta[^2].\n\n# Notes\n\n[^1]: Text of A.\n\n[^2]: Text of B.\n\n[^3]: Text of C."
+        let db = try TestFixtureFactory.createTemporary(content: original)
+        let projectId = try TestFixtureFactory.getProjectId(from: db)
+        let service = FootnoteSyncService()
+        service.configure(database: db, projectId: projectId)
+        await service.resyncNow(footnoteRefs: ["1", "2", "3"], projectId: projectId, fullContent: original)
+        #expect(service.lastKnownRefs == ["1", "2", "3"], "precondition: [1,2,3] is committed")
+        let log = FootnoteSyncRenumberLog()
+        let expectedMapping = ["3": "1", "1": "2", "2": "3"]
+
+        // Burst 1: the references read [3,1,2]; the renumber is posted once.
+        service.checkAndUpdateFootnotes(footnoteRefs: ["3", "1", "2"], projectId: projectId, fullContent: moved)
+        await service.flushPendingSync()
+        #expect(log.mappings.filter { $0 == expectedMapping }.count == 1, "premise: the first burst posts the renumber once: \(log.mappings)")
+
+        // The editor could not apply it: the next check reads the same references and the next burst fires. Nothing new may be posted.
+        service.checkAndUpdateFootnotes(footnoteRefs: ["3", "1", "2"], projectId: projectId, fullContent: moved)
+        await service.flushPendingSync()
+        #expect(
+            log.mappings.filter { $0 == expectedMapping }.count == 1,
+            "the same renumber was posted again onto an editor that could not apply it (every burst would repeat it): \(log.mappings)")
+
+        // The editor applied a renumber after all: a check reads [1,2,3]. Later the user moves a section again and the references read
+        // [3,1,2] once more: that is a real move and is renumbered.
+        service.checkAndUpdateFootnotes(footnoteRefs: ["1", "2", "3"], projectId: projectId, fullContent: original)
+        service.checkAndUpdateFootnotes(footnoteRefs: ["3", "1", "2"], projectId: projectId, fullContent: moved)
+        await service.flushPendingSync()
+        #expect(
+            log.mappings.filter { $0 == expectedMapping }.count == 2,
+            "a later real move with the same reference order was skipped as already posted: \(log.mappings)")
+    }
+}
+
+// MARK: - A resync that reads Swift's lagging copy does not renumber a second time (round 3, diagnosis 1)
+//
+// In Rich Text a posted renumber never reaches Swift's copy of the text (`EditorViewState.content`): the page applies the mapping without
+// sending a content push, and the copy catches up only when the Notes rebuild the post's write starts assigns the database's text. A second
+// command's resync (`resyncNow(read:)`, which reads that copy) that waited for the first one's post therefore read the very text the first
+// had read and renumbered it again: the mapping hit the page twice (the VM article run read [1,2,3,4,7,5,6] for [1,2,3,4,6,7,5]).
+// The post sets a flag at post time (`postedRenumberAwaitsCopy`: "a renumber was posted and Swift's copy has not been replaced since");
+// `resyncNow(read:)` skips while it is set, whatever text the read returns, and every place that replaces Swift's copy clears it
+// (`noteSwiftCopyReplaced`, called beside each assignment of `content`). A replacement BEFORE the post is overwritten by the post.
+
+private enum LaggingCopyDoc {
+    static let original = "Alpha[^1] beta[^2] gamma[^3].\n\n# Notes\n\n[^1]: Text of A.\n\n[^2]: Text of B.\n\n[^3]: Text of C."
+    /// The text after a move that put the paragraph with [^3] first: the references read [3,1,2], the editor's Notes are untouched.
+    static let moved = "Gamma[^3] alpha[^1] beta[^2].\n\n# Notes\n\n[^1]: Text of A.\n\n[^2]: Text of B.\n\n[^3]: Text of C."
+    /// What the references [3,1,2] renumber to, in reading order.
+    static let mapping = ["3": "1", "1": "2", "2": "3"]
+}
+
+/// What `committedService()` hands each test: the temporary database, its project id and the committed service.
+private struct LaggingCopyRig {
+    let db: ProjectDatabase
+    let projectId: String
+    let service: FootnoteSyncService
+}
+
+extension FootnoteSyncTests {
+    /// A service with [1,2,3] committed over `LaggingCopyDoc.original` (the write every session starts with).
+    @MainActor
+    private func committedService() async throws -> LaggingCopyRig {
+        let db = try TestFixtureFactory.createTemporary(content: LaggingCopyDoc.original)
+        let projectId = try TestFixtureFactory.getProjectId(from: db)
+        let service = FootnoteSyncService()
+        service.configure(database: db, projectId: projectId)
+        await service.resyncNow(footnoteRefs: ["1", "2", "3"], projectId: projectId, fullContent: LaggingCopyDoc.original)
+        #expect(service.lastKnownRefs == ["1", "2", "3"], "precondition: [1,2,3] is committed")
+        return LaggingCopyRig(db: db, projectId: projectId, service: service)
+    }
+
+    /// The `read:` a structural command's settle passes: Swift's copy of the text, which a test keeps stale on purpose.
+    private func swiftCopyRead(_ text: String) -> () -> (refs: [String], content: String) {
+        { (refs: FootnoteSyncService.extractFootnoteRefs(from: text), content: text) }
+    }
+
+    @MainActor
+    private func notesRows(_ db: ProjectDatabase) throws -> [String] {
+        try TestFixtureFactory.fetchBlocks(from: db)
+            .filter { $0.isNotes && $0.blockType == .paragraph }
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map(\.markdownFragment)
+    }
+
+    @Test("""
+        Round 3: a second resync that reads the very text the first one's post was computed from (Swift's copy lags the page: the page applied \
+        the renumber and sent no content) is skipped: no second mapping is posted and the Notes are not renamed a second time
+        """)
+    @MainActor
+    func aResyncReadingTheTextAlreadyRenumberedDoesNotRenumberAgain() async throws {
+        let rig = try await committedService()
+        let log = FootnoteSyncRenumberLog()
+        let read = swiftCopyRead(LaggingCopyDoc.moved)
+
+        // The first command's resync reads [3,1,2], posts 3->1, 1->2, 2->3 and writes the Notes in reading order.
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posts the renumber: \(log.mappings)")
+        #expect(rig.service.postedRenumberAwaitsCopy, "the post did not record that Swift's copy now lags the page")
+
+        // The second command's resync (a delete's settle) reads Swift's copy again. Nothing reached it in between, so it reads the same text.
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1,
+            "the second resync renumbered text the page had already renumbered (the mapping reached the page twice): \(log.mappings)")
+        let rows = try notesRows(rig.db)
+        #expect(rows == ["[^1]: Text of C.", "[^2]: Text of A.", "[^3]: Text of B."], "the Notes were renamed a second time: \(rows)")
+        #expect(rig.service.lastKnownRefs == ["1", "2", "3"], "the service must hold 1,2,3: \(rig.service.lastKnownRefs)")
+    }
+
+    @Test("""
+        Round 3 (the VM run that failed again, second guard): a replacement of Swift's copy that leaves the SAME stale text clears the flag but \
+        not the text of the post, so the next read of that text is still skipped (the page already carries the renumber)
+        """)
+    @MainActor
+    func aReplacementThatLeavesTheSameTextDoesNotLetTheNextReadRenumberAgain() async throws {
+        let rig = try await committedService()
+        let log = FootnoteSyncRenumberLog()
+        let read = swiftCopyRead(LaggingCopyDoc.moved)
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posts the renumber: \(log.mappings)")
+        #expect(rig.service.lastPostedRenumberContent == LaggingCopyDoc.moved, "the post did not record the text it was computed from")
+
+        // Some site replaced the copy with the very same (still pre-renumber) text, e.g. a rebuild's assignment of text read from the database.
+        rig.service.noteSwiftCopyReplaced()
+        #expect(!rig.service.postedRenumberAwaitsCopy, "noteSwiftCopyReplaced must clear the flag")
+        #expect(rig.service.lastPostedRenumberContent == LaggingCopyDoc.moved, "an ordinary replacement must not forget the text of the post")
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", forgetCommittedHash: true, read: read)
+
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1,
+            "the second resync renumbered the same stale text the first one had read, after a replacement cleared the flag: \(log.mappings)")
+        let rows = try notesRows(rig.db)
+        #expect(rows == ["[^1]: Text of C.", "[^2]: Text of A.", "[^3]: Text of B."], "the Notes were renamed a second time: \(rows)")
+    }
+
+    @Test("""
+        Round 3: a copy replaced with DIFFERENT text after the post (new typing, a rebuild's merge) makes the next resync renumber what it reads: \
+        neither guard applies to text the post was not computed from
+        """)
+    @MainActor
+    func aReplacementWithDifferentTextLetsTheNextReadRenumber() async throws {
+        let rig = try await committedService()
+        let log = FootnoteSyncRenumberLog()
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: swiftCopyRead(LaggingCopyDoc.moved))
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posts the renumber: \(log.mappings)")
+
+        let different = LaggingCopyDoc.moved.replacingOccurrences(of: "\n\n# Notes", with: "\n\nA later paragraph.\n\n# Notes")
+        rig.service.noteSwiftCopyReplaced()
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: swiftCopyRead(different))
+
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 2,
+            "a read of text different from the one the post was computed from, after the copy was replaced, was skipped: \(log.mappings)")
+    }
+
+    @Test("""
+        Round 3: a resync that hands over its own text (no read) is never skipped by the lagging-copy guard, even while the flag says a renumber \
+        was posted and the copy has not been replaced; neither is one that may not renumber (allowRenumber: false, the lifecycle refresh)
+        """)
+    @MainActor
+    func aResyncWithItsOwnTextOrWithoutRenumberIsNeverSkipped() async throws {
+        let rig = try await committedService()
+        let log = FootnoteSyncRenumberLog()
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: swiftCopyRead(LaggingCopyDoc.moved))
+        #expect(rig.service.postedRenumberAwaitsCopy, "premise: the post set the flag")
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posted the renumber: \(log.mappings)")
+
+        // A caller that hands over its own text (no `read`) renumbers it, whatever was posted last.
+        await rig.service.resyncNow(footnoteRefs: ["3", "1", "2"], projectId: rig.projectId, fullContent: LaggingCopyDoc.moved)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 2,
+            "a resync with its own text (no read) was skipped by the lagging-copy guard: \(log.mappings)")
+
+        // The lifecycle refresh (allowRenumber: false) posts nothing and is not skipped either: it runs and leaves the flag alone.
+        rig.service.postedRenumberAwaitsCopy = true
+        await rig.service.resyncNow(
+            footnoteRefs: [], projectId: rig.projectId, fullContent: "", allowRenumber: false, read: swiftCopyRead(LaggingCopyDoc.moved))
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 2,
+            "a resync that may not renumber posted a mapping: \(log.mappings)")
+    }
+
+    @Test("""
+        Round 3: reset(), forgetCommittedNotesState() and noteSwiftCopyRestored() clear the flag AND the text of the last post (a quick undo's \
+        restore, a project switch, a structural swap: the same text coming back is a real request)
+        """)
+    @MainActor
+    func resetForgetAndRestoreClearThePostedFlagAndText() {
+        let service = FootnoteSyncService()
+        let clears: [(name: String, run: () -> Void)] = [
+            ("forgetCommittedNotesState (the Notes rows were put back)", { service.forgetCommittedNotesState() }),
+            ("reset() (a project close or switch)", { service.reset() }),
+            ("noteSwiftCopyRestored (a structural swap or put-back)", { service.noteSwiftCopyRestored() })
+        ]
+        for clear in clears {
+            service.postedRenumberAwaitsCopy = true
+            service.lastPostedRenumberContent = LaggingCopyDoc.moved
+            clear.run()
+            #expect(!service.postedRenumberAwaitsCopy, "\(clear.name) kept the flag")
+            #expect(service.lastPostedRenumberContent == nil, "\(clear.name) kept the text of the last post")
+        }
+    }
+
+    @Test("""
+        Round 3: every place on the editor state that replaces Swift's copy of the text (an accepted page report in either editor, a rebuild's \
+        merge, the project reset) makes the footnote service forget the text of its last post
+        """)
+    @MainActor
+    func theEditorStateForgetsThePostedTextWhereItReplacesItsCopy() {
+        let service = FootnoteSyncService()
+        let state = EditorViewState()
+        state.footnoteSyncService = service
+        let sites: [(name: String, replace: () -> Void)] = [
+            ("noteEditorReport", { state.noteEditorReport("page text") }),
+            ("richTextReportAccepted (Rich Text, an accepted page report)", { state.richTextReportAccepted("page text", wasUndo: false) }),
+            ("sourceReportAccepted (Markdown, an accepted page report)", { state.sourceReportAccepted("page text", wasUndo: false) }),
+            ("markRebuildMerge (the rebuilds, the footnote insertion, the managed-region re-push)", { state.markRebuildMerge("merged text") }),
+            ("resetRebuildMergeState (the project reset)", { state.resetRebuildMergeState() }),
+            ("noteSwiftCopyReplaced", { state.noteSwiftCopyReplaced() })
+        ]
+        for site in sites {
+            service.postedRenumberAwaitsCopy = true
+            service.lastPostedRenumberContent = LaggingCopyDoc.moved
+            site.replace()
+            #expect(!service.postedRenumberAwaitsCopy, "\(site.name) did not make the footnote service forget the posted renumber")
+            // The text of the post is the second guard: an ordinary replacement must leave it (a replacement with the same stale text is the case).
+            #expect(
+                service.lastPostedRenumberContent == LaggingCopyDoc.moved,
+                "\(site.name) forgot the text of the post; only a restore, a forget and reset() may")
+        }
+    }
+
+    @Test("""
+        Round 3 (review finding 1): a page report accepted while the first resync waits in the writer (after its read, before its post) changes \
+        Swift's copy but not the fact that the page then receives the renumber: the second resync, which reads that newer copy, is still skipped
+        """)
+    @MainActor
+    func aReportAcceptedBeforeThePostDoesNotLetTheNextReadRenumberAgain() async throws {
+        let rig = try await committedService()
+        let state = EditorViewState()
+        state.footnoteSyncService = rig.service
+        state.currentProjectId = rig.projectId
+        state.content = LaggingCopyDoc.moved
+        let log = FootnoteSyncRenumberLog()
+        let read = state.liveFootnoteRead(projectId: rig.projectId)
+        // The same document with a paragraph without a reference added (the delete's or one typed letter's report): its references still
+        // read [3,1,2], as the page's text does until the renumber reaches it. The hook runs after the first resync's read and before its post.
+        let later = LaggingCopyDoc.moved.replacingOccurrences(of: "\n\n# Notes", with: "\n\nA later paragraph.\n\n# Notes")
+        #expect(later != LaggingCopyDoc.moved, "set-up: the report's text differs from the text the first resync read")
+        rig.service.testInFlightHook = {
+            state.content = later
+            state.richTextReportAccepted(later, wasUndo: false)
+        }
+
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        rig.service.testInFlightHook = nil
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posted the renumber: \(log.mappings)")
+        #expect(state.content == later, "set-up: Swift's copy holds the report accepted during the wait")
+        #expect(rig.service.postedRenumberAwaitsCopy, "the post must set the flag at post time, overwriting the clear the earlier report made")
+
+        // The second command's resync reads the report's text (not the text the first one read): the page already carries the renumber.
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1,
+            Comment(rawValue: "the second resync renumbered text the page had already renumbered (the report accepted " +
+                "during the first one's wait made it read a text other than the one the first read): \(log.mappings)"))
+        let rows = try notesRows(rig.db)
+        #expect(rows == ["[^1]: Text of C.", "[^2]: Text of A.", "[^3]: Text of B."], "the Notes were renamed a second time: \(rows)")
+    }
+
+    @Test("""
+        Round 3: through the editor state, a page report of DIFFERENT text accepted after a post makes the next resync that reads Swift's copy \
+        renumber it; without a report, and with a report that leaves the same text, the next resync is skipped
+        """)
+    @MainActor
+    func anAcceptedPageReportOfDifferentTextMakesTheNextReadRenumberAgain() async throws {
+        let rig = try await committedService()
+        let state = EditorViewState()
+        state.footnoteSyncService = rig.service
+        state.currentProjectId = rig.projectId
+        state.content = LaggingCopyDoc.moved
+        let log = FootnoteSyncRenumberLog()
+        let read = state.liveFootnoteRead(projectId: rig.projectId)
+
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1, "premise: the first resync posts the renumber: \(log.mappings)")
+
+        // Nothing reached Swift's copy: skipped.
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1,
+            "no report was accepted, yet the second resync posted again: \(log.mappings)")
+
+        // A report that leaves the same stale text clears the flag but not the text of the post: still skipped (second guard).
+        state.content = LaggingCopyDoc.moved
+        state.richTextReportAccepted(LaggingCopyDoc.moved, wasUndo: false)
+        #expect(!rig.service.postedRenumberAwaitsCopy, "the accepted report must clear the flag")
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 1,
+            "a report that left the same text let the next resync renumber it a second time: \(log.mappings)")
+
+        // A report of different text (the user typed; the page's own new text): the copy is new, so the next read renumbers.
+        let typed = LaggingCopyDoc.moved.replacingOccurrences(of: "\n\n# Notes", with: "\n\nTyped.\n\n# Notes")
+        state.content = typed
+        state.richTextReportAccepted(typed, wasUndo: false)
+        await rig.service.resyncNow(footnoteRefs: [], projectId: rig.projectId, fullContent: "", read: read)
+        #expect(
+            log.mappings.filter { $0 == LaggingCopyDoc.mapping }.count == 2,
+            "a resync after an accepted report of different text was skipped as already renumbered: \(log.mappings)")
+    }
+}

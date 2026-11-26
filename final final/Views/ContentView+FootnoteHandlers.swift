@@ -144,8 +144,10 @@ extension ContentView {
                 editorState.pendingImageMeta = result.imageMeta
                 await holdRebuildFlushWindowForUITesting()
                 await pushRebuildToMarkdownEditor([.notes], result: result, read: sourceRead, stamp: rebuildStamp, kind: "footnote")
+                editorState.noteSwiftCopyReplaced()   // round 3: the record takes the page's text (the footnote service forgets its posted text)
             } else {
                 editorState.content = result.markdown
+                editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy was replaced from the database
                 editorState.pendingImageMeta = result.imageMeta
                 // DERIVED REFRESH (default, genuinely ambiguous -- flagged): a deliberate user
                 // action (footnote insertion) synthesizes new content, so a case could be made
@@ -185,6 +187,7 @@ extension ContentView {
                 if await editorState.skipStaleRebuildTail(rebuildStamp, kind: "footnote", blockSync: blockSyncService) {
                     updateSourceContentIfNeeded()
                 } else if let merged, merged != result.markdown {
+                    editorState.markRebuildMerge(merged)   // t-ba597502 (fix B): see handleBibliographySectionChanged
                     editorState.content = merged
                     updateSourceContentIfNeeded() // #12: keep the Markdown-mode source copy in sync
                 }

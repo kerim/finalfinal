@@ -208,14 +208,11 @@ extension ContentView {
                         // consumer (ViewNotificationModifiers.handleContentChange) and the
                         // slow one (ContentView+ProjectLifecycle's onSectionsUpdated,
                         // gated behind the page's next block report being applied).
-                        if wasUndo {
-                            editorState.reconcileSuppression = EditorViewState.ReconcileSuppression(
-                                contentHash: newContent.hashValue,
-                                expiresAt: Date().addingTimeInterval(EditorViewState.ReconcileSuppression.ttl)
-                            )
-                        } else if let existing = editorState.reconcileSuppression, existing.contentHash != newContent.hashValue {
-                            editorState.reconcileSuppression = nil
-                        }
+                        //
+                        // The whole body is `EditorViewState.richTextReportAccepted` (EditorViewState+RebuildMerge.swift) so a unit test can run
+                        // it: t-ba597502 (fix B) records the text the page just sent (the binding took it one line before this closure ran)
+                        // and forgets any report the page sent that was refused; then the P3 §4d suppression token above.
+                        editorState.richTextReportAccepted(newContent, wasUndo: wasUndo)
                     },
                     onStatsChange: { words, characters in
                         editorState.updateStats(words: words, characters: characters)
@@ -236,6 +233,11 @@ extension ContentView {
                         // Called when WebView confirms content was set
                         // Used for acknowledgement-based synchronization during zoom
                         editorState.acknowledgeContent()
+                    },
+                    onContentPushDropped: {
+                        // t-ba597502 (fix B): the page reported text Swift refused while a rebuild or transition ran; the merged text the
+                        // rebuild then assigns carries it, so its footnote check must run (EditorViewState+RebuildMerge.swift).
+                        editorState.notePageReportDropped()
                     },
                     onWebViewReady: { webView in
                         findBarState.activeWebView = webView
@@ -287,6 +289,7 @@ extension ContentView {
                                     // ≠ lastPushedContent (1747 chars) and re-pushes WITHOUT block IDs,
                                     // destroying all real UUIDs (causing mass deletes).
                                     editorState.content = result.markdown
+                                    editorState.noteSwiftCopyReplaced()   // round 3: the footnote service forgets its posted text
                                 }
                                 editorState.isResettingContent = false
                                 // End of a switch to Rich Text: the editor now holds its content (or there was none to set), so
@@ -348,21 +351,12 @@ extension ContentView {
                             remembered ?? SectionSyncService.stripBibliographyMarker(from: cleanContent)
                         }
 
-                        // P3 §4d token (undo-mode-switch-focus second timing gap, M1
-                        // design): set BEFORE `content` is reassigned below, so it's
-                        // already in place by the time .onChange(of: editorState.content)
-                        // fires and consumes it -- see EditorViewState.ReconcileSuppression's
-                        // doc comment for the full two-consumer rationale.
-                        if wasUndo {
-                            editorState.reconcileSuppression = EditorViewState.ReconcileSuppression(
-                                contentHash: strippedContent.hashValue,
-                                expiresAt: Date().addingTimeInterval(EditorViewState.ReconcileSuppression.ttl)
-                            )
-                        } else if let existing = editorState.reconcileSuppression, existing.contentHash != strippedContent.hashValue {
-                            editorState.reconcileSuppression = nil
-                        }
-
-                        MdSpeed.timed("onContentChange.contentAssign") { editorState.content = strippedContent }
+                        // The rest of the body is `EditorViewState.sourceReportAccepted` (EditorViewState+RebuildMerge.swift) so a unit test can
+                        // run it, in this order: the P3 §4d token (undo-mode-switch-focus second timing gap, M1 design) BEFORE `content` is
+                        // reassigned, so it's already in place by the time .onChange(of: editorState.content) fires and consumes it -- see
+                        // EditorViewState.ReconcileSuppression's doc comment for the full two-consumer rationale; then the `content`
+                        // assignment; then t-ba597502 (fix B)'s record of the page's own report.
+                        editorState.sourceReportAccepted(strippedContent, wasUndo: wasUndo)
                     },
                     onStatsChange: { words, characters in
                         editorState.updateStats(words: words, characters: characters)
@@ -435,6 +429,7 @@ extension ContentView {
                     onContentPushDropped: {
                         // t-4a8fd8af (O29): typed text the content record will not see; the writer owes a pull of the live text.
                         noteMarkdownContentPushDropped()
+                        editorState.notePageReportDropped()   // t-ba597502 (fix B): the same record the Rich Text editor keeps, for consistency
                     },
                     isReconciliationPending: {
                         // P2 (undo-mode-switch-focus second timing gap): consulted by

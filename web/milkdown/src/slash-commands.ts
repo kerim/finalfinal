@@ -19,7 +19,7 @@ import {
   setPendingSlashUndo,
 } from './editor-state';
 import { insertFootnoteWithDelete } from './footnote-plugin';
-import { KEEP_LONE_SECTION_BREAK_META, sectionBreakNode } from './section-break-plugin';
+import { sectionBreakNode } from './section-break-plugin';
 import { handleGlobalUndoRedoKeydown } from './undo-coordinator';
 
 // === Slash command definitions ===
@@ -237,9 +237,7 @@ export function applyBreakCommand(view: any, ctx: Ctx, cmdStart: number, from: n
     }
   }
 
-  // The break is on purpose, even when it is all the document holds (typed into an empty document): the
-  // empty-document guard (section-break-plugin.ts) must not turn it back into an empty paragraph.
-  view.dispatch(tr.setMeta(KEEP_LONE_SECTION_BREAK_META, true));
+  view.dispatch(tr);
 }
 
 /**

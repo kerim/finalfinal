@@ -540,17 +540,15 @@ extension StructuralUndoController {
     /// Every such operation runs its own settle with a fresh live read and a full resync, so skipping here is safe.
     ///
     /// `forgetsCommittedNotes` (t-f1a22aa7, FIX-E; only a reorder's settle passes true): the footnote resync clears the footnote service's
-    /// committed Notes hash itself, after its idle wait and immediately before it writes (`FootnoteSyncService.resyncNow(forgetCommittedHash:)`),
-    /// so it must not be skipped as "already done". A move changes the ORDER of the references in the text but not which labels there are:
-    /// the renumber the resync would make ends in 1..N, the same list the footnote service last committed, so `performFootnoteUpdate`
-    /// returned at its `contentHash != lastRenumberedHash` guard (FootnoteSyncService.swift, "perform returned early: lastRenumberedHash
-    /// guard" in the app log) and neither the references (10..18, 1..9, ...) nor the Notes were renumbered, for good. A delete or a duplicate
-    /// changes the label list, so the hash differs and they never met this. Only the footnote hash is forgotten: the move rewrites no Notes
-    /// or Bibliography rows, and the bibliography's own guard (the generated content) already differs when the citation order matters to the
-    /// style. The forget used to run at the START of the settle (in `settleReorderOverlay`); a `/footnote` typed during the settle commits a
-    /// hash of its own without renumbering (`commitImmediateInsertion`), after which the resync skipped at the guard again. At this site it
-    /// runs inside the settle flag, inside the resync's own skip conditions (a settle whose epoch moved never forgets: the quick undo or redo
-    /// that took the entry forgets in its own settle) and with nothing in between it and the write.
+    /// committed Notes hash itself, after its idle wait and immediately before it writes (`FootnoteSyncService.resyncNow(forgetCommittedHash:)`).
+    /// Until t-e5a271c1 (fix A1) this made a drag's renumber run: the references moved out of order but renumber to 1..N, the list the service
+    /// last committed, and `performFootnoteUpdate` skipped on that hash alone. Since A1 it skips only when there is nothing to renumber
+    /// (`renumberMapping.isEmpty`) AND the hash is unchanged, so for the out-of-order case this forget is redundant (so is the guard against a
+    /// `/footnote` typed during the settle, whose hash `commitImmediateInsertion` commits without renumbering). It is kept for a drag that
+    /// leaves the references in order. Where forgetting the hash still decides the outcome is the quick undo (`forgetCommittedDerivedState`,
+    /// StructuralUndoController+QuickUndoSettle.swift): its reinsert puts Notes rows 1..54 back while the hash describes the delete's 1..45,
+    /// and a redo that deletes a chapter at the END of the book computes the same in-order list: an empty mapping and an unchanged hash would
+    /// skip the write. Only the footnote hash is forgotten (a move rewrites no Notes or Bibliography rows); a settle whose epoch moved never forgets.
     func resyncAfterEditorFirstDelete(
         editorState: EditorViewState, opId: UUID, epoch: Int, restoreGeneration: Int? = nil, forgetsCommittedNotes: Bool = false
     ) async {
@@ -577,9 +575,9 @@ extension StructuralUndoController {
                 defer { unmarkMarkdownSettle(opId: opId) }
                 let footnoteRefs = MdSpeed.timed("settle.extractFootnoteRefs") { editorState.scanMemo.footnoteRefs(for: content, projectId: pid) }
                 let footnoteSpan = MdSpeed.span("settle.footnoteResync")
-                await footnoteSyncService?.resyncNow(
+                await footnoteSyncService?.resyncNow(   // fix A2: `read:` reads the editor after the resync's wait (liveFootnoteRead)
                     footnoteRefs: footnoteRefs, projectId: pid, fullContent: content,
-                    stillWanted: wanted, forgetCommittedHash: forgetsCommittedNotes)
+                    stillWanted: wanted, forgetCommittedHash: forgetsCommittedNotes, read: liveFootnoteRead(editorState, projectId: pid))
                 footnoteSpan.end()
             } else { skipped("footnote resync") }
         }
@@ -661,6 +659,7 @@ extension StructuralUndoController {
         // `repushManagedRegionsFromDatabase` then replaces it with the merged text when that differs (or, when a quick undo or redo
         // started since the read, with the editor's own live text: the stamp).
         editorState.content = result.markdown
+        footnoteSyncService?.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
         return await repushManagedRegions(result, stamp: stamp).pushed
     }
 
@@ -752,6 +751,7 @@ extension StructuralUndoController {
                 .undo,
                 "[StructuralUndoController] A20: the editor's merged text differs from the database text "
                 + "(\(merged.count) vs \(result.markdown.count) characters) -- keeping the merged text as the content")
+            editorState?.markRebuildMerge(merged)   // t-ba597502 (fix B): the check of this text must not trust its references
             editorState?.content = merged
         }
         return (merged, merged != nil)

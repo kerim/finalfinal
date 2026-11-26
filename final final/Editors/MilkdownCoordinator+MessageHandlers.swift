@@ -694,14 +694,15 @@ extension MilkdownEditor.Coordinator {
         let traceSpan = StructuralTrace.span("contentPush", "chars=\(content.utf16.count)")
         defer { traceSpan.end() }
         guard !self.isCleanedUp, self.isEditorReady else { return }
-        guard !self.isResettingContentBinding.wrappedValue else { return }
+        guard !self.isResettingContentBinding.wrappedValue else { self.notePushRefused(content); return }   // t-ba597502 (fix B)
         guard self.contentState == .idle else {
             DebugLog.log(.sync, "[SYNC-DIAG:ContentPush] REJECTED: contentState=\(self.contentState)")
+            self.notePushRefused(content)
             return
         }
 
         let timeSincePush = Date().timeIntervalSince(self.lastPushTime)
-        if timeSincePush < 0.2 && content != self.lastPushedContent { return }   // grace period: 200 ms for the push-based flow
+        if timeSincePush < 0.2 && content != self.lastPushedContent { self.notePushRefused(content); return }   // 200 ms grace, recorded (G1)
         guard content != self.lastPushedContent else { return }
 
         // Corruption check (Milkdown-specific), first lines only (`Self.firstLine`): splitting a book (~640,000 chars) ran on every push.
@@ -796,5 +797,4 @@ extension MilkdownEditor.Coordinator {
             }
         }
     }
-
 }

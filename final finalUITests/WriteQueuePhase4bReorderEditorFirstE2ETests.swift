@@ -44,9 +44,10 @@
 //    testReorderEFBook12CJKTiming                   E10 CJK paragraph, Option-drag on the twelve-chapter book, `jsMs` recorded
 //    testReorderEFTypeInMovedThenUndoTwice_book6    E11 drag, type in the moved chapter, Cmd-Z, Cmd-Z, Cmd-Shift-Z, Cmd-Shift-Z
 //    testReorderEFSwapOnScreenBelowCaret_book6      W12 two on-screen sections below the caret swapped: the caret line keeps its place
-//    testReorderEFDragThenDeleteThenUndo_book6      S4  (user step 4) Option-drag, Delete Section at once, Cmd-Z: the delete's undo is quick
-//                                                       (a sequence test, no hold; its article twin with the hold is in
-//                                                       docs/deferred/t-e5a271c1-drag-then-delete-footnote-reproducer.md)
+//    testReorderEFDragThenDeleteThenUndo_article   S4  (user step 4) Option-drag, Delete Section at once (posted to the app while the
+//                                                       drag's job is held 3.9 s: the pending-job proof), Cmd-Z: the delete's undo is quick
+//    testReorderEFDragThenDeleteThenUndo_book6      S4  the same on the six-chapter book as a sequence test (no hold: the UI driver's
+//                                                       click is too slow for any hold, board t-fade5e1b)
 //
 //  TWO SEED TRICKS beyond the flat chapters: `rqTaggingNotes` appends a unique tag to every footnote definition (E4 uses it: the books repeat
 //  one chapter's prose, so without a tag the notes of chapter 2 read exactly like those of chapter 1 and a Notes list in the wrong order
@@ -87,6 +88,21 @@ struct Phase4bRqRow {
     let row: Phase4bFlowRow
 }
 
+/// What S4 (Option-drag, Delete Section at once, Cmd-Z) drags, drops before, deletes and seeds on one size of document.
+struct Phase4bRqDragDeletePlan {
+    /// The section that is Option-dragged, the section it is dropped before, and the section Delete Section is given on.
+    let moved: String
+    let target: String
+    let deleted: String
+    /// The level the moved section is dropped at: the level it already has.
+    let level: Int
+    /// The seed: the chapters whose sub-headings become plain lines (`rqFlattening`) and the headings that stay headings.
+    let flat: [Int]
+    let keeping: [String]
+    /// Headings, besides the three above, that the loaded document must hold.
+    let alsoRequired: [String]
+}
+
 // MARK: - The seed and the document worked out by hand
 
 extension WriteQueuePhase4bStructuralQueueE2ETests {
@@ -98,6 +114,25 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
     static let rqFlatBook6 = [1, 3, 5, 6]
     /// The writer holds every queued structural job 3.5 s (under the 4 s limit of a hold), so typing meets a pending job.
     static var rqJobHold: [String: String] { ["FF_UI_TESTING_STRUCT_JOB_HOLD_MS": String(jobHoldMs)] }
+
+    /// S4 on the six-chapter book: Chapter 4 with its one section 4.1 is Option-dragged before Chapter 3 (dropped on the card above it,
+    /// "2.6 Conclusion"), Chapter 5 (flat) is deleted.
+    static var rqDragDeleteBook6: Phase4bRqDragDeletePlan {
+        Phase4bRqDragDeletePlan(
+            moved: rqChapter(4), target: rqChapter(3), deleted: rqChapter(5), level: 1,
+            flat: [1, 3, 4, 5, 6], keeping: ["4.1 "], alsoRequired: ["2.6 Conclusion", "4.1 Ledgers and Their Keepers"])
+    }
+
+    /// S4 on the article, the same shape one level down (the article's chapter-level sections are its H2s): the six H2s stay headings and
+    /// all but one of the H3s become plain lines, which leaves the cards H1, 1.1, 1.2, 1.3, 1.4, 1.4.1, 1.5, 1.6 and Notes. Section 1.4
+    /// with its one sub-section 1.4.1 is Option-dragged before 1.3 (dropped at level 2, a sibling of the card above it, 1.2), and 1.5
+    /// (the section after the moved one, as Chapter 5 follows Chapter 4) is deleted. The H3's own title is made of random words, so the
+    /// test finds it by the section's range (`runReorderDragThenDeleteThenUndo` fails the set-up unless the moved section has a sub-heading).
+    static var rqDragDeleteArticle: Phase4bRqDragDeletePlan {
+        Phase4bRqDragDeletePlan(
+            moved: "1.4 Bridges and Boundaries", target: "1.3 Prices at the Market", deleted: "1.5 Lanterns After Dark", level: 2,
+            flat: [1], keeping: ["1.1 ", "1.2 ", "1.3 ", "1.4 ", "1.4.1 ", "1.5 ", "1.6 "], alsoRequired: [])
+    }
 
     static func rqChapter(_ number: Int) -> String { "Chapter \(number): The Quiet Archive and Its Ledgers" }
     static func rqLevel(_ fragment: String) -> Int { fragment.prefix(while: { $0 == "#" }).count }
@@ -1536,27 +1571,46 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
 // MARK: - User step 4: drag, then at once Delete Section, then Cmd-Z
 
 extension WriteQueuePhase4bStructuralQueueE2ETests {
-    /// User step 4: "Option-drag a chapter above another, then straight away Delete Section on a third chapter, then press Cmd-Z." Chapter 4
-    /// is Option-dragged before Chapter 3; the next thing done, with NOTHING awaited (not even the reorder's `performed` line), is Delete
-    /// Section on the flat Chapter 5 from its card's context menu; then Cmd-Z. The delete's undo is QUICK (its sequence began `start (quick`,
-    /// no `swap opId=` line, no "Undoing..." notice); Chapter 5 is back; Chapter 4 is still before Chapter 3 in the block table, the sidebar
-    /// and the editor; the reorder's mechanism lines are present; screen equals database.
-    /// A SEQUENCE test, no hold: the delete is a real right-click on the card and its menu item, which takes the UI driver 7 to 10 s on this
-    /// document, later than the longest hold the writer allows (3.9 s), so a hold could not make the delete meet the reorder's job still
-    /// pending and this test does not claim to (`addSecondClickNote` prints when the click came, informational; board t-fade5e1b). The
-    /// pending-job case needs the article, with the hold on and the delete posted to the app. Its test is kept in
-    /// docs/deferred/t-e5a271c1-drag-then-delete-footnote-reproducer.md, because it finds an app bug (two footnote clean-up passes renumber
-    /// twice, board t-e5a271c1); add it back when that is fixed.
-    /// Set-up: so that Chapter 5's card is on screen together with the cards of the drag (a delete "at once" has no time to scroll), Chapter
-    /// 4 keeps only its section 4.1 (a subtree of two cards: with three-card chapters the seven cards would not fit the sidebar's band), and
-    /// chapters 1, 3, 5 and 6 are flat as in the other tests; the cards of the drag and the delete are brought into the visible band
-    /// before the drag. On the base code the drag bumps the structural generation, so the delete's undo is slow.
+    /// THE PENDING-JOB PROOF of user step 4: the reorder's job is held `pairHoldMs` (the first job only), so the delete, given the moment the
+    /// drop is made, meets it still pending; `addHoldWindowCheck` prints the margin and asserts that it did. Carried by the article only: the
+    /// UI driver is too slow on a book-size sidebar to click inside the longest hold the writer allows (board t-fade5e1b: 7 to 10 s for one
+    /// right-click and menu click on the six-chapter book). The delete is posted to the app as the sibling Duplicate tests post theirs
+    /// (`postSecondCommandTrigger`: the app runs the same entry point the context menu runs), so no walk of the mouse sits inside the hold.
+    /// This is also the real-app proof of the footnote-order fixes of the footnote-zoom-sync batch (board t-e5a271c1, t-ba597502): the
+    /// drag's footnote clean-up pass and the delete's pass overlap here, and the reference numbers must still read 1...N afterwards.
+    /// See `runReorderDragThenDeleteThenUndo`.
+    func testReorderEFDragThenDeleteThenUndo_article() {
+        runReorderDragThenDeleteThenUndo(.article, plan: Self.rqDragDeleteArticle, method: #function, holdFirstJob: true)
+    }
+
+    /// The six-chapter book as a SEQUENCE test (no hold): the same drag, delete and Cmd-Z with every check of the article test EXCEPT that the
+    /// delete met a pending job. The delete is a real right-click on the card and its menu item, which takes the UI driver 7 to 10 s on this
+    /// document, later than the longest hold the writer allows (3.9 s), so a hold could not make it meet a pending job and this test does not
+    /// claim to (it prints when the click came, informational). The pending-job case is proven by the article test and the unit tests; here
+    /// the sequence is proven at book size.
     func testReorderEFDragThenDeleteThenUndo_book6() {
-        let moved = Self.rqChapter(4)
-        let target = Self.rqChapter(3)
-        let deleted = Self.rqChapter(5)
-        guard rqStart(.book6, method: #function, flat: [1, 3, 4, 5, 6], keeping: ["4.1 "]),
-              rqRequire([moved, target, deleted, "2.6 Conclusion", "4.1 Ledgers and Their Keepers"]) else { return }
+        runReorderDragThenDeleteThenUndo(.book6, plan: Self.rqDragDeleteBook6, method: #function, holdFirstJob: false)
+    }
+
+    /// User step 4: "Option-drag a chapter above another, then straight away Delete Section on a third chapter, then press Cmd-Z." On the
+    /// book, Chapter 4 is Option-dragged before Chapter 3; on the article, section 1.4 before 1.3 (`rqDragDeleteBook6`, `rqDragDeleteArticle`).
+    /// The next thing done, with NOTHING awaited (not even the reorder's `performed` line), is Delete Section on the flat section after the
+    /// moved one (Chapter 5, 1.5). With `holdFirstJob` the first job (the reorder's) is held 3.9 s, so the delete meets it pending
+    /// (`addHoldWindowCheck` proves from the app's clock that it did, a TEST-SETUP failure otherwise); without it (the book) nothing is held
+    /// and the delete click's timing is printed only (`addSecondClickNote`). Then Cmd-Z. The delete's undo is QUICK (its sequence began
+    /// `start (quick`, no `swap opId=` line, no "Undoing..." notice); the deleted section is back; the moved section is still before its
+    /// target in the block table, the sidebar and the editor; the reorder's mechanism lines are present; screen equals database.
+    /// Set-up: so that the deleted section's card is on screen together with the cards of the drag (a delete "at once" has no time to
+    /// scroll), the moved section keeps only one sub-section (Chapter 4 its 4.1, a subtree of two cards: with three-card chapters the seven
+    /// cards would not fit the sidebar's band), the other sections are flat as in the other tests, and the cards of the drag and the delete
+    /// are brought into the visible band before the drag. On the base code the drag bumps the structural generation, so the delete's undo
+    /// is slow.
+    func runReorderDragThenDeleteThenUndo(_ size: Phase4bDelSize, plan: Phase4bRqDragDeletePlan, method: String, holdFirstJob: Bool) {
+        let moved = plan.moved
+        let target = plan.target
+        let deleted = plan.deleted
+        guard rqStart(size, method: method, env: holdFirstJob ? Self.firstJobHoldEnv : [:], flat: plan.flat, keeping: plan.keeping),
+              rqRequire([moved, target, deleted] + plan.alsoRequired) else { return }
         // The Option-drag must have a sub-section to carry, else `rqCheckOptionCarried` would skip its check and the test would prove less.
         guard let movedRows = section(moved), pre[movedRows].dropFirst().contains(where: { $0.headingLevel != nil }) else {
             fail("TEST-SETUP: the section \"\(moved)\" has no sub-heading in the loaded document, so the Option-drag would carry nothing")
@@ -1575,16 +1629,22 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         var soft = Phase4bFlowSoftChecks()
         let snapshotsBefore = automaticSnapshotCount()
 
-        guard let dragFrom = rqDragBefore(moved, before: target, level: 1, option: true, dropY: 0.5) else { return }
+        guard let dragFrom = rqDragBefore(moved, before: target, level: plan.level, option: true, dropY: 0.5) else { return }
         // At once: the next command is given the moment the drop is made.
-        let deleteFrom = chooseSidebarItem(deleteCard, item: "Delete Section", activate: false)
+        let deleteFrom = holdFirstJob
+            ? postSecondCommandTrigger(duplicate: false, title: deleted)
+            : chooseSidebarItem(deleteCard, item: "Delete Section", activate: false)
         let snapshotsAtTheClick = automaticSnapshotCount()
         expectPerformed("sectionDelete", from: deleteFrom, "the delete reached its performed line", slow: true)
         guard waitForReorderPerformed(from: dragFrom) else { return }
         let gone = settle(gone: [deleted])
-        attachEvidenceScreenshot(app.screenshot(), name: "reorder-ef-drag-delete-book6-1-after-the-delete")
-        addSecondClickNote(
-            firstFrom: dragFrom, secondFrom: deleteFrom, snapshotsBefore: snapshotsBefore, snapshotsAtTheClick: snapshotsAtTheClick)
+        attachEvidenceScreenshot(app.screenshot(), name: "reorder-ef-drag-delete-\(size.identifier)-1-after-the-delete")
+        if holdFirstJob {
+            addHoldWindowCheck(firstFrom: dragFrom, secondFrom: deleteFrom, to: &soft)
+        } else {
+            addSecondClickNote(
+                firstFrom: dragFrom, secondFrom: deleteFrom, snapshotsBefore: snapshotsBefore, snapshotsAtTheClick: snapshotsAtTheClick)
+        }
         soft.check(gone, "\"\(deleted)\" is gone from the block table once the delete has settled")
         rqCheckOrder("after the drag and the delete", expected: rqHeadings(afterDelete), to: &soft)
         rqCheckOptionCarried(moved, expected: rqHeadings(afterDelete), what: "after the drag and the delete", to: &soft)
@@ -1594,7 +1654,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         guard let undoFrom = pressUndoReachingTheEditor() else { return }
         expectPerformed("undo", from: undoFrom, "the Cmd-Z of the delete reached its performed line", slow: true)
         let back = settle(back: [deleted])
-        attachEvidenceScreenshot(app.screenshot(), name: "reorder-ef-drag-delete-book6-2-after-cmd-z")
+        attachEvidenceScreenshot(app.screenshot(), name: "reorder-ef-drag-delete-\(size.identifier)-2-after-cmd-z")
         let runs = quickRuns(from: undoFrom, label: "undo")
         let starts = traceLines(from: undoFrom).filter { $0.family == .sequence && $0.label == "undo" && $0.isOpStart }
         result("THE DELETE'S UNDO: sequence start line(s) \(starts.map(\.step)); paths \(Self.describePaths(runs)); "
@@ -1611,7 +1671,7 @@ extension WriteQueuePhase4bStructuralQueueE2ETests {
         let post = rqChecks("after the drag, the delete and Cmd-Z", from: dragFrom, drags: 1, rows: reordered, plainPushes: false, to: &soft)
         addOperationMechanismChecks(from: dragFrom, duplicates: 0, deletes: 1, to: &soft)
         addScreenEqualsDatabaseCheck(before: post, what: "after the drag, the delete and Cmd-Z", to: &soft)
-        assertSoft(soft, "Option-drag, Delete Section at once, Cmd-Z (the delete's undo is quick), on book6")
+        assertSoft(soft, "Option-drag, Delete Section at once, Cmd-Z (the delete's undo is quick), on \(size.identifier)")
     }
 }
 // swiftlint:enable cyclomatic_complexity

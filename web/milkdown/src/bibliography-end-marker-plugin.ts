@@ -26,8 +26,7 @@ import type { Root } from 'mdast';
 import { visit } from 'unist-util-visit';
 
 const MARKER_TEXT = '<!-- ::auto-bibliography-end:: -->';
-export const BIBLIOGRAPHY_END_NODE_NAME = 'auto_bibliography_end';
-const NODE_NAME = BIBLIOGRAPHY_END_NODE_NAME;
+const NODE_NAME = 'auto_bibliography_end';
 
 // Remark plugin to convert the terminator HTML comment to a custom node type.
 // Runs during initial parse phase, before HTML filtering strips it.

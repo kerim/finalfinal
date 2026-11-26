@@ -344,7 +344,8 @@ declare global {
       // Structural op lifecycle (Phase 3, plan §4.4) -- called by StructuralUndoController.swift.
       beginStructuralOp: (opId: string) => boolean;
       finalizeStructuralOpPostOpDoc: (opId: string) => boolean;
-      performStructuralSwap: (opId: string, direction: 'undo' | 'redo') => boolean;
+      // `keepScroll` (optional): set while ZOOMED, so the swap keeps the scroll position instead of scrolling the caret into view.
+      performStructuralSwap: (opId: string, direction: 'undo' | 'redo', keepScroll?: boolean) => boolean;
       // Phase 4b part 2, slice 2a (api-section-delete.ts): the editor removes the section first, in one synchronous turn, and
       // returns the pending-edit batch it consumed on every path. Swift reads it as JSON.stringify(...).
       // `managedIds` is the database's list of Notes/Bibliography block ids at the click.
@@ -418,7 +419,8 @@ declare global {
       // editor text-undo history (unlike clearStructuralUndoState/eviction, below).
       clearFailedStructuralOpEntry: (opId: string) => void;
       // Barrier/eviction JS-side clears (Phase 5, plan §4.1/§4.5/§5 backlog).
-      clearStructuralUndoRegistry: () => void;
+      // `keep` (optional): a user zoom-out's carry, the ids of the entries that survive the clear (see undo-coordinator.ts).
+      clearStructuralUndoRegistry: (keep?: readonly string[]) => void;
       // MF-1 (Phase 5 review round): scoped to one evicted opId, not a whole-registry clear.
       clearStructuralUndoState: (opId: string) => void;
     };

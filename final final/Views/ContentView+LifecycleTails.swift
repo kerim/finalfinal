@@ -177,6 +177,7 @@ extension ContentView {
         projectId: String?
     ) async {
         editorState.content = content
+        editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
         // Parse initial content into blocks
         if let db = database,
            let pid = projectId {

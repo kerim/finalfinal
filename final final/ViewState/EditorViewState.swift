@@ -429,6 +429,13 @@ class EditorViewState {
     /// IDs of sections included in the zoom (root + descendants)
     var zoomedSectionIds: Set<String>?
 
+    /// t-8dc76a0b: the `ZoomMode` the current zoom was made with. Set beside `zoomedBlockRange` at each of the four zoom-in sites
+    /// (`zoomToSection`, the carried Rich Text and Markdown zoom ins, the Rich Text carried zoom's catch-up) and put back to `.full` at the
+    /// zoom-out sites. Read only while `zoomedSectionId != nil`, and every zoom-in sets it before it sets `zoomedSectionId`, so a value left
+    /// over after a project switch is never read. A zoomed section reorder rebuilds the zoomed chapter from the rows (`buildZoomInTarget`)
+    /// and needs the mode the zoom-in used, which is not otherwise stored.
+    var zoomedMode: ZoomMode = .full
+
     /// Bumped on every zoom-in, zoom-out, or project-switch "episode" (`zoomToSection`,
     /// `zoomOut`, `resetForProjectSwitch`) that actually proceeds -- lets
     /// `clearZoomRestoringEditor()`'s "lost the zoom root" auto-recovery (spawned by
@@ -609,6 +616,14 @@ class EditorViewState {
     /// it with no override during the window is covered, including a caller not yet
     /// discovered.
     var switchInProgressContent: String?
+
+    // t-ba597502 (fix B): what `handleContentChange` needs to tell a rebuild's stale merged text from the editor's own text. Meaning, writers and
+    // readers of the four fields: EditorViewState+RebuildMerge.swift. All observation-ignored: nothing reads them for display.
+    @ObservationIgnored var lastEditorSentContent: String?   // the text of the page's own last accepted content report
+    @ObservationIgnored var rebuildMerge: String?   // the merged text a rebuild just assigned to `content`, until the next `handleContentChange`
+    @ObservationIgnored var pageReportDroppedSinceAccepted = false   // a page report was refused since the last accepted one
+    @ObservationIgnored var bibliographyResyncOwedAtZoomOut = false   // a zoomed drag skipped its derived-content resync (t-8dc76a0b, fix A3)
+    @ObservationIgnored var footnoteRenumberOwedAtZoomOut = false   // the same drag's footnote renumber, due at once at the zoom-out (round 2, G4)
 
     /// Content with section anchors injected (for source mode)
     /// This is separate from `content` to avoid anchor pollution in WYSIWYG mode
@@ -870,6 +885,14 @@ class EditorViewState {
     // MARK: - Block Zoom State
     /// Stored zoom range with its place in the renumber log; use `zoomedBlockRange` (EditorViewState+ZoomAnchor.swift), not this.
     var zoomedBlockRangeAnchor: AnchoredSortOrderRange?
+
+    /// t-ef12ff75: the ids of the rows the Rich Text zoom has taken in ABOVE its heading (blocks put in front of it while zoomed). Written in
+    /// three places: `widenZoomedBlockRange` in EditorViewState+ZoomAnchor.swift (the ids of the page's batch, added to the set),
+    /// `applyZoomedRangeWrite` in EditorViewState+ZoomedRangeWrite.swift (a zoomed flush REPLACES the set with the live ids of the front rows it
+    /// has just written: it deletes the old rows and gives the front text new ones), and the self-clearing in `zoomRangeStart`.
+    /// `zoomRangeStart` reads it to tell a heading the zoom itself put above the zoomed heading from a heading of another section that a
+    /// drag left there. Observation-ignored: nothing displays it.
+    @ObservationIgnored var zoomFrontRowIds: Set<String> = []
 
     /// Task for debounced block re-parse (source mode paste)
     var blockReparseTask: Task<Void, Never>?

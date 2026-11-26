@@ -446,3 +446,325 @@ extension RichTextSortOrderSpacingTests {
         #expect(images.count == 1, "Same-src image inserts are still de-duplicated on the Rich Text path")
     }
 }
+
+// A block put above the zoomed heading (t-ef12ff75, judge must-fix 6): saved as a row just before the heading, so below the zoom range's
+// start. The range has to take it in, or every refilter of the zoom would drop it. (An extension of the suite for the same reason as above.)
+extension RichTextSortOrderSpacingTests {
+    // MARK: - Zoomed front insert and the zoom range (F1 to F3)
+
+    private func frontInsert(_ number: Int, before anchorId: String) -> BlockInsert {
+        let text = Self.pasted(number)
+        return BlockInsert(tempId: "temp-front-\(number)", blockType: "paragraph", textContent: text, markdownFragment: text,
+                           headingLevel: nil, afterBlockId: nil, beforeBlockId: anchorId)
+    }
+
+    @Test("F1: a block put above the zoomed heading is saved directly above it, and a refilter of the zoom still includes it")
+    func zoomedFrontInsertStaysInsideTheZoomRange() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+
+        let minted = try await applyReport(stack, BlockChanges(inserts: [frontInsert(1, before: two.id)]))
+        #expect(minted["temp-front-1"] != nil, "the report minted the row")
+
+        #expect(try rows(stack.db).map(\.markdownFragment) == [
+            "# Chapter One", "One body.", Self.pasted(1), "# Chapter Two", "Two body.", "Two closing.", "# Chapter Three", "Three body."
+        ], "the new block sits directly above the zoomed heading, not at the end of the book")
+
+        let range = try #require(stack.editorState.zoomedBlockRange)
+        #expect(try rows(in: range, stack.db) == [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."],
+                "the zoom range now starts at the new block")
+        // What the rebuilds of the zoomed content and the block-id push do with that range.
+        let zoomed = ContentView.filterBlocksForZoomStatic(
+            try TestFixtureFactory.fetchBlocks(from: stack.db), zoomedIds: [two.id], zoomedBlockRange: range)
+        #expect(zoomed.map(\.markdownFragment) == [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."],
+                "a refilter while still zoomed keeps the new block")
+    }
+
+    @Test("F2: a zoom range recomputed from the heading keeps the new block; one whose heading has moved on falls back to the heading")
+    func recomputedZoomStartKeepsTheFrontBlock() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let one = try row(stack.db, startingWith: "# Chapter One")
+        let minted = try await applyReport(stack, BlockChanges(inserts: [frontInsert(1, before: two.id)]))
+        let frontId = try #require(minted["temp-front-1"])
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let front = try #require(all.first { $0.id == frontId })
+        let heading = try #require(all.first { $0.id == two.id })
+
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == front.sortOrder,
+                "recomputing from the heading does not reset the start to the heading's number")
+
+        // A stale start far below the heading (a drag of other sections while zoomed moved the heading later): Chapter One's heading sits in
+        // the gap, so the start is the heading's number again.
+        stack.editorState.zoomedBlockRange = (start: one.sortOrder, end: heading.sortOrder + 3)
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == heading.sortOrder,
+                "a section heading in the gap means the old start belongs to other sections")
+    }
+
+    @Test("F3: a run of blocks put above the zoomed heading, one report each, keeps them in order and keeps the range on all of them")
+    func runOfZoomedFrontInsertsKeepsTheRange() async throws {
+        let stack = try rig(Self.threeChapters)
+        var anchorId = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three").id
+        for number in 1...Self.zoomedPasteCount {
+            let minted = try await applyReport(stack, BlockChanges(inserts: [frontInsert(number, before: anchorId)]))
+            // The next Return at the start of the zoomed view puts its block above the one just made.
+            anchorId = try #require(minted["temp-front-\(number)"], "report \(number) minted its row")
+        }
+        let fronts = (1...Self.zoomedPasteCount).reversed().map(Self.pasted)
+        #expect(try rows(stack.db).map(\.markdownFragment)
+                == ["# Chapter One", "One body."] + fronts + ["# Chapter Two", "Two body.", "Two closing.", "# Chapter Three", "Three body."],
+                "every new block sits above the one before it, all above the heading")
+        let orders = try rows(stack.db).map(\.sortOrder)
+        #expect(zip(orders, orders.dropFirst()).allSatisfy { $0 < $1 }, "saved positions strictly increase")
+        let range = try #require(stack.editorState.zoomedBlockRange)
+        #expect(try rows(in: range, stack.db) == fronts + ["# Chapter Two", "Two body.", "Two closing."],
+                "after the re-spacings the range covers all the new blocks and exactly the chapter")
+    }
+}
+
+// A block put above the zoomed heading that is ITSELF a heading or a section break (t-ef12ff75, judge follow-up F5): the recompute of the
+// zoom range from the zoomed heading (`recalculateZoomRangeCountBased`, hierarchy enforcement) used to fall back to the heading's number
+// whenever any heading or section break sat between the lowered start and the heading, the new row included.
+extension RichTextSortOrderSpacingTests {
+    // MARK: - Zoomed front insert that is a heading or a section break (F4 to F7)
+
+    private func headingFrontInsert(before anchorId: String) -> BlockInsert {
+        BlockInsert(tempId: "temp-front-h", blockType: "heading", textContent: "Front heading", markdownFragment: "## Front heading",
+                    headingLevel: 2, afterBlockId: nil, beforeBlockId: anchorId)
+    }
+
+    /// What the recompute of the zoom range does with the rows the zoom took in above its heading, then a refilter, then a close while
+    /// zoomed that writes `chapter` (the zoomed document) through the whole-document write the close uses.
+    private func expectFrontRowsSurviveRecomputeRefilterAndClose(
+        _ stack: TestStack, zoomRoot: Block, frontIds: [String], chapter: [String], sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let heading = try #require(all.first { $0.id == zoomRoot.id }, sourceLocation: sourceLocation)
+        let lowestFront = try #require(all.filter { frontIds.contains($0.id) }.map(\.sortOrder).min(), sourceLocation: sourceLocation)
+        let end = try #require(stack.editorState.zoomedBlockRange, sourceLocation: sourceLocation).end
+
+        let start = stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all)
+        #expect(start == lowestFront, "the recompute keeps the start at the lowest new row (\(lowestFront)), not at the heading's number (\(start))",
+                sourceLocation: sourceLocation)
+        stack.editorState.zoomedBlockRange = (start: start, end: end)
+
+        let range = try #require(stack.editorState.zoomedBlockRange, sourceLocation: sourceLocation)
+        let refiltered = ContentView.filterBlocksForZoomStatic(all, zoomedIds: [zoomRoot.id], zoomedBlockRange: range)
+        #expect(refiltered.map(\.markdownFragment) == chapter, "a refilter of the zoom after the recompute keeps every new row",
+                sourceLocation: sourceLocation)
+
+        // The close while zoomed: step 2's capture, then the whole-document write of the page's text, with one more line typed.
+        let capture = stack.editorState.captureForLifecycle(host: QuitFlushTestSupport.host(webView: nil))
+        let captured = try #require(capture.zoomedRange, "the capture carries the zoom range", sourceLocation: sourceLocation)
+        let written = chapter + ["Typed just before the close."]
+        let prepared = try #require(LifecycleWholeDocumentWrite.prepare(
+            content: written.joined(separator: "\n\n"), database: stack.db, projectId: stack.pid,
+            zoomedRange: captured, zoomedSectionId: zoomRoot.id), sourceLocation: sourceLocation)
+        let body = LifecycleWholeDocumentWrite.body(prepared)
+        _ = try stack.db.write { try body($0) }
+
+        #expect(try rows(stack.db).map(\.markdownFragment)
+                == ["# Chapter One", "One body."] + written + ["# Chapter Three", "Three body."],
+                "the close replaced exactly the zoomed rows: each new row is saved once, nothing doubled, the other chapters untouched",
+                sourceLocation: sourceLocation)
+    }
+
+    @Test("F4: a new block above the zoomed heading that is itself a heading stays in the range through a recompute, and a close saves it once")
+    func zoomedFrontHeadingSurvivesRecomputeRefilterAndClose() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let minted = try await applyReport(stack, BlockChanges(inserts: [headingFrontInsert(before: two.id)]))
+        let frontId = try #require(minted["temp-front-h"], "the report minted the row")
+
+        try expectFrontRowsSurviveRecomputeRefilterAndClose(
+            stack, zoomRoot: two, frontIds: [frontId],
+            chapter: ["## Front heading", "# Chapter Two", "Two body.", "Two closing."])
+    }
+
+    @Test("F5: a paste above the zoomed heading whose later row is a section break keeps the whole run in the range through a recompute")
+    func zoomedFrontRunWithASectionBreakSurvivesRecompute() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let breakText = "<!-- ::break:: -->"
+        let changes = BlockChanges(inserts: [
+            frontInsert(1, before: two.id),
+            BlockInsert(tempId: "temp-front-break", blockType: "section_break", textContent: "", markdownFragment: breakText,
+                        headingLevel: nil, afterBlockId: "temp-front-1")
+        ])
+        let minted = try await applyReport(stack, changes)
+        let ids = try ["temp-front-1", "temp-front-break"].map { try #require(minted[$0], "the report minted \($0)") }
+
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let heading = try #require(all.first { $0.id == two.id })
+        let opener = try #require(all.first { $0.id == ids[0] })
+        let sectionBreak = try #require(all.first { $0.id == ids[1] })
+        #expect(sectionBreak.isPseudoSection, "premise: the second row is a section break")
+        #expect(opener.sortOrder < sectionBreak.sortOrder && sectionBreak.sortOrder < heading.sortOrder,
+                "premise: both sit above the heading, in order")
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == opener.sortOrder,
+                "the section break in the run does not make the recompute fall back to the heading's number")
+    }
+
+    @Test("F6: a heading chained after a new block above the zoomed heading in a LATER report stays in the range through a recompute")
+    func zoomedFrontHeadingChainedInALaterReportSurvivesRecompute() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let first = try await applyReport(stack, BlockChanges(inserts: [frontInsert(1, before: two.id)]))
+        let openerId = try #require(first["temp-front-1"], "the first report minted the row")
+
+        // Return at the end of that new block, then a heading typed there: its report names the block by its real id.
+        let heading = BlockInsert(tempId: "temp-front-h", blockType: "heading", textContent: "Front heading", markdownFragment: "## Front heading",
+                                  headingLevel: 2, afterBlockId: openerId)
+        let second = try await applyReport(stack, BlockChanges(inserts: [heading]))
+        let headingId = try #require(second["temp-front-h"], "the second report minted the row")
+
+        try expectFrontRowsSurviveRecomputeRefilterAndClose(
+            stack, zoomRoot: two, frontIds: [openerId, headingId],
+            chapter: [Self.pasted(1), "## Front heading", "# Chapter Two", "Two body.", "Two closing."])
+    }
+
+    @Test("F7: a lowered start that no front insert made is not kept; a recompute takes the heading's own number")
+    func aStartThatWasNeverWidenedIsNotKept() throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let oneBody = try row(stack.db, startingWith: "One body.")
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let heading = try #require(all.first { $0.id == two.id })
+
+        // A start below the heading with no heading between it and the heading, but no front insert behind it either.
+        stack.editorState.zoomedBlockRange = (start: oneBody.sortOrder, end: heading.sortOrder + 3)
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == heading.sortOrder,
+                "only a start that a zoomed front insert lowered is kept; this one would pull the previous chapter's text into the zoom")
+    }
+}
+
+// The zoomed flush and the block-id push that follows it (t-ef12ff75, round 3, the idle backup's ALIGNMENT MISMATCH): a flush while zoomed
+// (idle backup, Save Version, export) writes the page's whole zoomed text over the zoom range and then pushes the ids of the range's rows
+// to the page. The page's text begins with the front block, so the ids must begin with its row; the write used to reset the range's start
+// to the heading's number, which left the front block's fresh row outside the range and its id out of the push.
+extension RichTextSortOrderSpacingTests {
+    // MARK: - Zoomed flush after a front insert (Z1 to Z3)
+
+    private final class Pushed { var lists: [[String]] = [] }
+
+    private struct ZoomedFront {
+        let stack: TestStack
+        let root: Block
+        let pushed: Pushed
+    }
+
+    /// What the page holds in Chapter Two's zoom after a front block was typed above the heading: that block, then the chapter.
+    private func zoomedPageText(front: String) -> String {
+        [front, "# Chapter Two", "Two body.", "Two closing."].joined(separator: "\n\n")
+    }
+
+    /// A zoom on Chapter Two with a block put above its heading through the real report path (the widening has happened), the block-id
+    /// push recorded instead of sent to a page.
+    private func zoomedWithFrontBlock() async throws -> ZoomedFront {
+        let stack = try rig(Self.threeChapters)
+        let root = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        stack.editorState.blockSyncService = stack.sync
+        let pushed = Pushed()
+        stack.sync.testPushBlockIdsHook = { ids in pushed.lists.append(ids) }
+        let minted = try await applyReport(stack, BlockChanges(inserts: [frontInsert(1, before: root.id)]))
+        #expect(minted["temp-front-1"] != nil, "the report minted the front row")
+        return ZoomedFront(stack: stack, root: root, pushed: pushed)
+    }
+
+    /// The text of each id's stored row, "?" for an id no row has: how the page's blocks would be tagged by an id list.
+    private func fragments(of ids: [String], _ db: ProjectDatabase) throws -> [String] {
+        let blocks = try TestFixtureFactory.fetchBlocks(from: db)
+        let byId = Dictionary(blocks.map { ($0.id, $0.markdownFragment) }, uniquingKeysWith: { first, _ in first })
+        return ids.map { byId[$0] ?? "?" }
+    }
+
+    @Test("Z1: a flush while zoomed pushes the ids in the page's order, the front block's first, and the front block is saved once")
+    func zoomedFlushPushesIdsStartingAtTheFrontBlock() async throws {
+        let zoomed = try await zoomedWithFrontBlock()
+        let (stack, pushed) = (zoomed.stack, zoomed.pushed)
+        let page = [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."]
+
+        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+
+        let ids = try #require(pushed.lists.last, "the flush pushed block ids")
+        // The page's first block is the front block: an id list that starts at the heading is withheld by the page's alignment check.
+        #expect(try fragments(of: ids, stack.db) == page, "one id per block of the page, the front block's row first")
+        #expect(try rows(stack.db).map(\.markdownFragment) == ["# Chapter One", "One body."] + page + ["# Chapter Three", "Three body."],
+                "the front block is stored once, directly above the heading")
+
+        // The next flush writes the text again (one more edit in the front block): still once, ids still start at its row.
+        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: "Edited front.") }
+        let again = try #require(pushed.lists.last)
+        #expect(try fragments(of: again, stack.db) == ["Edited front.", "# Chapter Two", "Two body.", "Two closing."])
+        #expect(try rows(stack.db).map(\.markdownFragment) == [
+            "# Chapter One", "One body.", "Edited front.", "# Chapter Two", "Two body.", "Two closing.", "# Chapter Three", "Three body."],
+            "a second flush does not store the front block a second time")
+    }
+
+    @Test("Z2: after a flush while zoomed the range still starts at the front block, and a recompute from the heading keeps it there")
+    func zoomedFlushKeepsTheRangeOnTheFrontBlock() async throws {
+        let zoomed = try await zoomedWithFrontBlock()
+        let (stack, root) = (zoomed.stack, zoomed.root)
+
+        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let front = try #require(all.first { $0.markdownFragment == Self.pasted(1) }, "the front block's row")
+        let heading = try #require(all.first { $0.id == root.id }, "the zoom root kept its id through the flush")
+        let range = try #require(stack.editorState.zoomedBlockRange)
+        #expect(range.start == front.sortOrder, "the range starts at the front row (\(front.sortOrder)), not the heading (\(heading.sortOrder))")
+        // The footnote insertion's and the heading-level enforcement's recompute of the range from the heading.
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == front.sortOrder,
+                "a recompute from the heading keeps the start on the front block's fresh row")
+        let refiltered = ContentView.filterBlocksForZoomStatic(all, zoomedIds: [root.id], zoomedBlockRange: range)
+        #expect(refiltered.map(\.markdownFragment) == [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."],
+                "a refilter while still zoomed (the rebuilds' read of the zoomed rows) keeps the front block")
+    }
+
+    // Z2 with a front block that is itself a HEADING. A paragraph in front (Z2) passes `zoomRangeStart`'s gap check whatever `zoomFrontRowIds`
+    // holds, because only a heading or section break in the gap can make it fall back to the zoomed heading's number. With a heading in front
+    // the check passes only when that row's id is in `zoomFrontRowIds`, and a zoomed flush deletes the old front row and writes a new one with
+    // a fresh id: `applyZoomedRangeWrite` must replace the set with the fresh ids. Without that line the recompute does not recognise the fresh
+    // heading as one of the zoom's own front rows, takes it for another section's heading that a drag left there, and starts the range at the
+    // zoomed heading (the front heading then falls out of the next refilter).
+    @Test("Z2b: after a flush while zoomed with a front HEADING, a recompute from the zoomed heading keeps the range on the front heading")
+    func zoomedFlushKeepsTheRangeOnAFrontHeading() async throws {
+        let stack = try rig(Self.threeChapters)
+        let root = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        stack.editorState.blockSyncService = stack.sync
+        stack.sync.testPushBlockIdsHook = { _ in }
+        let frontHeading = "## Front heading"
+        let insert = BlockInsert(
+            tempId: "temp-front-h", blockType: "heading", textContent: "Front heading", markdownFragment: frontHeading,
+            headingLevel: 2, afterBlockId: nil, beforeBlockId: root.id)
+        let minted = try await applyReport(stack, BlockChanges(inserts: [insert]))
+        #expect(minted["temp-front-h"] != nil, "the report minted the front heading's row")
+
+        await stack.editorState.flushLiveContentToDatabase { [frontHeading, "# Chapter Two", "Two body.", "Two closing."].joined(separator: "\n\n") }
+
+        let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
+        let front = try #require(all.first { $0.markdownFragment == frontHeading }, "the front heading's row")
+        #expect(front.isOutlineHeading, "set-up: the front block is an outline heading (a paragraph would not need the recorded ids)")
+        let heading = try #require(all.first { $0.id == root.id }, "the zoom root kept its id through the flush")
+        let range = try #require(stack.editorState.zoomedBlockRange)
+        #expect(range.start == front.sortOrder,
+                "the range starts at the front heading's row (\(front.sortOrder)), not the heading (\(heading.sortOrder))")
+        #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == front.sortOrder,
+                "a recompute from the zoomed heading dropped the front heading: its fresh row id is not among the zoom's front rows")
+    }
+
+    @Test("Z3: an edit of the front block through the id the flush pushed updates its row instead of adding one")
+    func editOfTheFrontBlockAfterAZoomedFlushUpdatesItsRow() async throws {
+        let zoomed = try await zoomedWithFrontBlock()
+        let (stack, pushed) = (zoomed.stack, zoomed.pushed)
+        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+        let frontId = try #require(pushed.lists.last?.first, "the flush pushed an id for the page's first block")
+
+        let edit = BlockUpdate(id: frontId, textContent: "Edited front.", markdownFragment: "Edited front.", headingLevel: nil)
+        _ = try await applyReport(stack, BlockChanges(updates: [edit]))
+
+        #expect(try rows(stack.db).map(\.markdownFragment) == [
+            "# Chapter One", "One body.", "Edited front.", "# Chapter Two", "Two body.", "Two closing.", "# Chapter Three", "Three body."],
+            "the front block's row was updated in place: no second row, the heading untouched")
+    }
+}

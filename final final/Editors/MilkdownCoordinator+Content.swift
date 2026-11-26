@@ -404,6 +404,13 @@ extension MilkdownEditor.Coordinator {
         }
     }
 
+    /// t-ba597502 (fix B): `handleContentPush` refused the page report `content` (a rebuild or transition is running). When it differs from the
+    /// text Swift holds the page has edited something Swift has not seen (an echo of `lastPushedContent` tells nothing); the footnote check of
+    /// the merged text the rebuild then assigns to `content` must run, because that text carries the page's live blocks.
+    func notePushRefused(_ content: String) {
+        if content != lastPushedContent { onContentPushDropped?() }
+    }
+
     func shouldPushContent(_ newContent: String) -> Bool {
         // A view update inside `handleContentPush`'s binding write sees the old `content` against the new `lastPushedContent`: the
         // editor already holds the new text, so neither may be pushed (b3-notes.md, second regression). Lengths only in the log.

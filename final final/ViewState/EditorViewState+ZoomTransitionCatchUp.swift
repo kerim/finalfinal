@@ -59,12 +59,14 @@ extension EditorViewState {
         }
         zoomedSectionIds = target.descendantIds
         zoomedBlockRange = target.range
+        zoomedMode = mode
         let document = target.document
         isResettingContent = true
         await blockSync.setContentWithBlockIds(
             markdown: document.markdown, blockIds: document.blockIds, scrollToStart: true, imageMeta: document.imageMeta,
             expectedBlocks: document.expected, zoomMode: true)
         content = document.markdown
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
         pendingImageMeta = document.imageMeta
         isResettingContent = false
         sourceContent = document.markdown

@@ -307,3 +307,68 @@ struct ZoomDataIntegrityTests {
         return SectionViewModel(from: block)
     }
 }
+
+// MARK: - Markdown zoom: a new first block above the zoomed heading (t-ef12ff75, judge must-fix 7, reproducer R6)
+//
+// Markdown mode saves a zoomed edit by writing the WHOLE zoomed text over the zoom range (`applyZoomedRangeWrite` ->
+// `replaceBlocksInRange`), not through the Rich Text editor's per-block insert, so the Rich Text front-insert bug (a new block at the zoomed
+// view's position 0 landing at the end of the book) is not expected here. This pins what the Markdown path does: Return at the start of the
+// zoomed heading and typing a line above it, saved twice (the second save is the next debounce, after the range was recomputed), must leave
+// the new line directly above the heading in the stored order, exactly once. The second save used to write the line again (board task
+// t-e8314b43, root cause: `applyZoomedRangeWrite` set the range's start to the heading's own number, leaving the line it had just written
+// outside the range). Fixed in round 3 of this batch: the start is now the lowest row written. The expectation was wrapped in
+// `withKnownIssue` until then, as the comment in the test said it would be; the wrapper is gone.
+extension ZoomDataIntegrityTests {
+    @Test("R6: Markdown zoom, a line typed above the zoomed heading is stored directly above it, once, after two saves")
+    @MainActor
+    func markdownZoomedLineAboveHeadingIsStoredAboveItOnce() throws {
+        let content = """
+        # Chapter One
+
+        One body.
+
+        # Chapter Two
+
+        Two body.
+
+        # Chapter Three
+
+        Three body.
+        """
+        let db = try TestFixtureFactory.createTemporary(content: content)
+        let pid = try TestFixtureFactory.getProjectId(from: db)
+        let editorState = EditorViewState()
+        editorState.projectDatabase = db
+        editorState.currentProjectId = pid
+        let chapterTwo = try #require(try TestFixtureFactory.fetchBlocks(from: db).first { $0.textContent == "Chapter Two" })
+
+        // The zoomed state `zoomToSection` leaves: the chapter's text, its section ids and its sort-order range.
+        let target = try #require(try editorState.buildZoomInTarget(sectionId: chapterTwo.id, mode: .full, db: db, pid: pid))
+        editorState.zoomedSectionIds = target.descendantIds
+        editorState.zoomedBlockRange = target.range
+        editorState.zoomedSectionId = chapterTwo.id
+        let zoomedText = target.document.markdown
+        #expect(zoomedText.hasPrefix("# Chapter Two"), "set-up: the zoomed text starts at the heading: \(zoomedText)")
+
+        func storedOrder() throws -> [String] {
+            try TestFixtureFactory.fetchBlocks(from: db).sorted { $0.sortOrder < $1.sortOrder }.map(\.textContent)
+        }
+        let wanted = ["Chapter One", "One body.", "zzfront", "Chapter Two", "Two body.", "Chapter Three", "Three body."]
+
+        // Return at the start of the heading and typing "zzfront" on the new line above it: the first save.
+        try editorState.applyZoomedRangeWrite(text: "zzfront\n\n" + zoomedText, db: db, pid: pid)
+        let afterFirst = try storedOrder()
+        #expect(afterFirst == wanted, "after the first zoomed save the stored order is \(afterFirst), not \(wanted)")
+
+        // The user types one more character on that line: the next debounced save writes the text again, over the recomputed range.
+        try editorState.applyZoomedRangeWrite(text: "zzfront!\n\n" + zoomedText, db: db, pid: pid)
+        let afterSecond = try storedOrder()
+        let wantedSecond = ["Chapter One", "One body.", "zzfront!", "Chapter Two", "Two body.", "Chapter Three", "Three body."]
+        // Before the fix `applyZoomedRangeWrite` ended by setting the zoom range's start to the heading's own number, so the line the
+        // first save wrote above the heading was outside the range and this second save wrote it again, as a second row.
+        #expect(
+            afterSecond == wantedSecond,
+            Comment(rawValue: "after the second zoomed save the stored order is \(afterSecond) (the new line must stay above its "
+                + "heading, once), not \(wantedSecond)"))
+    }
+}

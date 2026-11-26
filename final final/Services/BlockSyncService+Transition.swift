@@ -75,6 +75,10 @@ struct TransitionSwapPayload: Encodable {
     let scrollToBlockId: String?
     /// Phase 5 job A10: typing replayed at the very point where the target inserted text goes after it (api-transition.ts). Nil: omitted.
     var carriedTextFirst: Bool?
+    /// A user zoom OUT only: the ids of the entries on top of the undo and the redo stack (`UnifiedUndoService.carryAcrossZoomOut`). The page
+    /// compares its outgoing document with each one's saved copy and re-anchors a match to the incoming document (api-transition.ts).
+    var carryUndoOpId: String?
+    var carryRedoOpId: String?
 
     static func images(_ meta: [ContentView.ImageBlockMeta]) -> [Image] {
         meta.map { Image(id: $0.id, width: $0.width, caption: $0.caption, alt: $0.alt) }
@@ -89,10 +93,17 @@ struct TransitionSwapReply: Decodable {
     let dropped: Int?
     let outside: BlockChanges?
     let batch: BlockChanges?
+    /// Present only when the swap asked for a carry: which of the asked-for undo entries the page re-anchored.
+    let carried: Carried?
+
+    struct Carried: Decodable {
+        let undo: Bool
+        let redo: Bool
+    }
 
     private enum CodingKeys: String, CodingKey {
         case succeeded = "ok"
-        case reason, replayed, dropped, outside, batch
+        case reason, replayed, dropped, outside, batch, carried
     }
 }
 
@@ -188,7 +199,12 @@ extension BlockSyncService {
     /// coordinator learns the pushed text (`.blockSyncDidPushContent`, as `setContentWithBlockIds` posts it), so `updateNSView` does not
     /// re-push it without ids. A bridge failure is treated as a refusal with nothing handed back (the page state is unknown; the catch-up
     /// pushes the rows the old way).
-    func swapTransition(token: Int, payload: TransitionSwapPayload) async -> TransitionSwap {
+    ///
+    /// `carried`: told (undo, redo) which of the entries the payload asked the page to carry across the zoom out it re-anchored; not called
+    /// when the payload asked for none or the swap was refused.
+    func swapTransition(
+        token: Int, payload: TransitionSwapPayload, carried: ((_ undo: Bool, _ redo: Bool) -> Void)? = nil
+    ) async -> TransitionSwap {
         guard let webView else { return .refused(reason: "noWebView", batch: BlockChanges()) }
         guard let payloadData = try? JSONEncoder().encode(payload), let payloadJSON = String(data: payloadData, encoding: .utf8) else {
             await endTransition(token: token)
@@ -211,6 +227,7 @@ extension BlockSyncService {
             return .refused(reason: reply.reason ?? "refused", batch: reply.batch ?? BlockChanges())
         }
         NotificationCenter.default.post(name: .blockSyncDidPushContent, object: nil, userInfo: ["markdown": payload.markdown])
+        if let reportedCarry = reply.carried { carried?(reportedCarry.undo, reportedCarry.redo) }
         return .swapped(replayed: reply.replayed ?? 0, outside: reply.outside ?? BlockChanges())
     }
 

@@ -133,6 +133,7 @@ extension EditorViewState {
         }
         sourceAnchors = sectionSync.extractSectionAnchors(markdown: first.raw).anchors
         content = target.markdown
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
         transitionHolds.preparedRichTextPage = true
         transitionHolds.switchCarriedToEnd = true
         EditorPreloader.shared.stageMilkdownPage(page, content: target.markdown)
@@ -288,6 +289,7 @@ extension EditorViewState {
         if let reply, reply.succeeded {
             NotificationCenter.default.post(name: .blockSyncDidPushContent, object: nil, userInfo: ["markdown": target.markdown])
             content = target.markdown
+            noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
             DebugLog.alwaysPersisted("[TRANS] carried kind=switch to rich text replayed=\(reply.replayed ?? 0)")
             return
         }
@@ -302,6 +304,7 @@ extension EditorViewState {
             markdown: fresh.markdown, blockIds: fresh.blockIds, imageMeta: fresh.imageMeta, cursorBoundary: nil, cursorBoundaryEnd: nil,
             expectedBlocks: fresh.expected, managedBlockIds: fresh.managedBlockIds, zoomMode: false)
         content = fresh.markdown
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
     }
 
     /// Ends the outgoing hold (its owed push is sent, so the typing reaches Swift the ordinary way), forgets any staged page, `.idle`.

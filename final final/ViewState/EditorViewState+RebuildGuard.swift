@@ -151,6 +151,7 @@ extension EditorViewState {
         // editor already holds it.
         NotificationCenter.default.post(name: .blockSyncDidPushContent, object: nil, userInfo: ["markdown": text])
         content = text
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
     }
 
     // MARK: - A flush that is still running

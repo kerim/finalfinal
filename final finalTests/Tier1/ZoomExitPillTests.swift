@@ -123,4 +123,71 @@ struct ZoomExitPillTests {
             touch contentState or undo at all
             """)
     }
+
+    // MARK: - Undo across a zoom: what the exit does to the timeline, and when its controls accept a click
+
+    /// The first Exit Zoom press no longer wipes the timeline: the entry on top is kept (`carryAcrossZoomOut`) for the page's swap to
+    /// re-anchor. On the old code `invalidateAll` left the stack empty here.
+    @Test("the first Exit Zoom press keeps the entry on top of the undo stack and bumps the generation")
+    func firstExitZoomPressCarriesTheTimeline() {
+        let view = ContentView()
+        let entry = StructuralEntry(kind: .sectionReorder, title: "Reorder Sections", undoSnapshotId: "snap-1")
+        view.unifiedUndoService.record(entry)
+        view.editorState.contentState = .idle
+        view.editorState.zoomedSectionId = "sec-1"
+        let generation = view.unifiedUndoService.generation
+
+        view.performUserZoomOut(reason: "test, first press")
+
+        #expect(view.unifiedUndoService.undoStack.map(\.id) == [entry.id], "the zoom out must not wipe the entry")
+        #expect(view.unifiedUndoService.generation == generation + 1)
+        #expect(view.editorState.transitionHolds.zoomOutCarry?.undo == entry.id, "the page's swap is handed the kept id")
+    }
+
+    /// A second Exit Zoom, held behind the first, runs on an editor that is already out of the zoom: it must not touch the timeline
+    /// (a second carry or wipe would take the entry the first one carried). `performUserZoomOut` hands the editor's own `zoomedSectionId`
+    /// to `carryAcrossZoomOut`, so this is the real guard, through the real entry point.
+    @Test("a second Exit Zoom press, run on an editor that is not zoomed, leaves the undo timeline and the generation alone")
+    func secondExitZoomPressTouchesNoTimeline() {
+        let view = ContentView()
+        let entry = StructuralEntry(kind: .sectionReorder, title: "Reorder Sections", undoSnapshotId: "snap-1")
+        view.unifiedUndoService.record(entry)
+        view.editorState.contentState = .idle
+        view.editorState.zoomedSectionId = nil
+        let generation = view.unifiedUndoService.generation
+
+        view.performUserZoomOut(reason: "test, second press")
+
+        #expect(view.unifiedUndoService.undoStack.map(\.id) == [entry.id], "the entry the first press carried must stay")
+        #expect(view.unifiedUndoService.generation == generation, "no generation bump")
+        #expect(view.editorState.transitionHolds.zoomOutCarry == nil, "nothing is handed to the page")
+    }
+
+    /// The Exit Zoom controls (status bar chevron, breadcrumb, the sidebar's own exit) are disabled everywhere but idle, except while a
+    /// structural sequence runs on a zoomed editor: a click then goes into `performUserZoomOut`, which holds it. A zoom OUT must wait
+    /// in that state too, but the heading Cmd-click router still reads `zoomMustWaitForTransition`, which does not include it (it drops
+    /// such a click, as before).
+    @Test("zoomExitClickable: idle and a zoomed structural sequence; every other state stays disabled")
+    func zoomExitClickableStates() {
+        let editorState = EditorViewState()
+        editorState.zoomedSectionId = "sec-1"
+        let expectations: [(EditorContentState, Bool)] = [
+            (.idle, true), (.structuralUndo, true), (.zoomTransition, false), (.hierarchyEnforcement, false),
+            (.bibliographyUpdate, false), (.editorTransition, false), (.projectSwitch, false), (.annotationEdit, false)
+        ]
+        for (state, expected) in expectations {
+            editorState.contentState = state
+            #expect(editorState.zoomExitClickable == expected, Comment(rawValue: "zoomed, \(state): expected clickable \(expected)"))
+        }
+        editorState.zoomedSectionId = nil
+        editorState.contentState = .structuralUndo
+        #expect(!editorState.zoomExitClickable, "a structural sequence on an editor that is not zoomed does not enable the control")
+
+        editorState.zoomedSectionId = "sec-1"
+        editorState.contentState = .structuralUndo
+        #expect(editorState.zoomOutMustWait, "an Exit Zoom click during the sequence is held")
+        #expect(!editorState.zoomMustWaitForTransition, "the heading Cmd-click router's input is unchanged")
+        editorState.contentState = .idle
+        #expect(!editorState.zoomOutMustWait)
+    }
 }

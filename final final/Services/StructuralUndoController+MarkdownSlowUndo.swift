@@ -63,8 +63,12 @@ extension StructuralUndoController {
         #if DEBUG
         if testForceLegacyStructural { return nil }
         #endif
-        guard !TestMode.isUITestingLegacyStructural, let editorState, let unifiedUndoService, let blockSync = blockSyncService,
-              let db = editorState.projectDatabase, let pid = editorState.currentProjectId, activeWebView != nil,
+        // Undo across a zoom: an entry a zoom out carried holds a ZOOMED saved state, which the page's swap must never put into the whole-book
+        // editor; the OLD body (restore the rows, regenerate the text) reads no saved state, and re-anchors the entry afterwards.
+        // Why Markdown cannot take the whole replace Rich Text takes: the Markdown page's swap has no `noCheckpoint` answer and no
+        // whole-replace fallback (its undo is `setState(checkpoint)`, its redo applies `postOpDoc`), and both are zoomed for a carried entry.
+        guard !zoomCarriedOpIds.contains(entry.id), !TestMode.isUITestingLegacyStructural, let editorState, let unifiedUndoService,
+              let blockSync = blockSyncService, let db = editorState.projectDatabase, let pid = editorState.currentProjectId, activeWebView != nil,
               editorState.editorMode == .source, editorState.zoomedSectionId == nil, editorState.markdownWriter.isEnabled,
               editorState.activeLifecycle == nil, blockSync.writer?.database === db, blockSync.writer?.projectId == pid else { return nil }
         let isUndo = direction == .undo

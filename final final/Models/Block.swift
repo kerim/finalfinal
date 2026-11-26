@@ -521,6 +521,12 @@ struct BlockInsert: Codable, Sendable {
     let headingLevel: Int?
     let afterBlockId: String?   // Insert after this block
     let atDocumentStart: Bool?  // True when this block is literal doc position 0
+    /// t-ef12ff75, Rich Text zoom only: the first block AFTER this one that already has a row (a real, non-`temp-` id). Sent when the new
+    /// block is the zoomed view's first block, which has no block before it (no `afterBlockId`) and, in zoom mode, never claims
+    /// `atDocumentStart` (the zoomed view's start is not the book's). `resolveInsertPlacement` puts the row just before it, between that
+    /// row and the row that sits before it in the whole book; without it such an insert landed at the END of the book. Never set together
+    /// with `afterBlockId`. Absent on the wire (every older batch, every non-zoom insert) decodes as nil.
+    let beforeBlockId: String?
     /// t-b097670d, Markdown per-block writer only (Rich Text payloads never carry either field; absent on the wire decodes as nil):
     /// the id of a heading row that THIS SAME BATCH deletes, whose status, tags and goals the new row takes over. Honoured only
     /// when that row is one the batch deletes (`applyBlockChangesFromEditor` reads it before the deletes, in the same transaction).
@@ -530,7 +536,7 @@ struct BlockInsert: Codable, Sendable {
     let carriedMetadata: SectionMetadataCarry?
 
     init(tempId: String, blockType: String, textContent: String, markdownFragment: String,
-         headingLevel: Int?, afterBlockId: String?, atDocumentStart: Bool? = nil,
+         headingLevel: Int?, afterBlockId: String?, atDocumentStart: Bool? = nil, beforeBlockId: String? = nil,
          carryMetadataFromId: String? = nil, carriedMetadata: SectionMetadataCarry? = nil) {
         self.tempId = tempId
         self.blockType = blockType
@@ -539,6 +545,7 @@ struct BlockInsert: Codable, Sendable {
         self.headingLevel = headingLevel
         self.afterBlockId = afterBlockId
         self.atDocumentStart = atDocumentStart
+        self.beforeBlockId = beforeBlockId
         self.carryMetadataFromId = carryMetadataFromId
         self.carriedMetadata = carriedMetadata
     }
@@ -546,10 +553,17 @@ struct BlockInsert: Codable, Sendable {
     /// This insert with a new anchor and every other field (the carried metadata included) as it was. Every place that moves an
     /// insert's anchor (a re-anchor through the tombstone chain, a temp id resolved to a minted one, a cancelled insert's anchor
     /// handed on) goes through this, so a field added to the insert cannot be dropped by one of them.
+    /// `beforeBlockId` stays as it was: it names a block with a real row, which a temp id resolved to a minted one does not change.
     func reanchored(afterBlockId: String?, atDocumentStart: Bool?) -> BlockInsert {
+        reanchored(afterBlockId: afterBlockId, atDocumentStart: atDocumentStart, beforeBlockId: beforeBlockId)
+    }
+
+    /// The same, with `beforeBlockId` named too, for a caller that decides the whole anchor (a tombstone substitute, which replaces
+    /// the before anchor along with the others; a cancelled insert's anchor handed on, which copies all three).
+    func reanchored(afterBlockId: String?, atDocumentStart: Bool?, beforeBlockId: String?) -> BlockInsert {
         BlockInsert(
             tempId: tempId, blockType: blockType, textContent: textContent, markdownFragment: markdownFragment,
-            headingLevel: headingLevel, afterBlockId: afterBlockId, atDocumentStart: atDocumentStart,
+            headingLevel: headingLevel, afterBlockId: afterBlockId, atDocumentStart: atDocumentStart, beforeBlockId: beforeBlockId,
             carryMetadataFromId: carryMetadataFromId, carriedMetadata: carriedMetadata)
     }
 }

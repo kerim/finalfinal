@@ -56,6 +56,21 @@ final class FootnoteSyncService {
     /// Last known footnote ref labels (to prevent unnecessary updates)
     var lastKnownRefs: [String] = []
 
+    /// The references (in reading order) the last POSTED renumber mapping was computed from; nil once any check has read different ones
+    /// (the editor moved on), after Recovery R's inverse, and on `reset()`. `performFootnoteUpdate` does not post a renumber for the very
+    /// same references again: the editor could not apply it (a `[^9]` inside inline code is read here but is no reference there) and
+    /// posting it every burst would never end (t-8dc76a0b, review F4; fix A1 removed the hash guard that used to bound this).
+    @ObservationIgnored var lastPostedRenumberRefs: [String]?
+
+    /// A renumber was POSTED and Swift's copy of the text has not been replaced since the post: the page already carries the renumber, the copy
+    /// does not (Rich Text never echoes it). Set at post time (where `lastPostedRenumberRefs` is set), cleared by `noteSwiftCopyReplaced` and
+    /// wherever else `lastPostedRenumberRefs` is. `resyncNow(read:)` skips while it is set (+Deadline.swift).
+    @ObservationIgnored var postedRenumberAwaitsCopy = false
+    /// The text the last POSTED mapping was computed from: the second guard, independent of the clear sites (a replacement that leaves the same
+    /// stale text clears the flag but not this). Not cleared by `noteSwiftCopyReplaced`; cleared by `forgetCommittedNotesState`, `reset()`,
+    /// Recovery R's inverse and `noteSwiftCopyRestored` (a restore that lands on the same text again).
+    @ObservationIgnored var lastPostedRenumberContent: String?
+
     /// Hash of last renumbered content (feedback loop breaker)
     var lastRenumberedHash: Int = 0
 
@@ -158,6 +173,7 @@ final class FootnoteSyncService {
         projectId: String,
         fullContent: String
     ) {
+        if let posted = lastPostedRenumberRefs, footnoteRefs != posted { lastPostedRenumberRefs = nil }   // F4: the editor moved on
         // Phase 3a-1b (C3b): suspended for a lifecycle -- record "dirty" with the request and return.
         guard !isSuspendedForLifecycle else {
             fnDiagCheck("deferred by lifecycle suspension", refs: footnoteRefs)
@@ -227,54 +243,8 @@ final class FootnoteSyncService {
         )
     }
 
-    /// Phase 2 (t-94369a83), §2.5: forces the write to run directly, right now, bypassing
-    /// the debounce and any `pendingUpdate` entirely -- used by an audited structural
-    /// operation (`StructuralUndoController.forceResyncDerivedContent`) that needs the
-    /// write to complete INSIDE its own `isPerforming` window. Same judgment call as
-    /// `BibliographySyncService.resyncNow` -- see that function's doc comment and this
-    /// dispatch's report: the full `currentRun`/`deferredCheck` machinery from §2.0
-    /// wasn't built this round, so this reuses the existing `state == .syncing` wait
-    /// `flushPendingSync` above already uses.
-    /// Review fix (finding #5): after the wait, this used to UNCONDITIONALLY cancel
-    /// the debounce, clear `pendingUpdate`, and bump `syncGeneration` even if `state`
-    /// was STILL `.syncing` -- discarding a pending debounced update with nothing
-    /// replacing it, AND (via the generation bump) causing the still-in-flight run's
-    /// own `stillWanted` check to fail, superseding ITS write too. Mirrors
-    /// `flushPendingSync`'s own correct pattern instead: touch
-    /// `debounceTask`/`pendingUpdate`/`syncGeneration` only once `state == .idle`. If
-    /// it's still `.syncing` after the wait, log it and return rather than forcing
-    /// state out from under an in-flight run.
-    ///
-    /// Phase 3a-1b (C3b): `allowRenumber: false` is the save sequence's refresh (step 7): references are kept
-    /// as written and the WHOLE composed rename map is empty (E2) -- see `performFootnoteUpdate`.
-    /// Slice 2b: `stillWanted` is asked after the idle wait (no: nothing touched) and is ANDed into the write's own `stillWanted`.
-    /// t-f1a22aa7 (FIX-G): `forgetCommittedHash` clears the committed Notes hash just before the write, no `await` between it and the write.
-    func resyncNow(
-        footnoteRefs: [String], projectId: String, fullContent: String, allowRenumber: Bool = true,
-        stillWanted: (() -> Bool)? = nil, forgetCommittedHash: Bool = false
-    ) async {
-        if state == .syncing {
-            let deadline = Date().addingTimeInterval(2.0)
-            while state == .syncing, Date() < deadline {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        guard stillWanted?() ?? true else { DebugLog.log(.undo, "[FootnoteSyncService] resyncNow: superseded by a quick undo"); return }
-        guard state == .idle else {
-            DebugLog.alwaysPersisted(
-                "[FootnoteSyncService] resyncNow: could not run -- a write was still in flight after the " +
-                "2s wait; leaving it and any pending debounced update untouched rather than superseding them")
-            return
-        }
-        debounceTask?.cancel()
-        debounceTask = nil
-        pendingUpdate = nil
-        syncGeneration += 1
-        if forgetCommittedHash { forgetCommittedNotesState() }   // FIX-G: the last statement before the write, no await between
-        await performFootnoteUpdate(
-            refs: footnoteRefs, projectId: projectId, fullContent: fullContent,
-            scheduledGeneration: syncGeneration, allowRenumber: allowRenumber, stillWanted: stillWanted)
-    }
+    // `resyncNow` (the forced, awaited write of an audited structural operation) lives in FootnoteSyncService+Deadline.swift: this file
+    // sits at SwiftLint's file-length limit.
 
     /// Push footnote definitions to the editor for tooltip display.
     ///
@@ -344,6 +314,9 @@ final class FootnoteSyncService {
         pendingUpdate = nil
         lastKnownRefs = []
         lastRenumberedHash = 0
+        lastPostedRenumberRefs = nil
+        setPostedRenumberAwaitsCopy(false, "reset")
+        lastPostedRenumberContent = nil
         inFlightCount = 0   // resets `state` to `.idle` via its own `didSet`
         carriedRenameMap = [:]
         renumberGeneration = 0
@@ -534,26 +507,9 @@ final class FootnoteSyncService {
 
         // Remove #Notes section when no footnotes
         guard !refs.isEmpty else {
-            // B7: `refs` was computed by `extractFootnoteRefs`, which strips the Notes
-            // section (via `stripNotesSection`) before scanning -- so a bug in HOW that
-            // scanner scopes the Notes run (wrong opening, or wrong extent) could make
-            // `refs` read empty while the raw document still contains a genuine `[^N]`
-            // reference somewhere. Before taking the destructive branch below, re-verify
-            // independently against the UNSTRIPPED document -- this can never drift back
-            // into depending on the very scanner it exists to catch a mistake in.
-            guard !Self.documentContainsFootnoteReference(fullContent) else {
-                DebugLog.log(.footnotes, "[FootnoteSyncService] performFootnoteUpdate: refs.isEmpty but " +
-                    "unstripped document still contains a [^N] reference -- refusing removeNotesBlock (B7 guard)")
-                fnDiagPerformSkipped("B7 guard (no refs, but the document still has a reference)", refs: refs)
-                return
-            }
-            // `lastKnownRefs`/`lastRenumberedHash` are committed inside
-            // `removeNotesBlock` itself now, only once its own write actually applies
-            // (§2.3 point 6 -- no renumber posted either way).
-            let undoCheckpoint = makeUndoCheckpoint(raw: [], refs: [], renames: [:], content: fullContent, allowRenumber: allowRenumber)
-            await removeNotesBlock(
-                projectId: projectId, scheduledGeneration: scheduledGeneration, undoCheckpoint: undoCheckpoint,
-                stillWanted: extraStillWanted)
+            await removeNotesWithoutReferences(
+                projectId: projectId, fullContent: fullContent, scheduledGeneration: scheduledGeneration,
+                allowRenumber: allowRenumber, stillWanted: extraStillWanted)
             return
         }
 
@@ -561,26 +517,23 @@ final class FootnoteSyncService {
         let renumberMapping = allowRenumber ? MdSpeed.timed("footnote.computeRenumberMapping") { computeRenumberMapping(refs: refs) } : [:]
 
         // Determine the effective refs (post-renumbering)
-        let effectiveRefs: [String]
-        if !renumberMapping.isEmpty {
-            // Apply mapping to get new labels in document order
-            effectiveRefs = refs.map { renumberMapping[$0] ?? $0 }
-        } else {
-            effectiveRefs = refs
-        }
+        let effectiveRefs = Self.renumberedRefs(refs, mapping: renumberMapping)
 
         // Check if refs actually changed, against the last COMMITTED hash (only
         // updated on a successful write below -- see this function's own doc comment).
+        //
+        // t-e5a271c1 / t-8dc76a0b (fix A1): the hash covers `effectiveRefs`, the labels AFTER the renumber -- always
+        // 1..N whenever a renumber ran. So a document whose references have been moved out of order (a section drag)
+        // hashes the same as the in-order document the last write committed, and the old guard skipped the very
+        // renumber that puts them back in order. The skip is only safe when there is nothing to renumber: it needs
+        // BOTH "the references already read in order" (`renumberMapping.isEmpty`) AND "the same list as committed".
         let contentHash = effectiveRefs.joined(separator: ",").hashValue
-        guard contentHash != lastRenumberedHash else { fnDiagPerformSkipped("lastRenumberedHash guard", refs: refs); return }
+        guard !skipsUnchangedRenumber(refs: refs, renumberMapping: renumberMapping, contentHash: contentHash) else { return }
 
         // §2.3: this run's own rename map, derived the same way the old
         // `updateNotesBlock` wrapper did -- position-aligned original/effective ref
         // pairs, only entries where the label actually changed.
-        var ownRenameMap: [String: String] = [:]
-        for (original, effective) in zip(refs, effectiveRefs) where original != effective {
-            ownRenameMap[original] = effective
-        }
+        let ownRenameMap = Self.ownRenameMap(refs: refs, effectiveRefs: effectiveRefs)
         // M1/point 1: the composed mapping a prior unresolved run's carry plus this
         // run's own -- see `composeRenameMaps`'s own doc comment for the exact rule.
         // E2: under `allowRenumber: false` the WHOLE composed map is empty -- the carry included.
@@ -599,9 +552,7 @@ final class FootnoteSyncService {
             // it hasn't already been told about. Posting the full `composedMap` here
             // would re-apply the CARRIED part a previous run's `prepare` already sent,
             // double-renaming whatever the editor is currently showing.
-            if !ownRenameMap.isEmpty {
-                NotificationCenter.default.post(name: .renumberFootnotes, object: nil, userInfo: ["mapping": ownRenameMap])
-            }
+            postOwnRenumberForDirectWrite(ownRenameMap, refs: refs, fullContent: fullContent)
             do {
                 try database.write { db in
                     _ = try Self.reconcileNotesBlocks(
@@ -643,6 +594,11 @@ final class FootnoteSyncService {
                 // unconditional post, just with the corrected payload.
                 NotificationCenter.default.post(name: .renumberFootnotes, object: nil, userInfo: ["mapping": ownRenameMap])
                 self?.renumberGeneration = self?.syncGeneration ?? scheduledGeneration
+                if !ownRenameMap.isEmpty {   // F4: what this post was computed from; and Swift's copy lags the page from this post on
+                    self?.lastPostedRenumberRefs = refs
+                    self?.setPostedRenumberAwaitsCopy(true, "post (writer prepare)")
+                    self?.lastPostedRenumberContent = fullContent
+                }
             },
             body: { db in
                 diagMark.set()
@@ -673,6 +629,70 @@ final class FootnoteSyncService {
             }
             handlePrepareRanOutcome(result.outcome, composedMap: composedMap)
         }
+    }
+
+    /// `performFootnoteUpdate` with no references left: remove the Notes section.
+    private func removeNotesWithoutReferences(
+        projectId: String, fullContent: String, scheduledGeneration: Int, allowRenumber: Bool, stillWanted extraStillWanted: (() -> Bool)?
+    ) async {
+        // B7: `refs` was computed by `extractFootnoteRefs`, which strips the Notes
+        // section (via `stripNotesSection`) before scanning -- so a bug in HOW that
+        // scanner scopes the Notes run (wrong opening, or wrong extent) could make
+        // `refs` read empty while the raw document still contains a genuine `[^N]`
+        // reference somewhere. Before taking the destructive branch below, re-verify
+        // independently against the UNSTRIPPED document -- this can never drift back
+        // into depending on the very scanner it exists to catch a mistake in.
+        guard !Self.documentContainsFootnoteReference(fullContent) else {
+            DebugLog.log(.footnotes, "[FootnoteSyncService] performFootnoteUpdate: refs.isEmpty but " +
+                "unstripped document still contains a [^N] reference -- refusing removeNotesBlock (B7 guard)")
+            fnDiagPerformSkipped("B7 guard (no refs, but the document still has a reference)", refs: [])
+            return
+        }
+        // `lastKnownRefs`/`lastRenumberedHash` are committed inside
+        // `removeNotesBlock` itself now, only once its own write actually applies
+        // (§2.3 point 6 -- no renumber posted either way).
+        let undoCheckpoint = makeUndoCheckpoint(raw: [], refs: [], renames: [:], content: fullContent, allowRenumber: allowRenumber)
+        await removeNotesBlock(
+            projectId: projectId, scheduledGeneration: scheduledGeneration, undoCheckpoint: undoCheckpoint,
+            stillWanted: extraStillWanted)
+    }
+
+    /// The labels after the renumber, in document order (`refs` itself when there is nothing to renumber).
+    private static func renumberedRefs(_ refs: [String], mapping renumberMapping: [String: String]) -> [String] {
+        guard !renumberMapping.isEmpty else { return refs }
+        // Apply mapping to get new labels in document order
+        return refs.map { renumberMapping[$0] ?? $0 }
+    }
+
+    /// Position-aligned original/effective ref pairs, only entries where the label actually changed (see `performFootnoteUpdate`).
+    private static func ownRenameMap(refs: [String], effectiveRefs: [String]) -> [String: String] {
+        var ownRenameMap: [String: String] = [:]
+        for (original, effective) in zip(refs, effectiveRefs) where original != effective {
+            ownRenameMap[original] = effective
+        }
+        return ownRenameMap
+    }
+
+    /// `performFootnoteUpdate`'s two skips (see the comment above its call): true when this run has nothing to write or post.
+    private func skipsUnchangedRenumber(refs: [String], renumberMapping: [String: String], contentHash: Int) -> Bool {
+        guard !(renumberMapping.isEmpty && contentHash == lastRenumberedHash) else {
+            fnDiagPerformSkipped("lastRenumberedHash guard", refs: refs); return true
+        }
+        // t-8dc76a0b (review F4): the last renumber that was posted was computed from these very references and they still read the same,
+        // so the editor could not apply it; posting it again changes nothing and would repeat every burst (`lastPostedRenumberRefs`).
+        guard renumberMapping.isEmpty || refs != lastPostedRenumberRefs else {
+            fnDiagPerformSkipped("the last posted renumber was computed from these same references", refs: refs); return true
+        }
+        return false
+    }
+
+    /// The no-writer path's renumber post in `performFootnoteUpdate` (only `ownRenameMap`: see the review-fix comment there).
+    private func postOwnRenumberForDirectWrite(_ ownRenameMap: [String: String], refs: [String], fullContent: String) {
+        guard !ownRenameMap.isEmpty else { return }
+        NotificationCenter.default.post(name: .renumberFootnotes, object: nil, userInfo: ["mapping": ownRenameMap])
+        lastPostedRenumberRefs = refs
+        setPostedRenumberAwaitsCopy(true, "post (direct write)")   // at post time: Swift's copy lags the page from here
+        lastPostedRenumberContent = fullContent   // and the text the mapping was computed from
     }
 
     /// M1 (point 2/3): recovery for every outcome reachable with `prepareRan == true`
@@ -729,6 +749,9 @@ final class FootnoteSyncService {
             if !inverse.isEmpty {
                 NotificationCenter.default.post(name: .renumberFootnotes, object: nil, userInfo: ["mapping": inverse])
             }
+            lastPostedRenumberRefs = nil   // F4: the editor is back on the references the failed run started from; a retry must renumber
+            setPostedRenumberAwaitsCopy(false, "Recovery R inverse post")   // (the inverse undid the post: the page no longer carries it)
+            lastPostedRenumberContent = nil
             carriedRenameMap = [:]
         } else {
             carriedRenameMap = composedMap

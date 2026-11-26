@@ -80,6 +80,14 @@ final class StructuralUndoController {
     /// was already waiting on the gate is answered `failed`, not `fallback` (fix round 2a, item 12).
     var efPutBackOpIds: Set<UUID> = []
 
+    /// Undo across a zoom (StructuralUndoController+ZoomedUndo.swift): the entries a user zoom out carried to the whole-book editor. Their
+    /// saved editor states are zoomed ones, so the queued Markdown route leaves them to the old body, and after their undo or redo the
+    /// page's saved copies are re-anchored to the document on screen (`reanchorCarriedEntryAfterPress`).
+    var zoomCarriedOpIds: Set<UUID> = []
+    /// The carried entries whose UNDO has been re-anchored (the page holds a real saved state for them since): a redo that follows makes the
+    /// entry a normal one again (`reanchorCarriedEntryAfterPress`).
+    var zoomCarriedUndoAnchored: Set<UUID> = []
+
     // Quick undo of an editor-first section delete (t-94369a83 Phase 4b slice 2b; logic in StructuralUndoController+QuickUndo.swift).
 
     /// The rows the entry's delete job saw just before it deleted, kept where a reinsert can read them whether or not the entry's slot
@@ -251,7 +259,15 @@ final class StructuralUndoController {
         // t-f1a22aa7 (Phase 4c, FIX-C): the footnote burst timer stands aside while a section command has unfinished work, so its renumber
         // cannot arrive outside the command's settle flag (its own Cmd-Z step, Notes unsorted). The hold covers a Markdown click before its
         // job is registered, the registry covers the job and its settle (`EditorViewState.hasUnfinishedStructuralWork`).
-        footnoteSyncService.structuralWorkPending = { [weak editorState] in editorState?.hasUnfinishedStructuralWork ?? false }
+        // t-e5a271c1 (round 2, G3): a ZOOMED editor counts as unfinished work too. The burst's snapshot is the whole book's text and Notes
+        // rows, the page holds one section: a burst that fired while zoomed would rename the Notes for the whole book but the renumber
+        // would reach only the zoomed section's markers (the others keep their old labels, wrong note text, no self-heal). The service is
+        // the closure's only user (`fireBurst`: the stand-aside and the write's own `stillWanted`), and it keeps the snapshot and asks
+        // again; the zoom-out's check (`EditorViewState.syncDerivedContentAfterZoomOut`) replaces it with the whole text.
+        footnoteSyncService.structuralWorkPending = { [weak editorState] in
+            guard let editorState else { return false }
+            return editorState.hasUnfinishedStructuralWork || editorState.zoomedSectionId != nil
+        }
         // Plan D2.2(f), addendum A18: when the timeline permanently discards an editor-first delete's entry (eviction, a fresh op
         // abandoning the redo branch, a barrier), its slot goes too, which unpins the slot's snapshot, and its job record is dropped.
         unifiedUndoService.discardEditorFirstEntry = { [weak self] opId in
@@ -404,7 +420,9 @@ final class StructuralUndoController {
         /// zoomed, matching the pre-unified-undo `finalizeSectionReorder`'s behavior (git
         /// history `12cef025`) -- a deliberately shipped, previously-broken-then-fixed
         /// feature, not an accident. Unlike `.autoZoomOut`/`.refuseIfZoomed`, this policy
-        /// leaves `editorState.zoomedSectionId`/`zoomedSectionIds` untouched: the reorder's
+        /// leaves `editorState.zoomedSectionId` untouched (t-8dc76a0b: its step-7 push rebuilds the
+        /// zoomed chapter and recomputes `zoomedSectionIds` and `zoomedBlockRange`, see
+        /// `pushZoomedPostOpContent`): the reorder's
         /// `mutate` closure operates on the FULL (never zoom-filtered) `editorState.sections`
         /// array regardless (see `performSectionReorder`'s doc comment), so the DB write
         /// itself is always whole-document. Used ONLY by `performSectionReorder` -- delete/
@@ -465,11 +483,8 @@ final class StructuralUndoController {
               let db = editorState.projectDatabase,
               let pid = editorState.currentProjectId else { return .refused }
 
-        if case .refuseIfZoomed = zoomPolicy, editorState.zoomedSectionId != nil {
-            DebugLog.log(.undo, "[StructuralUndoController] \(kind): refusing while zoomed")
-            return .refused
-        }
-
+        // The `.refuseIfZoomed` refusal first (`refusesWhileZoomed`), then the op's own check (`precheckRefuses`).
+        //
         // MF-2 (Phase 4 review round): op-specific refusal CHECKS (delete/duplicate's
         // bibliography/notes-root refusal) run HERE, before steps 1-4 below -- in particular
         // before `beginStructuralOp`'s JS registry insert (step 3) and
@@ -478,13 +493,9 @@ final class StructuralUndoController {
         // happen -- so a refused op still left an orphan snapshot in Version History and a
         // leaked JS registry entry. `precheck` is read-only (no DB write, no
         // registry/snapshot side effect), so bailing here is genuinely free of both.
-        if let precheck {
-            do {
-                try precheck(db, pid)
-            } catch {
-                DebugLog.log(.undo, "[StructuralUndoController] \(kind): precheck refused -- \(error)")
-                return .refused
-            }
+        if refusesWhileZoomed(kind: kind, zoomPolicy: zoomPolicy, editorState: editorState)
+            || precheckRefuses(precheck, kind: kind, db: db, pid: pid) {
+            return .refused
         }
 
         var trace = StructTrace(label: "\(kind)")
@@ -592,22 +603,7 @@ final class StructuralUndoController {
             // N6 (Phase B remediation plan): see the createUndoPointSnapshot catch block above.
             await evalVoid("window.FinalFinal.clearFailedStructuralOpEntry?.('\(opId.uuidString)')")
             editorState.contentState = .idle
-            // Judge round 2 fix (must-fix 1): classify by the op's OWN declared
-            // `commitSemantics`, not by the thrown error's type -- see that enum's doc comment
-            // for why inferring from error type was wrong for 5 of the 6 ops.
-            // `StructuralOpError.refused` is still a sub-case that's always `.refused`
-            // regardless of `commitSemantics`: it's a deliberate "validated and declined
-            // before writing anything" signal (delete/duplicate's own nil-check), never a
-            // partial-write signal, no matter which op threw it.
-            if error is StructuralOpError {
-                return .refused
-            }
-            switch commitSemantics {
-            case .atomic:
-                return .refused
-            case .mayPartiallyCommit:
-                return .failedAfterCommit
-            }
+            return outcomeOfFailedMutation(error, commitSemantics: commitSemantics)
         }
         // Plan D7: this mutation wrote the block table outside the writer's queue.
         editorState.outOfQueueWriteGeneration &+= 1
@@ -701,28 +697,7 @@ final class StructuralUndoController {
         // branch is logged rather than silently skipped -- the exact silent-failure shape the
         // `deleteSections`/`duplicateSections` bug above was, now with a diagnosable trail
         // instead of a repeat of it.
-        if let sectionSyncService {
-            if DocumentManager.shared.projectId == editorState.currentProjectId {
-                await sectionSyncService.syncNow(editorState.content)
-                spy("resyncSectionTable")
-            } else {
-                DebugLog.log(
-                    .undo,
-                    """
-                    [StructuralUndoController] performStructuralOp: project switched mid-sequence -- skipping step 7c's \
-                    section-table resync (cross-project write risk)
-                    """
-                )
-            }
-        } else {
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] performStructuralOp: sectionSyncService is nil -- skipping step 7c's section-table \
-                resync
-                """
-            )
-        }
+        await resyncSectionTableAtStep7c(editorState: editorState)
         trace.log("after section-table resync")
 
         // MF-2 (Phase 5 review round): re-check the generation captured at the top of this
@@ -765,20 +740,71 @@ final class StructuralUndoController {
         return .performed
     }
 
+    /// `performStructuralOpUngated`'s zoom refusal: true (logged) when the op refuses while zoomed and the editor is zoomed.
+    private func refusesWhileZoomed(kind: StructuralEntry.Kind, zoomPolicy: ZoomPolicy, editorState: EditorViewState) -> Bool {
+        guard case .refuseIfZoomed = zoomPolicy, editorState.zoomedSectionId != nil else { return false }
+        DebugLog.log(.undo, "[StructuralUndoController] \(kind): refusing while zoomed")
+        return true
+    }
+
+    /// `performStructuralOpUngated`'s op-specific refusal check (MF-2: see the comment at its call): true (logged) when it refused.
+    private func precheckRefuses(
+        _ precheck: ((ProjectDatabase, String) throws -> Void)?, kind: StructuralEntry.Kind, db: ProjectDatabase, pid: String
+    ) -> Bool {
+        guard let precheck else { return false }
+        do {
+            try precheck(db, pid)
+        } catch {
+            DebugLog.log(.undo, "[StructuralUndoController] \(kind): precheck refused -- \(error)")
+            return true
+        }
+        return false
+    }
+
+    /// The outcome of an audited sequence whose DB mutation (step 5 of `performStructuralOpUngated`) threw.
+    ///
+    /// Judge round 2 fix (must-fix 1): classify by the op's OWN declared
+    /// `commitSemantics`, not by the thrown error's type -- see that enum's doc comment
+    /// for why inferring from error type was wrong for 5 of the 6 ops.
+    /// `StructuralOpError.refused` is still a sub-case that's always `.refused`
+    /// regardless of `commitSemantics`: it's a deliberate "validated and declined
+    /// before writing anything" signal (delete/duplicate's own nil-check), never a
+    /// partial-write signal, no matter which op threw it.
+    private func outcomeOfFailedMutation(_ error: any Error, commitSemantics: CommitSemantics) -> StructuralOpOutcome {
+        if error is StructuralOpError {
+            return .refused
+        }
+        switch commitSemantics {
+        case .atomic:
+            return .refused
+        case .mayPartiallyCommit:
+            return .failedAfterCommit
+        }
+    }
+
     /// Step 7 of the shared audited sequence, factored out because it's identical across all
     /// six ops: push the post-mutation DB content to the live editor (mode-aware), settle
     /// block ids, reconcile annotations (must-fix 5, round-5 review -- a section-body swap or
     /// delete/duplicate can shift annotation charOffsets the same way an undo/redo restore
     /// can), then ask JS to capture `postOpDoc` from the push transaction's own doc. Returns
     /// `false` (no entry recorded) if either the content push or the postOpDoc capture fails.
+    ///
+    /// t-8dc76a0b: while the editor is zoomed (only the sidebar drag, `.allowWhileZoomed`, reaches here zoomed) the push is the zoomed
+    /// chapter, not the whole book (`pushZoomedPostOpContent`).
     private func pushPostOpContentAndFinalize(opId: UUID, db: ProjectDatabase, pid: String, trace: StructTrace) async -> Bool {
         guard let editorState else { return false }
+
+        if editorState.zoomedSectionId != nil {
+            guard await pushZoomedPostOpContent(db: db, pid: pid, trace: trace) else { return false }
+            return await reconcileAnnotationsAndFinalizePostOp(opId: opId, trace: trace)
+        }
 
         guard let result = fetchFullBlocksWithIds(db: db, pid: pid) else {
             DebugLog.log(.undo, "[StructuralUndoController] fetchFullBlocksWithIds failed post-op")
             return false
         }
         editorState.content = result.markdown
+        footnoteSyncService?.noteSwiftCopyRestored()   // round 3: a restore: the same text may come back, so the posted text is forgotten too
         editorState.isResettingContent = true
         if editorState.editorMode == .wysiwyg {
             trace.log("before setContentWithBlockIds push")
@@ -840,36 +866,7 @@ final class StructuralUndoController {
         }
         editorState.isResettingContent = false
 
-        // Must-fix 5 (round-5 review): reconcile annotations here too, mirroring
-        // performUndo/performRedo's step 4 call. Every op that mutates document content can
-        // shift annotation charOffsets the way an undo/redo restore does -- AnnotationSyncService
-        // reconciles by regex position against document text with no FK, so a stale charOffset
-        // left over from before this op would make a later panel toggle rewrite the wrong text.
-        // Runs after editorState.content is set to the post-op markdown (above) and after the
-        // content push has landed, matching the undo/redo path's timing.
-        await annotationSyncService?.syncNow(editorState.content)
-        spy("annotationSync")
-
-        guard await evalBool("window.FinalFinal.finalizeStructuralOpPostOpDoc('\(opId.uuidString)')") else {
-            // Must-fix 3 (round-5 review): checked, not discarded. A view-gone or
-            // registry-gone failure here leaves the JS-side entry's postOpDoc stuck at its
-            // preOpDoc placeholder (set in beginStructuralOp) -- the entry is dead-on-arrival
-            // (equality can never match the real post-op doc) or, worse, coincidentally
-            // matches some OTHER doc state -- yet the op would still report success and
-            // record it. Treat it as an op failure like every other failure point in this
-            // method: don't record the entry.
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] finalizeStructuralOpPostOpDoc failed for \(opId) -- entry would be dead-on-arrival \
-                (postOpDoc stuck at preOp placeholder); not recording it
-                """
-            )
-            return false
-        }
-        spy("finalizeStructuralOpPostOpDoc")
-        trace.log("after finalizeStructuralOpPostOpDoc")
-        return true
+        return await reconcileAnnotationsAndFinalizePostOp(opId: opId, trace: trace)
     }
 
     // MARK: - Op entry points (one per StructuralEntry.Kind)
@@ -1486,6 +1483,13 @@ final class StructuralUndoController {
     /// straight from the key. A close or quit counts such presses when it places its barrier and lets exactly that many through
     /// the closed gate (`StructuralCommandGate.preBarrierAllowance`); anything else still arriving after the barrier is cancelled.
     func handleStructuralRequest(opId: String, direction: UndoDirection, held: Bool = false) async {
+        // Undo across a zoom: a press made while the editor is ZOOMED holds the zoom state still for its WHOLE stretch, from here (before it
+        // waits at the gate) to its answer: an Exit Zoom pressed meanwhile is held (`EditorViewState.zoomedUndoPressRunning`), so the zoomed
+        // heading key `performUndo` takes can never meet a zoom state that changed under it. Raised synchronously, with no `await` before it.
+        let zoomedPressHolds = editorState?.transitionHolds
+        let heldTheZoom = editorState?.zoomedSectionId != nil
+        if heldTheZoom { zoomedPressHolds?.zoomedUndoPresses += 1 }
+        defer { if heldTheZoom { zoomedPressHolds?.zoomedUndoPresses -= 1 } }
         // t-94369a83 Phase 4b slice 2a (plan D1.1, addendum A3): Cmd-Z / Cmd-Shift-Z go through the structural gate, so a press
         // while another command runs is held and runs in turn. A press the lifecycle cancels (a close, quit or project switch has
         // started) still gets its reply, so the editor's undo latch is never left waiting. That reply is `cancelled`, NOT `fallback`:
@@ -1614,6 +1618,196 @@ final class StructuralUndoController {
         _ = await evalBool("window.FinalFinal.finishStructuralSwapSettle()")
     }
 
+    /// Where a slow undo or redo press goes after its entry checks: `.restore` from this snapshot on the body of `performUndo` /
+    /// `performRedo`, or `.answer` the press with this result without that body.
+    private enum SlowPressRoute {
+        case restore(snapshotId: String)
+        case answer(UndoResult)
+    }
+
+    /// The start of `performUndo` after its entry checks: the document-note branch, the snapshot this press restores from and the
+    /// queued Rich Text route.
+    private func slowUndoRoute(entry: StructuralEntry, db: ProjectDatabase) async -> SlowPressRoute {
+        // B4: `.documentNoteDelete` is not a snapshot-based op -- its inverse is the deleted
+        // row itself (entry.payload), never `entry.undoSnapshotId` (nil for this kind). Branch
+        // out to the bespoke sequence before any of the snapshot-restore machinery below.
+        if entry.kind == .documentNoteDelete {
+            return .answer(await performDocumentNoteUndo(entry, db: db))
+        }
+        // t-94369a83 Phase 4b slice 2a (plan D5c, addenda A18/A20), option (b): an editor-first section delete carries no snapshot id
+        // on its entry; its background job wrote one and recorded it on the entry's slot. This branch comes BEFORE the
+        // `undoSnapshotId == nil` guard, waits for the job (its future always resolves) and for the work that follows it, and then
+        // continues on today's path with that snapshot id. "Undoing..." shows from one second, dismissed by id on every exit.
+        //
+        // Fix round 2a, item 1: the "Undoing..." toast belongs to the WHOLE undo (it is created at the top of `performUndo` since fix
+        // round F1 and dismissed by id in its `defer`): after the snapshot restore, the settle and the A20 re-push, on every exit.
+        // Item 12: an entry the D6 put-back already removed answers `.failed` (nothing was undone and the section was put back already:
+        // a plain text undo now would remove typing).
+        let undoSnapshotId: String
+        if entry.isEditorFirst {
+            // Slice 2b (UX contract 4.2, wording approved in verdict-v1 item 20): undoing or redoing a section delete in Rich Text is
+            // instant and shows nothing; only when it has to take this slower route does it show "Undoing..." after one second.
+            switch await resolveEditorFirstUndoSnapshot(for: entry) {
+            case .snapshot(let slotSnapshotId): undoSnapshotId = slotSnapshotId
+            case .gone: return .answer(.failed)
+            case .cancelled: return .answer(.cancelled)
+            }
+        } else {
+            guard let entrySnapshotId = entry.undoSnapshotId else { return .answer(.fallback) }
+            undoSnapshotId = entrySnapshotId
+        }
+        #if DEBUG
+        await testAfterUndoSnapshotResolved?()
+        #endif
+        // t-18b7fa48 Phase 4b slice 3 (round 3c): in Rich Text the slow undo is editor-first (StructuralUndoController+
+        // QueuedSnapshotUndo.swift): ONE editor call swaps the saved state in, a queued job makes the database equal to the snapshot,
+        // and nothing typed meanwhile is lost. nil: this press takes the body of `performUndo` (Markdown mode, zoomed, the UI-test
+        // legacy flag, an editor that cannot take the swap), in this same gate turn.
+        if let queued = await queuedSnapshotUndo(entry: entry, direction: .undo, snapshotId: undoSnapshotId) { return .answer(queued) }
+        return .restore(snapshotId: undoSnapshotId)
+    }
+
+    /// The start of `performRedo` after its entry checks: the document-note branch, the snapshot this press restores from and the
+    /// queued Rich Text route.
+    private func slowRedoRoute(entry: StructuralEntry, db: ProjectDatabase) async -> SlowPressRoute {
+        // B4: `.documentNoteDelete` never sets `redoSnapshotId` (nil for this kind, since its
+        // inverse is `entry.payload`, not a snapshot) -- branch out before that guard below,
+        // which would otherwise always fail-fallback for this kind.
+        if entry.kind == .documentNoteDelete {
+            return .answer(await performDocumentNoteRedo(entry, db: db))
+        }
+        // Slice 2b (verdict-v3 D7): an editor-first delete that was undone the quick way has no redo snapshot and must NEVER be sent to
+        // the slow redo (`.fallback` would make the editor replay a plain text redo): refused with the notice, never wrong.
+        if entry.isEditorFirst, entry.redoSnapshotId == nil {
+            showUndoQueueDroppedWarning()
+            return .answer(.failed)
+        }
+        guard let redoSnapshotId = entry.redoSnapshotId else { return .answer(.fallback) }
+        // t-18b7fa48 Phase 4b slice 3 (round 3c): the slow redo is editor-first in Rich Text, like the slow undo (see `performUndo`).
+        if let queued = await queuedSnapshotUndo(entry: entry, direction: .redo, snapshotId: redoSnapshotId) { return .answer(queued) }
+        return .restore(snapshotId: redoSnapshotId)
+    }
+
+    /// Undo across a zoom (StructuralUndoController+ZoomedUndo.swift), for a slow undo or redo press: nil when the editor is not
+    /// zoomed; otherwise the key that keeps the chapter zoomed, or nil after zooming out first when the zoomed heading cannot be found
+    /// again in the restored rows (see `performUndo`'s comment at the call).
+    private func zoomedKeyForSlowPress(
+        _ editorState: EditorViewState, snapshotId: String, kind: EditorFirstOpKind, db: ProjectDatabase, pid: String
+    ) async -> ZoomedHeadingKey? {
+        var zoomedKey: ZoomedHeadingKey?
+        if editorState.zoomedSectionId != nil {
+            zoomedKey = zoomedHeadingKeyForPress(snapshotId: snapshotId, kind: kind, db: db, pid: pid)
+            if zoomedKey == nil { await editorState.zoomOut() }
+        }
+        return zoomedKey
+    }
+
+    /// Step 2's JS checkpoint swap of a slow undo or redo press, in Rich Text only (Decision 1: Source mode never checkpoint-swaps;
+    /// see `performUndo`). false: the swap failed and block sync was resumed; the caller puts the content state back to idle and
+    /// answers `.fallback`.
+    private func checkpointSwapSucceeded(
+        wysiwyg isWYSIWYG: Bool, opId: UUID, direction: UndoDirection, keepsZoom: Bool, trace: StructTrace
+    ) async -> Bool {
+        guard isWYSIWYG else { return true }
+        // A press that keeps the chapter zoomed passes `true`: the swap keeps the scroll position (web `performStructuralSwap`).
+        let keepScroll = keepsZoom ? ", true" : ""
+        let directionName = direction == .undo ? "undo" : "redo"
+        let swapOk = await evalBool("window.FinalFinal.performStructuralSwap('\(opId.uuidString)', '\(directionName)'\(keepScroll))")
+        guard swapOk else {
+            let pressName = direction == .undo ? "performUndo" : "performRedo"
+            DebugLog.log(.undo, "[StructuralUndoController] \(pressName): JS checkpoint swap failed for \(opId)")
+            // Resume unconditionally, not just when we're SURE it paused (review round
+            // #6b): performStructuralSwap's JS body calls setSyncPaused(true) BEFORE its
+            // final `return true` -- if anything after that point throws (a corrupt
+            // EditorState, a doc mismatch in view.updateState), the bridge call surfaces
+            // as `false` here even though block-sync WAS paused. evalBool can't tell "the
+            // function legitimately returned false before pausing" from "it threw after
+            // pausing" from "the bridge call itself never landed" -- treating all three as
+            // "never paused" is the same false/void-coercion ambiguity that caused bug #1.
+            await resumeBlockSyncIfPaused(wysiwyg: isWYSIWYG)
+            return false
+        }
+        trace.log("after JS performStructuralSwap")
+        return true
+    }
+
+    /// The settle after a slow undo or redo press's DB restore: the zoomed settle when the press keeps the chapter zoomed.
+    private func settleAfterSlowPressRestore(
+        zoomedKey: ZoomedHeadingKey?, db: ProjectDatabase, pid: String, repushManagedRegions: Bool, trace: StructTrace
+    ) async -> Bool {
+        if let zoomedKey {
+            return await settleAfterDBRestoreZoomed(db: db, pid: pid, key: zoomedKey, trace: trace)
+        }
+        return await settleAfterDBRestore(db: db, pid: pid, repushManagedRegions: repushManagedRegions)
+    }
+
+    /// Step 5 of `performUndo` (see the comment at its call): the epoch check, then the stack move, then the redo snapshot is
+    /// attached. false (logged): a barrier changed the timeline mid-sequence; the caller puts the content state back to idle and
+    /// answers `.failed`.
+    private func moveUndoneEntryToRedoStack(
+        _ unifiedUndoService: UnifiedUndoService, opId: UUID, epoch: Int, redoSnapshotId: String
+    ) -> Bool {
+        guard unifiedUndoService.generation == epoch else {
+            DebugLog.log(
+                .undo,
+                """
+                [StructuralUndoController] performUndo: timeline generation changed mid-sequence for \(opId) -- a barrier \
+                invalidated the timeline; reporting .failed
+                """
+            )
+            return false
+        }
+        guard case .performed = unifiedUndoService.performUndo(opId: opId) else {
+            DebugLog.log(
+                .undo,
+                """
+                [StructuralUndoController] performUndo: stack move mismatch after DB restore for \(opId) -- timeline was cleared \
+                mid-sequence; reporting .failed
+                """
+            )
+            return false
+        }
+        unifiedUndoService.attachRedoSnapshot(opId: opId, redoSnapshotId: redoSnapshotId)
+        return true
+    }
+
+    /// The redo mirror of `moveUndoneEntryToRedoStack`: the epoch check, the stack move, then the fresh undo snapshot id is
+    /// recorded. false (logged): a barrier changed the timeline mid-sequence; the caller puts the content state back to idle and
+    /// answers `.failed`.
+    private func moveRedoneEntryToUndoStack(
+        _ unifiedUndoService: UnifiedUndoService, entry: StructuralEntry, opId: UUID, epoch: Int, undoSnapshotId: String
+    ) -> Bool {
+        // MF-2 (Phase 5 review round): see `performUndo`'s matching comment -- mirror fix for
+        // the redo stack.
+        guard unifiedUndoService.generation == epoch else {
+            DebugLog.log(
+                .undo,
+                """
+                [StructuralUndoController] performRedo: timeline generation changed mid-sequence for \(opId) -- a barrier \
+                invalidated the timeline; reporting .failed
+                """
+            )
+            return false
+        }
+        // MF-1(b) (Phase 4 review round 4): see `performUndo`'s matching comment -- mirror
+        // fix for the redo stack. Checked, not discarded.
+        guard case .performed = unifiedUndoService.performRedo(opId: opId) else {
+            DebugLog.log(
+                .undo,
+                """
+                [StructuralUndoController] performRedo: stack move mismatch after DB restore for \(opId) -- timeline was cleared \
+                mid-sequence; reporting .failed
+                """
+            )
+            return false
+        }
+        // Addendum A18: an editor-first delete keeps its undo snapshot id on its slot, not on the entry (`replaceTopOfUndoStack`
+        // is exempt for it). Writing the fresh id there unpins the one it replaces, so the pin set keeps exactly the live ids.
+        if entry.isEditorFirst { efSlots.snapshotIdWrite(opId, undoSnapshotId) }
+        unifiedUndoService.replaceTopOfUndoStack(opId: opId, freshUndoSnapshotId: undoSnapshotId)
+        return true
+    }
+
     /// The audited undo sequence (plan §4.4).
     private func performUndo(opId: UUID) async -> UndoResult {
         // Fix round F1 (review B2/B3/A2): "Undoing..." belongs to the WHOLE press, for every entry, from its first line, so the wait for
@@ -1629,42 +1823,12 @@ final class StructuralUndoController {
               let pid = editorState.currentProjectId,
               let entry = unifiedUndoService.undoStack.last, entry.id == opId else { return .fallback }
 
-        // B4: `.documentNoteDelete` is not a snapshot-based op -- its inverse is the deleted
-        // row itself (entry.payload), never `entry.undoSnapshotId` (nil for this kind). Branch
-        // out to the bespoke sequence before any of the snapshot-restore machinery below.
-        if entry.kind == .documentNoteDelete {
-            return await performDocumentNoteUndo(entry, db: db)
-        }
-        // t-94369a83 Phase 4b slice 2a (plan D5c, addenda A18/A20), option (b): an editor-first section delete carries no snapshot id
-        // on its entry; its background job wrote one and recorded it on the entry's slot. This branch comes BEFORE the
-        // `undoSnapshotId == nil` guard, waits for the job (its future always resolves) and for the work that follows it, and then
-        // continues on today's path with that snapshot id. "Undoing..." shows from one second, dismissed by id on every exit.
-        //
-        // Fix round 2a, item 1: the "Undoing..." toast belongs to the WHOLE undo (it is created at the top of this function since fix
-        // round F1 and dismissed by id in its `defer`): after the snapshot restore, the settle and the A20 re-push, on every exit.
-        // Item 12: an entry the D6 put-back already removed answers `.failed` (nothing was undone and the section was put back already:
-        // a plain text undo now would remove typing).
+        // The document-note branch, the snapshot this press restores from and the queued Rich Text route (`slowUndoRoute`).
         let undoSnapshotId: String
-        if entry.isEditorFirst {
-            // Slice 2b (UX contract 4.2, wording approved in verdict-v1 item 20): undoing or redoing a section delete in Rich Text is
-            // instant and shows nothing; only when it has to take this slower route does it show "Undoing..." after one second.
-            switch await resolveEditorFirstUndoSnapshot(for: entry) {
-            case .snapshot(let slotSnapshotId): undoSnapshotId = slotSnapshotId
-            case .gone: return .failed
-            case .cancelled: return .cancelled
-            }
-        } else {
-            guard let entrySnapshotId = entry.undoSnapshotId else { return .fallback }
-            undoSnapshotId = entrySnapshotId
+        switch await slowUndoRoute(entry: entry, db: db) {
+        case .restore(let snapshotId): undoSnapshotId = snapshotId
+        case .answer(let result): return result
         }
-        #if DEBUG
-        await testAfterUndoSnapshotResolved?()
-        #endif
-        // t-18b7fa48 Phase 4b slice 3 (round 3c): in Rich Text the slow undo is editor-first (StructuralUndoController+
-        // QueuedSnapshotUndo.swift): ONE editor call swaps the saved state in, a queued job makes the database equal to the snapshot,
-        // and nothing typed meanwhile is lost. nil: this press takes the body below (Markdown mode, zoomed, the UI-test legacy flag,
-        // an editor that cannot take the swap), in this same gate turn.
-        if let queued = await queuedSnapshotUndo(entry: entry, direction: .undo, snapshotId: undoSnapshotId) { return queued }
         let repushManagedRegions = entry.isEditorFirst
 
         let trace = StructTrace(label: "undo", opId: String(opId.uuidString.prefix(8)))
@@ -1693,9 +1857,11 @@ final class StructuralUndoController {
         // `performStructuralOp`'s own `.autoZoomOut` step 1 zoom-out, just unconditional here
         // since undo/redo restores the whole project regardless of which op kind is being
         // undone.
-        if editorState.zoomedSectionId != nil {
-            await editorState.zoomOut()
-        }
+        //
+        // Undo across a zoom (StructuralUndoController+ZoomedUndo.swift): the press now keeps the chapter zoomed when the zoomed heading can be
+        // found again in the restored rows (`zoomedKey`), and zooms out first, as it always did, when it cannot. The comment above says
+        // why a zoom state cannot simply be left alone across the restore; the zoomed settle below is what makes it safe.
+        let zoomedKey = await zoomedKeyForSlowPress(editorState, snapshotId: undoSnapshotId, kind: .snapshotUndo, db: db, pid: pid)
 
         // Fix round 8, F1: the entry wait at the gate (`runStructuralCommand`) runs once, and the undo of an editor-first delete has
         // since spent seconds waiting for the delete's job and settle with `contentState` still `.idle`; a rebuild that STARTED in
@@ -1733,23 +1899,10 @@ final class StructuralUndoController {
         // and abort the whole sequence before ever reaching settleAfterDBRestore's already-
         // written Source-mode degraded branch -- making it permanently unreachable dead code.
         let isWYSIWYG = editorState.editorMode == .wysiwyg
-        if isWYSIWYG {
-            let redoSwapOk = await evalBool("window.FinalFinal.performStructuralSwap('\(opId.uuidString)', 'undo')")
-            guard redoSwapOk else {
-                DebugLog.log(.undo, "[StructuralUndoController] performUndo: JS checkpoint swap failed for \(opId)")
-                // Resume unconditionally, not just when we're SURE it paused (review round
-                // #6b): performStructuralSwap's JS body calls setSyncPaused(true) BEFORE its
-                // final `return true` -- if anything after that point throws (a corrupt
-                // EditorState, a doc mismatch in view.updateState), the bridge call surfaces
-                // as `false` here even though block-sync WAS paused. evalBool can't tell "the
-                // function legitimately returned false before pausing" from "it threw after
-                // pausing" from "the bridge call itself never landed" -- treating all three as
-                // "never paused" is the same false/void-coercion ambiguity that caused bug #1.
-                await resumeBlockSyncIfPaused(wysiwyg: isWYSIWYG)
-                editorState.contentState = .idle
-                return .fallback
-            }
-            trace.log("after JS performStructuralSwap")
+        guard await checkpointSwapSucceeded(
+            wysiwyg: isWYSIWYG, opId: opId, direction: .undo, keepsZoom: zoomedKey != nil, trace: trace) else {
+            editorState.contentState = .idle
+            return .fallback
         }
         let service = SnapshotService(database: db, projectId: pid)
         let redoSnapshotId: String
@@ -1814,7 +1967,9 @@ final class StructuralUndoController {
         editorState.outOfQueueWriteGeneration &+= 1   // plan D7: a whole-document write outside the writer's queue
         editorState.structuralOutOfQueueGeneration &+= 1   // slice 2b: a structural one, which puts fresh ids on the whole project
 
-        guard await settleAfterDBRestore(db: db, pid: pid, repushManagedRegions: repushManagedRegions) else {
+        let undoSettled = await settleAfterSlowPressRestore(
+            zoomedKey: zoomedKey, db: db, pid: pid, repushManagedRegions: repushManagedRegions, trace: trace)
+        guard undoSettled else {
             DebugLog.log(
                 .undo,
                 """
@@ -1857,30 +2012,12 @@ final class StructuralUndoController {
         // since been re-populated by a different op with a different opId, so a naive identity
         // check on its own could theoretically still line up; comparing the generation counter
         // instead is unambiguous regardless of what (if anything) currently occupies the stack.
-        guard unifiedUndoService.generation == epoch else {
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] performUndo: timeline generation changed mid-sequence for \(opId) -- a barrier \
-                invalidated the timeline; reporting .failed
-                """
-            )
+        guard moveUndoneEntryToRedoStack(unifiedUndoService, opId: opId, epoch: epoch, redoSnapshotId: redoSnapshotId) else {
             editorState.contentState = .idle
             return .failed
         }
-        guard case .performed = unifiedUndoService.performUndo(opId: opId) else {
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] performUndo: stack move mismatch after DB restore for \(opId) -- timeline was cleared \
-                mid-sequence; reporting .failed
-                """
-            )
-            editorState.contentState = .idle
-            return .failed
-        }
-        unifiedUndoService.attachRedoSnapshot(opId: opId, redoSnapshotId: redoSnapshotId)
         recorded = true
+        await reanchorCarriedEntryAfterPress(opId: opId, direction: .undo)   // no-op unless a zoom out carried this entry
         await pushDescriptor()
         await editorState.refreshSectionsAwaiting()
         editorState.contentState = .idle
@@ -1902,21 +2039,12 @@ final class StructuralUndoController {
               let pid = editorState.currentProjectId,
               let entry = unifiedUndoService.redoStack.last, entry.id == opId else { return .fallback }
 
-        // B4: `.documentNoteDelete` never sets `redoSnapshotId` (nil for this kind, since its
-        // inverse is `entry.payload`, not a snapshot) -- branch out before that guard below,
-        // which would otherwise always fail-fallback for this kind.
-        if entry.kind == .documentNoteDelete {
-            return await performDocumentNoteRedo(entry, db: db)
+        // The document-note branch, the snapshot this press restores from and the queued Rich Text route (`slowRedoRoute`).
+        let redoSnapshotId: String
+        switch await slowRedoRoute(entry: entry, db: db) {
+        case .restore(let snapshotId): redoSnapshotId = snapshotId
+        case .answer(let result): return result
         }
-        // Slice 2b (verdict-v3 D7): an editor-first delete that was undone the quick way has no redo snapshot and must NEVER be sent to
-        // the slow redo (`.fallback` would make the editor replay a plain text redo): refused with the notice, never wrong.
-        if entry.isEditorFirst, entry.redoSnapshotId == nil {
-            showUndoQueueDroppedWarning()
-            return .failed
-        }
-        guard let redoSnapshotId = entry.redoSnapshotId else { return .fallback }
-        // t-18b7fa48 Phase 4b slice 3 (round 3c): the slow redo is editor-first in Rich Text, like the slow undo (see `performUndo`).
-        if let queued = await queuedSnapshotUndo(entry: entry, direction: .redo, snapshotId: redoSnapshotId) { return queued }
         // t-94369a83 Phase 4b slice 2a (addendum A20): the redo of an editor-first delete re-pushes the database's Notes and
         // Bibliography after its settle too, exactly as its undo does.
         let repushManagedRegions = entry.isEditorFirst
@@ -1932,9 +2060,8 @@ final class StructuralUndoController {
         // reorder (which now zooms out via performUndo's own copy of this fix) moves it to the
         // redo stack with zoom already cleared, so this is normally a no-op by the time redo
         // runs -- kept for symmetry/defense-in-depth rather than relying on that ordering.
-        if editorState.zoomedSectionId != nil {
-            await editorState.zoomOut()
-        }
+        // Undo across a zoom: the redo keeps the chapter zoomed too (see `performUndo`).
+        let zoomedKey = await zoomedKeyForSlowPress(editorState, snapshotId: redoSnapshotId, kind: .snapshotRedo, db: db, pid: pid)
 
         editorState.contentState = .structuralUndo
         await evalVoid("window.FinalFinal.cancelPendingInsertions?.()")
@@ -1954,16 +2081,10 @@ final class StructuralUndoController {
         // Decision 1 (review round) -- see performUndo's matching comment: Source mode never
         // checkpoint-swaps, so this must be gated the same way there.
         let isWYSIWYG = editorState.editorMode == .wysiwyg
-        if isWYSIWYG {
-            let swapOk = await evalBool("window.FinalFinal.performStructuralSwap('\(opId.uuidString)', 'redo')")
-            guard swapOk else {
-                DebugLog.log(.undo, "[StructuralUndoController] performRedo: JS checkpoint swap failed for \(opId)")
-                // Resume unconditionally -- see performUndo's matching comment (review round #6b).
-                await resumeBlockSyncIfPaused(wysiwyg: isWYSIWYG)
-                editorState.contentState = .idle
-                return .fallback
-            }
-            trace.log("after JS performStructuralSwap")
+        guard await checkpointSwapSucceeded(
+            wysiwyg: isWYSIWYG, opId: opId, direction: .redo, keepsZoom: zoomedKey != nil, trace: trace) else {
+            editorState.contentState = .idle
+            return .fallback
         }
         let service = SnapshotService(database: db, projectId: pid)
         let undoSnapshotId: String
@@ -2005,7 +2126,9 @@ final class StructuralUndoController {
         editorState.outOfQueueWriteGeneration &+= 1   // plan D7: a whole-document write outside the writer's queue
         editorState.structuralOutOfQueueGeneration &+= 1   // slice 2b: a structural one, which puts fresh ids on the whole project
 
-        guard await settleAfterDBRestore(db: db, pid: pid, repushManagedRegions: repushManagedRegions) else {
+        let redoSettled = await settleAfterSlowPressRestore(
+            zoomedKey: zoomedKey, db: db, pid: pid, repushManagedRegions: repushManagedRegions, trace: trace)
+        guard redoSettled else {
             DebugLog.log(
                 .undo,
                 """
@@ -2027,37 +2150,14 @@ final class StructuralUndoController {
         // steps, after the resync above.
         await enforceHierarchyInSequence()
 
-        // MF-2 (Phase 5 review round): see `performUndo`'s matching comment -- mirror fix for
-        // the redo stack.
-        guard unifiedUndoService.generation == epoch else {
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] performRedo: timeline generation changed mid-sequence for \(opId) -- a barrier \
-                invalidated the timeline; reporting .failed
-                """
-            )
+        // MF-2 (Phase 5 review round) and MF-1(b) (Phase 4 review round 4): the epoch and stack-move checks, mirror fixes for the
+        // redo stack (`moveRedoneEntryToUndoStack`).
+        guard moveRedoneEntryToUndoStack(unifiedUndoService, entry: entry, opId: opId, epoch: epoch, undoSnapshotId: undoSnapshotId) else {
             editorState.contentState = .idle
             return .failed
         }
-        // MF-1(b) (Phase 4 review round 4): see `performUndo`'s matching comment -- mirror
-        // fix for the redo stack. Checked, not discarded.
-        guard case .performed = unifiedUndoService.performRedo(opId: opId) else {
-            DebugLog.log(
-                .undo,
-                """
-                [StructuralUndoController] performRedo: stack move mismatch after DB restore for \(opId) -- timeline was cleared \
-                mid-sequence; reporting .failed
-                """
-            )
-            editorState.contentState = .idle
-            return .failed
-        }
-        // Addendum A18: an editor-first delete keeps its undo snapshot id on its slot, not on the entry (`replaceTopOfUndoStack`
-        // is exempt for it). Writing the fresh id there unpins the one it replaces, so the pin set keeps exactly the live ids.
-        if entry.isEditorFirst { efSlots.snapshotIdWrite(opId, undoSnapshotId) }
-        unifiedUndoService.replaceTopOfUndoStack(opId: opId, freshUndoSnapshotId: undoSnapshotId)
         recorded = true
+        await reanchorCarriedEntryAfterPress(opId: opId, direction: .redo)   // no-op unless a zoom out carried this entry
         await pushDescriptor()
         await editorState.refreshSectionsAwaiting()
         editorState.contentState = .idle
@@ -2241,6 +2341,7 @@ final class StructuralUndoController {
         // updateNSView would see editorState.content != lastPushedContent and re-push stale
         // content via plain setContent, wiping the swap.
         editorState.content = result.markdown
+        footnoteSyncService?.noteSwiftCopyRestored()   // round 3: a restore: the same text may come back, so the posted text is forgotten too
         if editorState.editorMode == .source {
             // INTENTIONAL REPLACEMENT: structural undo/redo restore (3c content-mirror
             // sync). The actual JS push already happened directly above via raw
@@ -2437,14 +2538,42 @@ final class StructuralUndoController {
     /// `checkAndUpdate…`/`flushPendingSync` nor `resyncNow` surface a result to this
     /// caller); it is logged at the write's own call site, same as any other system
     /// write's outcome.
+    ///
+    /// t-8dc76a0b (fix A3): returns before BOTH resyncs while the editor is zoomed -- the same rule as `handleContentChange`
+    /// (ViewNotificationModifiers.swift), which skips the bibliography and footnote sync while zoomed. A zoomed section reorder
+    /// (`.allowWhileZoomed`) is the one operation that reaches here with `zoomedSectionId != nil` (undo and redo zoom out first), and
+    /// then `editorState.content` is only the zoomed section plus a small Notes list (EditorViewState+ZoomTargets.swift): resyncing
+    /// from it would renumber a subset of the references and reconcile the Notes rows down to the few definitions shown, deleting the
+    /// rest. The references keep their moved order until the zoom-out, whose completion step (`EditorViewState.syncDerivedContentAfterZoomOut`,
+    /// called by `handleDidZoomOut`) reads the whole text and renumbers it AT ONCE (round 2, G4): the skip records both resyncs it owes
+    /// (`bibliographyResyncOwedAtZoomOut`, `footnoteRenumberOwedAtZoomOut`) and that step consumes them. While the editor stays zoomed
+    /// the moved chapter's markers read out of order (known; on the board).
+    ///
+    /// t-e5a271c1 (fix A2): each resync reads the editor's text itself (`read:`) once it has its turn, after any wait for an earlier
+    /// write, instead of being handed text read before that wait.
     private func forceResyncDerivedContent(db: ProjectDatabase, pid: String) async {
         guard let editorState else { return }
+        guard editorState.zoomedSectionId == nil else {
+            // t-8dc76a0b: the zoom-out forces the bibliography check after a zoomed drag; round 2 (G4): and renumbers the footnotes AT ONCE
+            // (`EditorViewState.syncDerivedContentAfterZoomOut`), not after the 3 s burst an ordinary check would wait for.
+            editorState.bibliographyResyncOwedAtZoomOut = true
+            editorState.footnoteRenumberOwedAtZoomOut = true
+            FootnoteDiag.log("forceResyncDerivedContent skipped while zoomed: the zoom-out renumbers from the full text")
+            return
+        }
         let citekeys = BibliographySyncService.extractCitekeys(from: editorState.content)
         await bibliographySyncService?.resyncNow(citekeys: citekeys, projectId: pid)
 
         let footnoteRefs = FootnoteSyncService.extractFootnoteRefs(from: editorState.content)
         await footnoteSyncService?.resyncNow(
-            footnoteRefs: footnoteRefs, projectId: pid, fullContent: editorState.content)
+            footnoteRefs: footnoteRefs, projectId: pid, fullContent: editorState.content,
+            read: liveFootnoteRead(editorState, projectId: pid))
+    }
+
+    /// t-e5a271c1 (fix A2): what `FootnoteSyncService.resyncNow(read:)` calls once the resync has its turn: the editor's text and its
+    /// footnote references as they are THEN (the body is `EditorViewState.liveFootnoteRead(projectId:)`, shared with the zoom-out).
+    func liveFootnoteRead(_ editorState: EditorViewState, projectId pid: String) -> () -> (refs: [String], content: String) {
+        editorState.liveFootnoteRead(projectId: pid)
     }
 
     /// Push the current top-of-stack descriptor to the live editor (plan §4.1/§4.7) --
@@ -2509,7 +2638,7 @@ final class StructuralUndoController {
     /// the test side). This wraps the call in a try/catch IIFE that evaluates to `true` unless
     /// the call throws -- a real, if imperfect (it can't detect an internal silent no-op),
     /// success/failure signal, without changing `setContent`'s widely-used shared signature.
-    private func evalBoolCoercingVoidCall(_ jsCall: String) async -> Bool {
+    func evalBoolCoercingVoidCall(_ jsCall: String) async -> Bool {   // internal since the zoomed push moved to +ZoomedPush.swift
         await evalBool("(() => { try { \(jsCall); return true; } catch (e) { return false; } })()")
     }
 

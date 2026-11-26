@@ -77,6 +77,11 @@ export interface UndoRegistryEntry {
    * and the ChangeSet it applied. Its presence is what lets the quick redo re-run the command and
    * the redo carry (round 2b) map the redo branch. Absent on entries made by the old body. */
   markdown?: MarkdownEntryExtras;
+  /** Set by `reanchorUndoCarry` when a user zoom-out carried this entry across the zoom (docs/architecture/unified-undo.md, "Undo across
+   * a zoom"). The entry was made while zoomed, so its `checkpoint` is the ZOOMED editor state: `markdownStructuralSwap` must never
+   * `setState` it into the whole-book editor. Swift routes a carried entry to the old body (`markdownQueuedSnapshotUndo` answers nil),
+   * which regenerates the text from the rows and reads no checkpoint; this flag is the page's own refusal should a swap reach it anyway. */
+  zoomCarried?: boolean;
 }
 
 /** Swift-pushed pointer to the top of each stack (see docs/architecture/unified-undo.md's
@@ -119,7 +124,18 @@ let latchTimeoutId: ReturnType<typeof setTimeout> | null = null;
 /** Cmd-Z / Cmd-Shift-Z presses made while the in-flight latch was held (O19, mirrors Milkdown's undo-coordinator.ts), oldest first.
  * Each one is routed afresh against the LIVE document when the latch clears -- structural presses and text presses alike, so the
  * order the user pressed them in is kept -- instead of being dropped. */
-const queuedPresses: Array<{ direction: 'undo' | 'redo'; press: number }> = [];
+const queuedPresses: Array<{ direction: 'undo' | 'redo'; press: number; carry?: true }> = [];
+
+// === A user zoom out's carry hold (docs/architecture/unified-undo.md, "Undo across a zoom"; mirrors Milkdown's undo-coordinator.ts) ===
+// From the moment Swift keeps the top two entries (`clearStructuralUndoRegistry(keep)`) until it pushes the descriptor again (after the
+// zoom-out's page swap re-anchored them: `ContentView.settleZoomOutCarry`, in every case, an abandoned zoom out included), the page HOLDS
+// Cmd-Z and Cmd-Shift-Z: they join `queuedPresses` (no text undo, no request to Swift) and, when the hold ends, each is routed afresh against
+// the live text, oldest first, by the same drain a press held behind the latch takes. A press held here has no number and no typing record
+// (no `startNewPress`): typing in the window drops the entry at the swap, and the held press then routes as a plain text undo/redo of the
+// newest typing. Ends: the descriptor push (`setUndoDescriptor`), a barrier clear, the 30 s safety net, the test reset. `isLatched()` stays
+// false, so a transition begins and ends as always.
+let carryHold = false;
+let carryHoldTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
 // === Typing done while a press waits (Phase 4c, job 2; typing-rebase.ts) ===
 // Every press that is latched or queued gets a number. From the first such press until the last one is answered the collector records
@@ -198,14 +214,63 @@ export function clearRegistry(): void {
  * `undo-coordinator.ts` (mirrored file) for the full reasoning. Bridge target for
  * `window.FinalFinal.clearStructuralUndoRegistry`, called by Swift from
  * `UnifiedUndoService.invalidateAll()`. */
-export function clearStructuralUndoRegistry(): void {
-  clearRegistry();
-  resetSetAsideRedo(); // the redo steps the quick undo set aside belong to entries that are gone (redo-branch.ts)
+export function clearStructuralUndoRegistry(keep?: readonly string[]): void {
+  if (keep === undefined) {
+    clearRegistry();
+  } else {
+    // A user zoom-out keeps the top undo entry and the top redo entry (`carryAcrossZoomOut`, UnifiedUndoService.swift); the rest of the
+    // timeline is gone. The kept entries still hold ZOOMED anchors: only the zoom-out's own swap (`swapTransition`, given their ids)
+    // re-anchors them, and one it cannot re-anchor is dropped there. Nothing here marks them.
+    for (const opId of [...registry.keys()]) if (!keep.includes(opId)) deleteRegistryEntry(opId);
+  }
+  // The descriptor is reset in both cases. After a carry Swift pushes it again once the swap has re-anchored the kept entries
+  // (`ContentView.settleZoomOutCarry`); until then the page holds Cmd-Z / Cmd-Shift-Z (the carry hold, below).
   setUndoDescriptor({});
+  resetSetAsideRedo(); // the redo steps the quick undo set aside belong to entries that are gone (redo-branch.ts)
   // The barrier replaces the timeline the latch and the queued presses belonged to (a project switch, close, mode switch): a request
   // still in flight will never be answered for it, and a later reply is ignored (`handleUndoReplyFromSwift`'s `!latched` guard).
   // Leaving the latch held would swallow every later press until the safety net fired.
   releaseLatchAndQueue();
+  // A user zoom out's carry (`keep` given): the page now HOLDS Cmd-Z / Cmd-Shift-Z until Swift pushes the descriptor again (see the carry
+  // hold above). A whole barrier (no `keep`) ended any hold in `releaseLatchAndQueue`.
+  if (keep !== undefined) beginCarryHold();
+}
+
+/** Starts the carry hold (`clearStructuralUndoRegistry(keep)`): presses are held until the descriptor is pushed again, the safety net
+ * fires, or a barrier clears. */
+function beginCarryHold(): void {
+  carryHold = true;
+  clearCarryHoldTimeout();
+  carryHoldTimeoutId = setTimeout(() => {
+    carryHoldTimeoutId = null;
+    endCarryHold('safety net: no descriptor push after the zoom out');
+  }, LATCH_TIMEOUT_MS);
+}
+
+function clearCarryHoldTimeout(): void {
+  if (carryHoldTimeoutId !== null) {
+    clearTimeout(carryHoldTimeoutId);
+    carryHoldTimeoutId = null;
+  }
+}
+
+/** Ends the carry hold and routes every press it held, afresh and in order (`drainQueuedPresses`). A no-op when no hold is on. */
+function endCarryHold(why: string): void {
+  if (!carryHold) return;
+  carryHold = false;
+  clearCarryHoldTimeout();
+  if (queuedPresses.length > 0) {
+    (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({
+      type: 'debug',
+      message: `[undo-coordinator] carry hold ended (${why}): routing ${queuedPresses.length} held press(es)`,
+    });
+  }
+  drainQueuedPresses();
+}
+
+/** True while a user zoom out's carry hold is on (Cmd-Z and Cmd-Shift-Z are held). Test-only accessor. */
+export function isCarryHoldOn(): boolean {
+  return carryHold;
 }
 
 /** Eviction mini-barrier (see docs/architecture/unified-undo.md's Eviction section): the
@@ -251,6 +316,7 @@ export function getUndoDescriptor(): UndoDescriptor {
  * `clearStructuralUndoRegistry()` below instead. */
 export function setUndoDescriptor(next: UndoDescriptor): void {
   descriptor = next;
+  endCarryHold('the descriptor was pushed'); // the carry is settled: the held presses are routed against it
 }
 export function isLatched(): boolean {
   return latched;
@@ -274,6 +340,8 @@ export function resetUndoCoordinatorState(): void {
   latched = false;
   inFlightOpId = null;
   queuedPresses.length = 0;
+  carryHold = false;
+  clearCarryHoldTimeout();
   lastEquivalence = null;
   clearLatchTimeout();
   endPressWindow('discard');
@@ -367,6 +435,50 @@ function textsEquivalentTimed(a: Text, b: Text): boolean {
   return reason === null;
 }
 
+/** The ids a user zoom-out asks the page to carry: the entries on top of the undo and the redo stack (Swift's `carryAcrossZoomOut`). */
+export interface UndoCarryIds {
+  undo?: string;
+  redo?: string;
+}
+
+/**
+ * Undo across a zoom, step 1 (api-transition.ts `swapTransition`, BEFORE the replace): which of the asked-for entries the OUTGOING text
+ * still matches. An undo entry matches when the outgoing text is its saved post-operation copy, a redo entry when it is its saved
+ * pre-operation copy, by the comparison the routing uses (exact, then modulo what the app regenerates). Anything typed after the drag,
+ * before the transition or during it, makes the text differ: the entry is not matched and is dropped. A mid-operation entry never matches.
+ */
+export function matchUndoCarry(carry: UndoCarryIds | undefined, outgoing: Text): UndoCarryIds {
+  const matches = (a: Text, b: Text): boolean => docsEqual(a, b) || textsEquivalentTimed(a, b);
+  const matched: UndoCarryIds = {};
+  const undoEntry = carry?.undo === undefined ? undefined : registry.get(carry.undo);
+  if (carry?.undo !== undefined && undoEntry && undoEntry.midOp !== true && matches(outgoing, undoEntry.postOpDoc))
+    matched.undo = carry.undo;
+  const redoEntry = carry?.redo === undefined ? undefined : registry.get(carry.redo);
+  if (carry?.redo !== undefined && redoEntry && redoEntry.midOp !== true && matches(outgoing, redoEntry.preOpDoc))
+    matched.redo = carry.redo;
+  return matched;
+}
+
+/**
+ * Undo across a zoom, step 2 (`swapTransition`, AFTER the replace and BEFORE the replay): the matched entries' equality anchor becomes the
+ * incoming text (the undo entry's `postOpDoc`, the redo entry's `preOpDoc`) and the entry is flagged `zoomCarried` (its `checkpoint` is a
+ * zoomed state). Every other entry in the registry is dropped. Returns what was carried.
+ */
+export function reanchorUndoCarry(matched: UndoCarryIds, incoming: Text): UndoCarryIds {
+  const carried: UndoCarryIds = {};
+  const reanchor = (opId: string, anchor: 'postOpDoc' | 'preOpDoc'): boolean => {
+    const entry = registry.get(opId);
+    if (!entry) return false;
+    registry.set(opId, { ...entry, [anchor]: incoming, zoomCarried: true });
+    return true;
+  };
+  if (matched.undo !== undefined && reanchor(matched.undo, 'postOpDoc')) carried.undo = matched.undo;
+  if (matched.redo !== undefined && reanchor(matched.redo, 'preOpDoc')) carried.redo = matched.redo;
+  for (const opId of [...registry.keys()])
+    if (opId !== carried.undo && opId !== carried.redo) deleteRegistryEntry(opId);
+  return carried;
+}
+
 function liveRoutingParams(view: EditorView, ownRequestOpId?: string, press?: number): RoutingParams<Text> {
   return {
     descriptor,
@@ -374,7 +486,8 @@ function liveRoutingParams(view: EditorView, ownRequestOpId?: string, press?: nu
     // No block-sync channel in CodeMirror -- see header. (Judge D3, the pending-local-edit test that leaves out what the collector has
     // recorded, has nothing to leave out here: the test is constantly false.)
     pendingMapsEmpty: true,
-    latched,
+    // A zoom out's carry hold swallows a press exactly as the latch does: it is queued (`queuePress`), not routed.
+    latched: latched || carryHold,
     // The document at the press (typing-rebase.ts), through the SAME comparison below: a fresh press has no steps since itself.
     currentDoc: documentAtPress(view, press),
     docsEqual,
@@ -619,6 +732,8 @@ export function heldUndoPressCount(): number {
  * for them. Swift is still told they ended (`undoHeldPressSettled`), so a close that counted them as held never waits for them. */
 function releaseLatchAndQueue(): void {
   const held = queuedPresses.length;
+  carryHold = false; // a barrier ends a carry hold with the rest: the held presses are forgotten below, not routed
+  clearCarryHoldTimeout();
   latched = false;
   inFlightOpId = null;
   queuedPresses.length = 0;
@@ -629,6 +744,15 @@ function releaseLatchAndQueue(): void {
 
 /** Holds a press made while the latch is held; it is routed when Swift's reply for the in-flight request arrives. */
 function queuePress(direction: 'undo' | 'redo'): void {
+  if (carryHold && !latched) {
+    // Held behind a zoom out's carry, not behind a request: no number, no typing record (see the carry hold above).
+    queuedPresses.push({ direction, press: 0, carry: true });
+    (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({
+      type: 'debug',
+      message: `[undo-coordinator] ${direction} press held behind the zoom-out carry (held=${queuedPresses.length})`,
+    });
+    return;
+  }
   queuedPresses.push({ direction, press: startNewPress() });
   (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({
     type: 'debug',
@@ -656,7 +780,7 @@ function endPressTypedAfter(why: string): void {
  * again and the rest wait for ITS reply; a press that falls through runs the editor's own text undo/redo right here (called
  * directly, so the smart slash two-step is not applied to a held press -- as in Milkdown). */
 function drainQueuedPresses(): void {
-  while (!latched && queuedPresses.length > 0) {
+  while (!latched && !carryHold && queuedPresses.length > 0) {
     const press = queuedPresses.shift();
     const view = getEditorView();
     if (!press || !view) {
@@ -670,6 +794,9 @@ function drainQueuedPresses(): void {
     // press or later". Answered at once with the existing notice, the press settled, nothing routed (floor rule 5: no silent empty
     // redo). A QUICK redo, the re-run of a Delete on the live document, has the typing in the document already and is routed: the
     // swap refuses it only when the typing lies inside the text it removes (F2, as in Rich Text).
+    // A press held behind a zoom out's carry has no number and no record (`seq` is 0 for it: it is routed on the live text, and
+    // `userTypedAfterPress(0)` is false).
+    const seq = press.carry === true ? 0 : press.press;
     const heldRedoEntry =
       press.direction === 'redo' && descriptor.redoTopOpId !== undefined
         ? registry.get(descriptor.redoTopOpId)
@@ -677,21 +804,22 @@ function drainQueuedPresses(): void {
     if (
       press.direction === 'redo' &&
       (heldRedoEntry === undefined || heldRedoEntry.markdown?.kind !== 'delete') &&
-      userTypedAfterPress(press.press)
+      userTypedAfterPress(seq)
     ) {
       endPressTypedAfter('a held redo ended: the user typed after pressing it');
       postHeldPressesSettled(1);
       continue;
     }
     // Each held press is routed on the document AS IT WAS AT ITS OWN PRESS (the replay of the press before it has put its typing back).
-    const decision = decideLiveRouting(view, press.direction, undefined, press.press);
+    const decision = decideLiveRouting(view, press.direction, undefined, seq);
     if (decision.action === 'structural') {
-      requestStructural(decision.opId, press.direction, true, press.press); // a held press: the request carries `held: true`
+      // A held press: the request carries `held: true`. A carry-held press has no number yet: `requestStructural` numbers it now.
+      requestStructural(decision.opId, press.direction, true, seq > 0 ? seq : undefined);
       return;
     }
     // A plain text undo/redo run NOW would take back the newest typing, which the user typed after this press, and keep the typing the
     // press was meant to take back. Answer at once with the existing notice and settle the press (F1).
-    if (userTypedAfterPress(press.press)) {
+    if (userTypedAfterPress(seq)) {
       endPressTypedAfter(
         'a held press that falls through to a text undo/redo was ended: the user typed after pressing it'
       );

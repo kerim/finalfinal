@@ -1006,6 +1006,8 @@ export function markdownStructuralSwap(
   };
   if (!entry) return refuse('noEntry', { ok: false, reason: 'noEntry' });
   if (entry.midOp) return refuse('midOp', { ok: false, reason: 'midOp' });
+  // A zoom-carried entry holds a ZOOMED checkpoint (undo-coordinator.ts `zoomCarried`): never swapped into the whole-book editor.
+  if (entry.zoomCarried === true) return refuse('noEntry', { ok: false, reason: 'noEntry', detail: 'zoomCarried' });
 
   // The routing compares the document AS IT WAS AT THE PRESS with the saved copy (undo-coordinator.ts `documentAtPress`).
   const decision = decideLiveRouting(view, direction, opId);

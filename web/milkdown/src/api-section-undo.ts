@@ -596,8 +596,8 @@ export function putBackAfterQuickRedo(opId: string, label: string, typingEndedIt
  * alone): the barrier clear, plus the set-aside redo records, which belong to the timeline the barrier replaces. A record left
  * behind would be taken by a later quick redo of the same operation id.
  */
-export function clearStructuralUndoRegistryAndRedoRecords(): void {
-  clearStructuralUndoRegistry();
+export function clearStructuralUndoRegistryAndRedoRecords(keep?: readonly string[]): void {
+  clearStructuralUndoRegistry(keep); // `keep`: a user zoom-out's carry, the ids of the two entries that survive (UnifiedUndoService.carryAcrossZoomOut)
   resetSetAsideRedo();
 }
 

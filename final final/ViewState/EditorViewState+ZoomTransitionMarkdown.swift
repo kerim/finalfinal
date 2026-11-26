@@ -42,6 +42,9 @@ private struct MarkdownTransitionSwapOptions: Encodable {
     let text: String
     let kind: String
     let scrollToStart: Bool
+    /// A user zoom OUT only: the entries on top of the undo and the redo stack, for the page to re-anchor (see `TransitionSwapPayload`).
+    var carryUndoOpId: String?
+    var carryRedoOpId: String?
 }
 
 /// The reply of the CodeMirror page's `swapTransition(...)`.
@@ -51,10 +54,12 @@ private struct MarkdownTransitionSwapReply: Decodable {
     let raw: String?
     let outside: String?
     let reason: String?
+    /// Present only when the swap asked for a carry: which of the asked-for undo entries the page re-anchored.
+    let carried: TransitionSwapReply.Carried?
 
     private enum CodingKeys: String, CodingKey {
         case succeeded = "ok"
-        case replayed, raw, outside, reason
+        case replayed, raw, outside, reason, carried
     }
 }
 
@@ -189,7 +194,13 @@ extension EditorViewState {
     /// TransPushFrom + TransReplay: the page swaps `text` in and replays the recorded typing on top, in one turn. A bridge failure ends the
     /// hold and answers a refusal with no text (the catch-up reads the page again).
     func swapMarkdownTransition(token: Int, text: String, kind: String, scrollToStart: Bool) async -> MarkdownTransitionSwap {
-        let options = MarkdownTransitionSwapOptions(text: text, kind: kind, scrollToStart: scrollToStart)
+        var options = MarkdownTransitionSwapOptions(text: text, kind: kind, scrollToStart: scrollToStart)
+        // Undo across a zoom: the entries a user zoom out keeps go to the page as an argument of this one swap.
+        if kind == "out", let carry = transitionHolds.zoomOutCarry {
+            transitionHolds.zoomOutCarry = nil
+            options.carryUndoOpId = carry.undo?.uuidString
+            options.carryRedoOpId = carry.redo?.uuidString
+        }
         guard let optionsData = try? JSONEncoder().encode(options), let optionsJSON = String(data: optionsData, encoding: .utf8) else {
             await endMarkdownTransition(token: token)
             return .refused(reason: "the options could not be encoded", raw: nil)
@@ -202,6 +213,7 @@ extension EditorViewState {
             return .refused(reason: "the page did not answer", raw: nil)
         }
         guard reply.succeeded, let raw = reply.raw else { return .refused(reason: reply.reason ?? "refused", raw: reply.raw) }
+        if let reportedCarry = reply.carried { transitionHolds.zoomOutCarried = (reportedCarry.undo, reportedCarry.redo) }
         return .swapped(replayed: reply.replayed ?? 0, raw: raw, outside: reply.outside)
     }
 
@@ -257,6 +269,7 @@ extension EditorViewState {
             zoomedSectionIds = nil
             zoomedSectionId = nil
             zoomedBlockRange = nil
+            zoomedMode = .full
             markdownWriter.noteLoaded(text: text, pid: pid)
             adoptSwappedMarkdownText(raw, replayed: replayed)
             DebugLog.alwaysPersisted("[TRANS] swapped kind=zoom out mode=markdown replayed=\(replayed)")
@@ -340,6 +353,7 @@ extension EditorViewState {
         case .swapped(let replayed, let raw, let outside):
             zoomedSectionIds = target.descendantIds
             zoomedBlockRange = target.range
+            zoomedMode = mode
             zoomedSectionId = sectionId
             pendingImageMeta = target.document.imageMeta
             markdownWriter.noteLoaded(text: text, pid: pid)

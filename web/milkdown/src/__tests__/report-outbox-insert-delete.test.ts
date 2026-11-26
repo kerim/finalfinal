@@ -210,6 +210,26 @@ describe('t-80274c66: an insert cancelled by its delete before it is sent', () =
     expect(atStart.inserts[0].afterBlockId).toBeUndefined();
   });
 
+  it("W4b (t-ef12ff75): the paragraph chained after a cancelled zoomed front insert takes the cancelled one's beforeBlockId", () => {
+    const front = (tempId: string, afterBlockId?: string, beforeBlockId?: string) => ({
+      tempId,
+      blockType: 'paragraph',
+      textContent: '',
+      markdownFragment: '',
+      afterBlockId,
+      beforeBlockId,
+    });
+    const fold = foldBatches([
+      { updates: [], deletes: [], inserts: [front('temp-E', undefined, 'real-heading'), front('temp-F', 'temp-E')] },
+      { updates: [], inserts: [], deletes: ['temp-E'] },
+    ]);
+    expect(fold.inserts.map((i) => i.tempId)).toEqual(['temp-F']);
+    expect(fold.inserts[0].afterBlockId, 'no longer anchored on the cancelled paragraph').toBeUndefined();
+    expect(fold.inserts[0], 'it is placed where the cancelled one was to go: above the heading').toMatchObject({
+      beforeBlockId: 'real-heading',
+    });
+  });
+
   it('W5a: a paragraph whose insert WAS sent (not yet acknowledged) still has its delete sent, by its temp id', async () => {
     capture(250);
     vi.useFakeTimers();

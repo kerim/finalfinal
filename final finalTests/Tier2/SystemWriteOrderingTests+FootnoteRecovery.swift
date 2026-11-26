@@ -191,6 +191,12 @@ extension SystemWriteOrderingTests {
         #expect(inverse == expectedInverse, "the second post must be the EXACT inverse of the first (key/value swapped)")
         #expect(service.testCarriedRenameMap.isEmpty,
                 "nothing to carry forward once the inverse has been posted -- next run starts clean")
+        // Round 3 (diagnosis 1): the forward post set `postedRenumberAwaitsCopy`; the inverse undid it, so a resync that reads Swift's copy
+        // again must renumber it (the editor is back on the references the failed run started from).
+        #expect(!service.postedRenumberAwaitsCopy && service.lastPostedRenumberRefs == nil && service.lastPostedRenumberContent == nil,
+                Comment(rawValue: "the inverse post left the record of the forward post in place " +
+                    "(postedRenumberAwaitsCopy=\(service.postedRenumberAwaitsCopy), " +
+                    "text record kept=\(service.lastPostedRenumberContent != nil))"))
 
         // Confirm the DB itself was never touched by the failed write (same invariant
         // T9c checks): still the 3 original rows under their original labels.

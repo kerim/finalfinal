@@ -434,14 +434,15 @@ struct StructuralUndoControllerTests {
     /// `makeFixture()`'s JS-round-trip stubbing so the whole audited sequence runs end to end;
     /// `editorState.sections` is seeded from `fetchOutlineBlocks` (blocks), NOT the legacy
     /// `Section` table, matching how the real app populates it.
-    func makeReorderFixture() throws -> ReorderFixture {
-        let db = try TestFixtureFactory.createTemporary(content: TestFixtureFactory.richTestContent)
+    /// `content`: the book (default `richTestContent`; undo across a zoom passes a book with two headings of the same level and text).
+    func makeReorderFixture(content: String = TestFixtureFactory.richTestContent) throws -> ReorderFixture {
+        let db = try TestFixtureFactory.createTemporary(content: content)
         let pid = try TestFixtureFactory.getProjectId(from: db)
 
         let editorState = EditorViewState()
         editorState.projectDatabase = db
         editorState.currentProjectId = pid
-        editorState.content = TestFixtureFactory.richTestContent
+        editorState.content = content
         editorState.sections = try db.fetchOutlineBlocks(projectId: pid).map { SectionViewModel(from: $0) }
 
         let blockSyncService = BlockSyncService()

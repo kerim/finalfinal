@@ -85,6 +85,7 @@ extension ContentView {
             // The editor has no such region yet: only the whole-text path can create it (plan D-8). KNOWN LIMIT, see the pusher.
             DebugLog.log(.lifecycle, "[MdRegionPush] \(kind): no region in the editor yet; whole-text push")
             editorState.content = result.markdown
+            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted text
             updateSourceContentIfNeeded()
         }
     }

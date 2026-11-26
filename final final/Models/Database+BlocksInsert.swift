@@ -79,15 +79,21 @@ extension ProjectDatabase {
             var effectiveInsert = insert
             var forceUnmanaged = false
             var wasReanchored = false
-            if let rawAfterId = insert.afterBlockId {
+            // The anchor row the insert names: `afterBlockId` or, only when the insert has neither that nor `atDocumentStart`, the
+            // `beforeBlockId` of a zoomed front insert (t-ef12ff75). A missing one goes through the tombstones first. A before-anchor
+            // that a newer batch deleted re-anchors AFTER the deleted row's own predecessor, which is where the new block (just before
+            // the deleted row) belongs. With no tombstone an `afterBlockId` insert is rejected as stale, but a front insert is kept at
+            // the end of the book (the placement it had before it named a before-anchor), so its text is not lost.
+            let namedAnchorId = insert.afterBlockId ?? (insert.atDocumentStart == true ? nil : insert.beforeBlockId)
+            if let rawAfterId = namedAnchorId {
                 let anchorId = result.idMapping[rawAfterId] ?? rawAfterId
                 if !anchorId.hasPrefix("temp-"), try Block.fetchOne(db, key: anchorId) == nil {
                     if let substitute = try resolveTombstoneChain(anchorId: anchorId, tombstones: tombstones, db: db) {
                         switch substitute {
                         case .after(let liveId):
-                            effectiveInsert = insert.reanchored(afterBlockId: liveId, atDocumentStart: nil)
+                            effectiveInsert = insert.reanchored(afterBlockId: liveId, atDocumentStart: nil, beforeBlockId: nil)
                         case .documentStart:
-                            effectiveInsert = insert.reanchored(afterBlockId: nil, atDocumentStart: true)
+                            effectiveInsert = insert.reanchored(afterBlockId: nil, atDocumentStart: true, beforeBlockId: nil)
                         }
                         forceUnmanaged = true
                         // Bug fix (t-94369a83 addendum A2 v2 judge round): counting
@@ -100,6 +106,13 @@ extension ProjectDatabase {
                         wasReanchored = true
                         DebugLog.log(.data, "[Blocks] Re-anchored insert \(insert.tempId.prefix(13)): original anchor "
                             + "\(anchorId.prefix(8)) was deleted by a newer batch, substituted via tombstone chain")
+                    } else if insert.afterBlockId == nil {
+                        // t-ef12ff75: a zoomed front insert whose before-anchor is gone and was never tombstoned. Its text is real, typed
+                        // user text, and nothing says where it belongs any more, so it takes the placement an insert with no anchor
+                        // always had: the end of the book. Rejecting it as stale (the rule for an `afterBlockId`) would drop the text.
+                        effectiveInsert = insert.reanchored(afterBlockId: nil, atDocumentStart: nil, beforeBlockId: nil)
+                        DebugLog.log(.data, "[Blocks] Zoomed front insert \(insert.tempId.prefix(13)): before-anchor "
+                            + "\(anchorId.prefix(8)) no longer exists and has no tombstone, kept at the end of the book")
                     } else {
                         result.rejectedStaleAnchorInserts.append(insert.tempId)
                         DebugLog.log(.data, "[Blocks] Rejecting stale insert \(insert.tempId.prefix(13)): anchor "
@@ -197,7 +210,8 @@ extension ProjectDatabase {
     }
 
     /// Resolves sort order (midpoint after `afterBlockId`, anchored before the first block for
-    /// a literal doc-start insert, or the shared running counter when neither applies) AND
+    /// a literal doc-start insert, anchored before `beforeBlockId` for a zoomed view's first block (t-ef12ff75),
+    /// or the shared running counter when none applies) AND
     /// whether the insert lands inside the bibliography section AND whether it lands inside
     /// the Notes (footnotes) section.
     ///
@@ -240,7 +254,7 @@ extension ProjectDatabase {
     /// directly) is unaffected — that one is flagged `true` independently by
     /// `buildInsertedBlock`'s own `hasBibliographyMarker` check, OR'd in below.
     ///
-    /// Both no-anchor branches (doc-start insert, shared-counter fallback) always resolve
+    /// The no-anchor branches (doc-start insert, before-anchor insert, shared-counter fallback) always resolve
     /// bibliography containment `false` — a block with no bibliography anchor on either side
     /// can never be "inside" the section by this rule.
     ///
@@ -269,7 +283,7 @@ extension ProjectDatabase {
     /// Notes section's own opening — see `liveInsertOpensNotesSection` below, checked
     /// independently of anchor containment for every heading insert.
     ///
-    /// Both no-anchor branches (doc-start insert, shared-counter fallback) always resolve
+    /// The no-anchor branches (doc-start insert, before-anchor insert, shared-counter fallback) always resolve
     /// Notes containment `false` too — a block with no Notes anchor can never be "inside" the
     /// section by this rule. (A doc-start or fallback-positioned heading insert is not run
     /// through `liveInsertOpensNotesSection` either — those placements are rare edge cases
@@ -351,8 +365,22 @@ extension ProjectDatabase {
                 .fetchOne(db)
             let sortOrder = firstBlock.map { $0.sortOrder / 2.0 } ?? 1.0
             return InsertPlacement(sortOrder: sortOrder, isBibliography: false, isNotes: false)
+        } else if resolvedAfterId == nil, let rawBeforeId = insert.beforeBlockId,
+                  let beforeBlock = try Block.fetchOne(db, key: idMapping[rawBeforeId] ?? rawBeforeId) {
+            // t-ef12ff75: the first block of a ZOOMED view (zoom mode sends no `atDocumentStart`, and there is no block before it to
+            // name) names the block that follows it. Place it between that block and the row before it in the whole book, so it
+            // sits directly above the zoomed heading instead of at the end of the book. Like the doc-start branch above, with no row
+            // before it the row goes half way down from the top. Never Notes or bibliography: the zoomed view's first block is
+            // user text above a chapter (a literal `[^N]:` line is still flagged by `buildInsertedBlock` itself).
+            let previousBlock = try Block
+                .filter(Block.Columns.projectId == projectId)
+                .filter(Block.Columns.sortOrder < beforeBlock.sortOrder)
+                .order(Block.Columns.sortOrder.desc)
+                .fetchOne(db)
+            let sortOrder = previousBlock.map { ($0.sortOrder + beforeBlock.sortOrder) / 2.0 } ?? beforeBlock.sortOrder / 2.0
+            return InsertPlacement(sortOrder: sortOrder, isBibliography: false, isNotes: false)
         } else {
-            // No afterBlockId (and not atDocumentStart), or afterBlockId present but
+            // No afterBlockId (and not atDocumentStart or a resolvable beforeBlockId), or afterBlockId present but
             // unresolvable — use the shared running counter
             let sortOrder = nextSortOrder
             nextSortOrder += 1.0
@@ -488,6 +516,13 @@ extension ProjectDatabase {
 
 // MARK: - An insert and its own delete in one batch (t-80274c66)
 
+/// Where a cancelled insert was to go (`cancellingInsertsDeletedInSameBatch`): its three anchors, which a kept insert chained after it takes over.
+private struct CancelledInsertAnchor {
+    let after: String?
+    let atStart: Bool?
+    let before: String?
+}
+
 extension ProjectDatabase {
 
     /// A second line of defence: takes out of a batch every insert whose own temp id the same batch deletes, together with that
@@ -502,9 +537,9 @@ extension ProjectDatabase {
     /// calls by then, and is not seen. Only an id that starts with `temp-` pairs: the delete of a permanent id never does.
     ///
     /// A kept insert anchored on a cancelled one (a paste or a run of Enters chains each paragraph after the one before it) takes the
-    /// cancelled insert's own anchor, `atDocumentStart` included; the inserts are walked in the batch's order (the order the editor
-    /// chained them in), so a chain of cancelled inserts resolves itself, each one copying an anchor already resolved. A batch with
-    /// no such pair comes back as it was. No id is reported for a cancelled insert: no row is made for it.
+    /// cancelled insert's own anchor, `atDocumentStart` and `beforeBlockId` included; the inserts are walked in the batch's order (the
+    /// order the editor chained them in), so a chain of cancelled inserts resolves itself, each one copying an anchor already resolved.
+    /// A batch with no such pair comes back as it was. No id is reported for a cancelled insert: no row is made for it.
     ///
     /// The undo premise matters only for an insert that was never minted. When the earlier insert WAS minted, the writer has already
     /// turned a later delete of it into the minted id (`processIncomingLocked`, `resolve`), and nothing pairs here. For an insert
@@ -517,16 +552,18 @@ extension ProjectDatabase {
         let cancelledIds = Set(changes.inserts.map(\.tempId).filter { $0.hasPrefix("temp-") && deleted.contains($0) })
         guard !cancelledIds.isEmpty else { return (changes, []) }
 
-        var placement: [String: (after: String?, atStart: Bool?)] = [:]   // each cancelled temp id -> where it was to go
+        // each cancelled temp id -> where it was to go (t-ef12ff75: a zoomed front insert's `before` is the third kind of anchor)
+        var placement: [String: CancelledInsertAnchor] = [:]
         var keptInserts: [BlockInsert] = []
         var cancelled: [String] = []
         for insert in changes.inserts {
             var placed = insert
             if let anchor = insert.afterBlockId, let moved = placement[anchor] {
-                placed = insert.reanchored(afterBlockId: moved.after, atDocumentStart: moved.atStart)
+                placed = insert.reanchored(afterBlockId: moved.after, atDocumentStart: moved.atStart, beforeBlockId: moved.before)
             }
             if cancelledIds.contains(insert.tempId) {
-                placement[insert.tempId] = (placed.afterBlockId, placed.atDocumentStart)
+                placement[insert.tempId] = CancelledInsertAnchor(
+                    after: placed.afterBlockId, atStart: placed.atDocumentStart, before: placed.beforeBlockId)
                 cancelled.append(insert.tempId)
             } else {
                 keptInserts.append(placed)

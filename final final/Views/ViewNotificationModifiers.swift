@@ -78,13 +78,24 @@ struct ContentSyncObserverHost<Content: View>: View {
     }
 
     /// Body of the editorState.content onChange handler.
-    /// Extracted from the modifier chain to keep type-checking fast.
+    /// Extracted from the modifier chain to keep type-checking fast. Internal rather than private: the footnote-check rule below is
+    /// driven directly by `FootnoteUndoCheckpointTests`.
+    ///
+    /// t-ba597502 (fix B): the marker a rebuild's merge left (`EditorViewState.markRebuildMerge`) is taken here, first, and used once: it is
+    /// cleared even when this call is then ignored (busy, or a settled transition text), so it can never explain a later text that merely
+    /// equals the old merge. The merged text is read from the database and can carry references from before a renumber that has since
+    /// reached the editor; its footnote check runs only when the page reported something Swift refused while the rebuild ran
+    /// (`pageReportDroppedSinceAccepted`: then the merge is the only text that holds that edit, as before fix B), and is skipped otherwise
+    /// (every other text in it was checked when the editor sent it). Any other text gets its ordinary check. Citekeys always come from
+    /// `newValue`. Details: EditorViewState+RebuildMerge.swift.
     @MainActor
-    private static func handleContentChange(
+    static func handleContentChange(
         _ newValue: String,
         editorState: EditorViewState,
         services: ContentSyncServices
     ) {
+        let merge = editorState.rebuildMerge
+        editorState.rebuildMerge = nil
         #if DEBUG
         DebugLog.log(.viewUpdates, "[ContentSyncObserved]")
         #endif
@@ -141,7 +152,18 @@ struct ContentSyncObserverHost<Content: View>: View {
 
         // Check for citation changes and update bibliography if needed
         // Always call even when citekeys is empty - this triggers bibliography removal
-        MdSpeed.timed("contentChange.syncCitationsAndFootnotes") { syncCitationsAndFootnotes(newValue: newValue, services: services) }
+        // t-ba597502 (fix B): the merge a rebuild assigned to `content` is checked for footnotes only when the page reported something
+        // Swift refused while the rebuild ran (see this function's doc comment); that report is accounted for once the merge is checked.
+        var checkFootnotes = true
+        if merge == newValue {
+            checkFootnotes = editorState.pageReportDroppedSinceAccepted
+            editorState.pageReportDroppedSinceAccepted = false
+            let verdict = checkFootnotes ? "RUNS: a page report was refused" : "SKIPPED: nothing was refused, the text was checked on arrival"
+            FootnoteDiag.log("content change is a rebuild's merge: footnote check \(verdict) length=\(newValue.utf8.count)")
+        }
+        MdSpeed.timed("contentChange.syncCitationsAndFootnotes") {
+            syncCitationsAndFootnotes(newValue: newValue, services: services, checkFootnotes: checkFootnotes)
+        }
 
         // Trigger auto-backup timer on content change
         MdSpeed.timed("contentChange.autoBackup") { services.autoBackup.contentDidChange() }
@@ -272,8 +294,11 @@ struct ContentSyncObserverHost<Content: View>: View {
 
     /// Checks for citation and footnote changes in the (non-zoomed) full document
     /// content and updates the bibliography / #Notes section accordingly.
+    ///
+    /// `checkFootnotes` false (a rebuild's merge nothing was refused in; see `handleContentChange`) skips only the footnote check: the citekeys
+    /// are always read from `newValue`.
     @MainActor
-    private static func syncCitationsAndFootnotes(newValue: String, services: ContentSyncServices) {
+    private static func syncCitationsAndFootnotes(newValue: String, services: ContentSyncServices, checkFootnotes: Bool) {
         guard let projectId = services.documentManager.projectId else { return }
         // t-2fbe4c9b: the scans come from the scan memo for this exact text (byte for byte), else it runs the same scan; same turn, same values.
         let citekeys = MdSpeed.timed("contentChange.extractCitekeys") { services.scanMemo.citekeys(for: newValue, projectId: projectId) }
@@ -282,6 +307,7 @@ struct ContentSyncObserverHost<Content: View>: View {
         }
 
         // Check for footnote changes and update #Notes section
+        guard checkFootnotes else { return }
         let footnoteRefs = MdSpeed.timed("contentChange.extractFootnoteRefs") { services.scanMemo.footnoteRefs(for: newValue, projectId: projectId) }
         MdSpeed.timed("contentChange.checkAndUpdateFootnotes") {
             services.footnoteSync.checkAndUpdateFootnotes(

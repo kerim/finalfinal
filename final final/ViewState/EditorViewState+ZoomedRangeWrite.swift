@@ -107,13 +107,23 @@ extension EditorViewState {
         // both together let the range overshoot its real end, so the NEXT flush would delete the following section's heading. Re-fetches
         // every inserted row's LIVE, post-renumberSortOrders position instead of trusting `inserted`'s own sortOrder fields.
         let insertedIds = Set(inserted.map { $0.id })
-        let insertedLiveSortOrders = allBlocksAfterWrite
-            .filter { insertedIds.contains($0.id) }
-            .map { $0.sortOrder }
-        if let newStart = allBlocksAfterWrite.first(where: { $0.id == resolvedRootId })?.sortOrder,
+        let insertedLive = allBlocksAfterWrite.filter { insertedIds.contains($0.id) }
+        let insertedLiveSortOrders = insertedLive.map { $0.sortOrder }
+        if let rootSortOrder = allBlocksAfterWrite.first(where: { $0.id == resolvedRootId })?.sortOrder,
+           let lowestInsertedSort = insertedLiveSortOrders.min(),
            let maxInsertedSort = insertedLiveSortOrders.max() {
             let blockAtEnd = allBlocksAfterWrite.first { $0.sortOrder > maxInsertedSort }
+            // t-ef12ff75 (round 3): the start is the lowest row WRITTEN, which is the root's own number only when the text begins at the
+            // root. The page's text can begin with blocks above the root (a zoomed front insert: Return at the start of the zoomed
+            // heading, then typing), and this write has just given those rows new numbers and ids. A start at the root's number would
+            // leave them outside the range: the block-id push that follows a zoomed flush (`flushLiveContentToDatabase`) would then
+            // start its id list at the heading while the page's first block is that front block (ALIGNMENT MISMATCH, ids withheld), and
+            // the next zoomed write would save the same front text a second time inside the range, doubling the block.
+            let newStart = min(rootSortOrder, lowestInsertedSort)
             zoomedBlockRange = (start: newStart, end: blockAtEnd?.sortOrder)
+            // The rows above the root are the zoom's own front rows, and they have fresh ids now: `zoomRangeStart` (a recompute of the
+            // range from the heading) must keep the start on exactly these, not on the ids the write just deleted.
+            zoomFrontRowIds = Set(insertedLive.filter { $0.sortOrder < rootSortOrder }.map(\.id))
         }
     }
 }

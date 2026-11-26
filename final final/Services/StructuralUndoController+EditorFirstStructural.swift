@@ -492,6 +492,7 @@ extension StructuralUndoController {
         if let db = editorState.projectDatabase, let pid = editorState.currentProjectId,
            let result = fetchFullBlocksWithIds(db: db, pid: pid) {
             editorState.content = result.markdown
+            footnoteSyncService?.noteSwiftCopyRestored()   // round 3: a restore: the same text may come back, so the posted text is forgotten too
             editorState.isResettingContent = true
             await blockSyncService?.setContentWithBlockIds(
                 markdown: result.markdown, blockIds: result.blockIds,

@@ -133,14 +133,19 @@ extension StructuralUndoControllerTests {
         #expect(resultsIdx < methodologyIdx, "Results and Discussion must now sort before Methodology, even though the reorder ran while zoomed")
     }
 
-    @Test("MF-1 (review round): undoing a reorder recorded while zoomed zooms back out")
-    func undoingReorderRecordedWhileZoomedZoomsOut() async throws {
-        let fixture = try makeReorderFixture()
+    // Undo across a zoom (docs/architecture/unified-undo.md, "Undo across a zoom"). This test used to be
+    // `undoingReorderRecordedWhileZoomedZoomsOut` (MF-1, Phase 7 review round): Cmd-Z zoomed the user out because the whole-project restore
+    // mints new ids and would strand `zoomedSectionId`. The press now keeps the chapter zoomed: it finds the zoomed heading again by level
+    // and text in the restored rows, points the zoom state at it, rebuilds the zoomed chapter from the restored rows and pushes that.
+    // The old expectation is CHANGED, not weakened: the invariant it protected (the zoom state names rows that exist after a restore) is
+    // asserted below, now as "stays zoomed on the NEW row".
+
+    /// Zooms the fixture into "Methodology", drags it below "Results and Discussion" (a drag made while zoomed), and returns the entry.
+    private func zoomedDrag(_ fixture: ReorderFixture) async throws -> StructuralEntry {
         let before = fixture.editorState.sections
         let methodologySection = try #require(before.first { $0.title == "Methodology" })
         fixture.editorState.zoomedSectionId = methodologySection.id
         fixture.editorState.zoomedSectionIds = [methodologySection.id]
-
         let swapped = try swapSections(before, "Methodology", "Results and Discussion")
         let outcome = await fixture.controller.performSectionReorder(sections: swapped)
         #expect(outcome == .performed)
@@ -148,18 +153,176 @@ extension StructuralUndoControllerTests {
             fixture.editorState.zoomedSectionId != nil,
             "fixture precondition: .allowWhileZoomed does not zoom out on its own, unlike .autoZoomOut"
         )
+        return try #require(fixture.unifiedUndoService.undoStack.last)
+    }
 
-        let entry = try #require(fixture.unifiedUndoService.undoStack.last)
+    /// The assertions every zoomed press shares: still zoomed, on the Methodology heading row that exists NOW, the range starting at that
+    /// row, the editor holding that chapter alone.
+    private func expectStillZoomedOnMethodology(_ fixture: ReorderFixture, step: String) throws {
+        let rows = try fixture.db.fetchBlocks(projectId: fixture.pid)
+        let heading = try #require(
+            rows.first { $0.blockType == .heading && $0.textContent == "Methodology" }, Comment(rawValue: "\(step): no Methodology row"))
+        #expect(
+            fixture.editorState.zoomedSectionId == heading.id,
+            Comment(rawValue: "\(step): the zoom must stay on Methodology's row as the database holds it now "
+                + "(\(String(describing: fixture.editorState.zoomedSectionId)) vs \(heading.id))"))
+        #expect(fixture.editorState.zoomedBlockRange?.start == heading.sortOrder, Comment(rawValue: "\(step): the range must start at its row"))
+        let content = fixture.editorState.content
+        #expect(content.contains("This study employs a mixed-methods approach"), Comment(rawValue: "\(step): the zoomed text lost the chapter"))
+        #expect(
+            !content.contains("Preliminary results indicate") && !content.contains("The study of endangered languages"),
+            Comment(rawValue: "\(step): the zoomed editor holds another chapter's text"))
+        #expect(
+            fixture.editorState.zoomedSectionIds?.contains(heading.id) == true,
+            Comment(rawValue: "\(step): the zoomed ids must name the restored rows"))
+    }
+
+    @Test("Undo across a zoom: undoing a reorder recorded while zoomed keeps the chapter zoomed, on its restored row")
+    func undoingReorderRecordedWhileZoomedStaysZoomed() async throws {
+        let fixture = try makeReorderFixture()
+        var scripts: [String] = []
+        fixture.controller.testEvalBoolOverride = { js in
+            scripts.append(js)
+            return Self.realisticEvalBoolDefault(js)
+        }
+        let entry = try await zoomedDrag(fixture)
+        scripts.removeAll()
+
         await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
 
+        try expectStillZoomedOnMethodology(fixture, step: "after the undo")
+        #expect(fixture.unifiedUndoService.redoStack.last?.id == entry.id, "the entry is on the redo stack")
+        let titles = try fixture.db.fetchOutlineBlocks(projectId: fixture.pid).map(\.outlineTitle)
+        let methodologyIdx = try #require(titles.firstIndex(of: "Methodology"))
+        let resultsIdx = try #require(titles.firstIndex(of: "Results and Discussion"))
+        #expect(methodologyIdx < resultsIdx, "the book is back in its pre-drag order")
         #expect(
-            fixture.editorState.zoomedSectionId == nil,
-            """
-            performUndo must zoom out before restoring -- restoreEntireProject mints fresh section ids, so \
-            leaving the old zoomedSectionId in place would strand it on an id that no longer exists post-restore
-            """
-        )
+            scripts.contains { $0.contains("performStructuralSwap('\(entry.id.uuidString)', 'undo', true)") },
+            "the page swap must be asked to keep the scroll position (third argument true): \(scripts)")
+    }
+
+    @Test("Undo across a zoom: redoing it while still zoomed keeps the chapter zoomed too")
+    func redoOfReorderRecordedWhileZoomedStaysZoomed() async throws {
+        let fixture = try makeReorderFixture()
+        let entry = try await zoomedDrag(fixture)
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+        try #require(fixture.editorState.zoomedSectionId != nil, "set-up: the undo kept the zoom")
+
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .redo)
+
+        try expectStillZoomedOnMethodology(fixture, step: "after the redo")
+        #expect(fixture.unifiedUndoService.undoStack.last?.id == entry.id, "the entry is back on the undo stack")
+        let titles = try fixture.db.fetchOutlineBlocks(projectId: fixture.pid).map(\.outlineTitle)
+        let methodologyIdx = try #require(titles.firstIndex(of: "Methodology"))
+        let resultsIdx = try #require(titles.firstIndex(of: "Results and Discussion"))
+        #expect(resultsIdx < methodologyIdx, "the drag is redone: Results and Discussion sorts before Methodology again")
+    }
+
+    @Test("Undo across a zoom, Markdown mode: undoing a zoomed drag keeps the chapter zoomed and swaps no editor state in")
+    func undoingZoomedReorderInMarkdownModeStaysZoomed() async throws {
+        let fixture = try makeReorderFixture()
+        fixture.editorState.editorMode = .source
+        var scripts: [String] = []
+        fixture.controller.testEvalBoolOverride = { js in
+            scripts.append(js)
+            return Self.realisticEvalBoolDefault(js)
+        }
+        let entry = try await zoomedDrag(fixture)
+        scripts.removeAll()
+
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+
+        try expectStillZoomedOnMethodology(fixture, step: "after the Markdown undo")
         #expect(fixture.unifiedUndoService.redoStack.last?.id == entry.id)
+        #expect(!scripts.contains { $0.contains("performStructuralSwap") }, "Markdown never swaps a saved editor state in")
+        #expect(
+            scripts.contains { $0.contains("window.FinalFinal.setContent(") },
+            "the zoomed chapter is pushed to the Markdown page as text: \(scripts)")
+    }
+
+    @Test("Undo across a zoom: an Exit Zoom pressed while a zoomed Cmd-Z is under way is held, from the press's first line to its answer")
+    func zoomOutPressedDuringAStructuralUndoIsHeld() async throws {
+        let fixture = try makeReorderFixture()
+        let entry = try await zoomedDrag(fixture)
+        let editorState = fixture.editorState
+        #expect(!editorState.zoomMustWaitForTransition, "set-up: no zoom is held before the press")
+        var heldAtTheEarlyWindow: Bool?
+        // The early window: after the press has resolved its snapshot, before it sets `.structuralUndo` (the old check saw nothing here).
+        fixture.controller.testAfterUndoSnapshotResolved = {
+            heldAtTheEarlyWindow = editorState.zoomMustWaitForTransition && editorState.contentState == .idle
+        }
+
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+
+        #expect(heldAtTheEarlyWindow == true, "an Exit Zoom in the early window (contentState still .idle) must be held")
+        #expect(editorState.transitionHolds.zoomedUndoPresses == 0, "the hold is released when the press has answered")
+        #expect(!editorState.zoomMustWaitForTransition, "and the zoom may run again")
+    }
+
+    // Two chapters both called "Introduction" at the same level: the key is level + text + occurrence, so zoomed into the SECOND one the
+    // undo keeps the zoom on the second one (it used to treat a repeated heading as ambiguous and zoom out). Hand-worked expectation: the
+    // drag swaps "Middle" and "Ending" and does not touch either Introduction, so after the undo the second Introduction is still the
+    // second heading of that title in document order, and the zoomed editor holds "Intro of part two." and nothing of part one.
+    @Test("Undo across a zoom: with a repeated heading the zoom stays on the same occurrence of it")
+    func undoingWhileZoomedIntoARepeatedHeadingStaysOnThatOccurrence() async throws {
+        let book = """
+        # Book
+
+        ## Introduction
+
+        Intro of part one.
+
+        ## Middle
+
+        Middle body.
+
+        ## Introduction
+
+        Intro of part two.
+
+        ## Ending
+
+        Ending body.
+        """
+        let fixture = try makeReorderFixture(content: book)
+        let sections = fixture.editorState.sections
+        let introductions = sections.filter { $0.title == "Introduction" }.sorted { $0.sortOrder < $1.sortOrder }
+        try #require(introductions.count == 2, "set-up: the book has two Introduction headings")
+        fixture.editorState.zoomedSectionId = introductions[1].id
+        fixture.editorState.zoomedSectionIds = [introductions[1].id]
+        let swapped = try swapSections(sections, "Middle", "Ending")
+        #expect(await fixture.controller.performSectionReorder(sections: swapped) == .performed)
+        let entry = try #require(fixture.unifiedUndoService.undoStack.last)
+        try #require(fixture.editorState.zoomedSectionId != nil, "set-up: the drag leaves the editor zoomed")
+
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+
+        let rows = try fixture.db.fetchBlocks(projectId: fixture.pid)
+        let introductionRows = rows.filter { $0.blockType == .heading && $0.textContent == "Introduction" }.sorted { $0.sortOrder < $1.sortOrder }
+        try #require(introductionRows.count == 2)
+        #expect(
+            fixture.editorState.zoomedSectionId == introductionRows[1].id,
+            Comment(rawValue: "the zoom must stay on the SECOND Introduction as the database holds it now "
+                + "(\(String(describing: fixture.editorState.zoomedSectionId)) vs \(introductionRows[1].id))"))
+        let content = fixture.editorState.content
+        #expect(content.contains("Intro of part two."), "the zoomed editor lost the zoomed chapter")
+        #expect(!content.contains("Intro of part one."), "the zoom moved to the other Introduction")
+        #expect(fixture.unifiedUndoService.redoStack.last?.id == entry.id, "the entry is on the redo stack")
+    }
+
+    @Test("Undo across a zoom: a press made while NOT zoomed raises no zoom hold")
+    func unzoomedPressRaisesNoZoomHold() async throws {
+        let fixture = try makeReorderFixture()
+        let swapped = try swapSections(fixture.editorState.sections, "Methodology", "Results and Discussion")
+        #expect(await fixture.controller.performSectionReorder(sections: swapped) == .performed)
+        let entry = try #require(fixture.unifiedUndoService.undoStack.last)
+        let editorState = fixture.editorState
+        var heldDuringPress: Bool?
+        fixture.controller.testAfterUndoSnapshotResolved = { heldDuringPress = editorState.zoomedUndoPressRunning }
+
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+
+        #expect(heldDuringPress == false, "only a zoomed press holds the zoom state still")
     }
 
 }

@@ -18,11 +18,3 @@
 #     it skip itself with XCTSkip, as ZoteroServiceConnectionTests does.
 #   - The entry is removed by the change that fixes the test, after that
 #     change has shown the test passing.
-
-# 2026-11-21, fix tracked by t-7244e8d0. The test types a sentence with real key
-# events, waits a fixed 300 ms, then moves the caret to the heading by script.
-# When the machine is busy the key events are still being delivered, so the tail
-# of the sentence lands after the caret moved ("# Alphae. renamed"). Failed 5 of 5
-# runs on 2026-11-21, including on the code from before the editor-bugs batch
-# (fcabaf0c), so no change of that batch caused it.
-final finalTests/ListConversionRoundTripTests/testPlainProseSession_closeReachesUnchanged

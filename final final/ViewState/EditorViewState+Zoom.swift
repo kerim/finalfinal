@@ -92,6 +92,7 @@ extension EditorViewState {
             zoomedSectionIds = nil
             zoomedSectionId = nil
             zoomedBlockRange = nil
+            zoomedMode = .full
             return
         }
         zoomedBlockRange = nil
@@ -175,6 +176,7 @@ extension EditorViewState {
             zoomedSectionIds = descendantIds
             // Store range for later use
             zoomedBlockRange = target.range
+            zoomedMode = mode
             let zoomedImageMeta = target.document.imageMeta
             let zoomedBlockIds = target.document.blockIds
             let zoomedExpectedBlocks = target.document.expected
@@ -199,6 +201,7 @@ extension EditorViewState {
                 scrollToStart: true, imageMeta: zoomedImageMeta,
                 expectedBlocks: zoomedExpectedBlocks, zoomMode: true)
             content = zoomedContent
+            noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
             pendingImageMeta = zoomedImageMeta
             isResettingContent = false
 
@@ -408,6 +411,7 @@ extension EditorViewState {
         }
 
         content = mergedContent
+        noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
         pendingImageMeta = allImageMeta
         isResettingContent = false
 
@@ -432,6 +436,7 @@ extension EditorViewState {
         zoomedSectionIds = nil
         zoomedSectionId = nil
         zoomedBlockRange = nil
+        zoomedMode = .full
 
         await waitForContentAcknowledgement()
         return true
@@ -763,6 +768,7 @@ extension EditorViewState {
         let freshContent = await currentContent()
         if let freshContent, !freshContent.isEmpty {
             content = freshContent
+            noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
             // MF3 (doc-open-blank-regression, judge round 4): also restage
             // `switchInProgressContent` when a switch window is already active, mirroring
             // the staging pattern of the Markdown lifecycle's fresh-content step
