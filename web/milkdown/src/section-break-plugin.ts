@@ -1,11 +1,16 @@
 // Section Break Plugin for Milkdown
 // Renders as § in editor, serializes to <!-- ::break:: --> in markdown
 
-import type { MilkdownPlugin } from '@milkdown/kit/ctx';
+import { ParserReady, parserCtx } from '@milkdown/kit/core';
+import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
+import { isHistoryTransaction } from '@milkdown/kit/prose/history';
 import type { Node } from '@milkdown/kit/prose/model';
-import { $node, $remark } from '@milkdown/kit/utils';
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@milkdown/kit/prose/state';
+import { ReplaceStep } from '@milkdown/kit/prose/transform';
+import { $node, $prose, $remark } from '@milkdown/kit/utils';
 import type { Root } from 'mdast';
 import { visit } from 'unist-util-visit';
+import { getIsSettingContent } from './editor-state';
 
 // An mdast 'html' node is only genuinely block-level when it's a direct
 // child of one of these container types. The 'root'/'blockquote'/'listItem'
@@ -210,8 +215,84 @@ const sectionBreakNode = $node('section_break', () => ({
   },
 }));
 
+// === Empty document is an empty paragraph, never a lone section break (t-80a57748) ===
+//
+// ProseMirror fills a doc's required `block+` with the first block type it can create without
+// attributes. Because this plugin is registered before commonmark (that order has to stay, see
+// main.ts), that type is `section_break`, so every route that leaves the document with nothing in it
+// ends up showing a lone `§` glyph instead of an empty page:
+//   - the first mount (main.ts hands Milkdown an explicit one-paragraph default value instead);
+//   - the parser, handed markdown that has no blocks (`parser('')`: applyBlocks with only empty
+//     fragments, an HTML-comment-only body...): wrapped below;
+//   - select-all then delete in the editor: caught by the guard plugin below.
+// A break the user wrote on purpose is untouched: the parser wrapper only steps in when the markdown has
+// no break marker, and the guard only steps in when the edit replaced the whole document.
+
+const BREAK_MARKER = '<!-- ::break:: -->';
+
+/** Whether the document is exactly one `section_break` and nothing else. */
+function isLoneSectionBreak(doc: Node): boolean {
+  return doc.childCount === 1 && doc.firstChild?.type.name === 'section_break';
+}
+
+// Wraps the shared parser (the same technique math-plugin.ts uses for its fence repair) so an empty
+// result that is only the auto-filled section break becomes the empty paragraph the page should show.
+// Must wait for ParserReady before wrapping, for the reason given in math-plugin.ts.
+// Exported only so a test can take it out of the editor and show the first-mount default value does its own job.
+export const emptyParseParagraphPlugin: MilkdownPlugin = (ctx: Ctx) => async () => {
+  await ctx.wait(ParserReady);
+  ctx.update(parserCtx, (prevParser) => (markdown: string) => {
+    const doc = prevParser(markdown);
+    if (!doc || !isLoneSectionBreak(doc) || markdown.includes(BREAK_MARKER)) return doc;
+    const { schema } = doc.type;
+    return doc.type.create(null, schema.nodes.paragraph.create());
+  });
+};
+
+// Select-all then delete (or cut) in the editor leaves ProseMirror to refill the empty document with
+// a section break. Swap it for an empty paragraph in the same transaction, so undo is still one step.
+// The refill cannot be told from a deliberate break by the result alone, so the guard steps in only when
+// the edit replaced the WHOLE old document (a ReplaceStep from 0 to the end of the document that was
+// there before it) and leaves alone everything else: a lone break that is left because the empty
+// paragraph NEXT to it went away (Backspace in it) is the break the user wrote, and stays. It also
+// leaves alone every edit that is not a plain user edit: a programmatic load (isSettingContent) of a
+// document that really is just a break, an undo or redo that restores one, and the /break command,
+// which marks its own transaction (KEEP_LONE_SECTION_BREAK_META) because typing /break into an
+// otherwise empty document replaces the lone paragraph with a break on purpose.
+export const KEEP_LONE_SECTION_BREAK_META = 'keepLoneSectionBreak';
+
+/** Whether some step of `tr` replaced the whole of the document it was applied to, from its start to its very end. */
+function replacedWholeDocument(tr: Transaction): boolean {
+  return tr.steps.some(
+    (step, index) => step instanceof ReplaceStep && step.from === 0 && step.to === tr.docs[index].content.size
+  );
+}
+
+const emptyDocumentGuardPlugin = $prose(
+  () =>
+    new Plugin({
+      key: new PluginKey('empty-document-paragraph-guard'),
+      appendTransaction(transactions, oldState, newState) {
+        if (!transactions.some((tr) => tr.docChanged)) return null;
+        if (getIsSettingContent()) return null;
+        if (transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(KEEP_LONE_SECTION_BREAK_META)))
+          return null;
+        if (!isLoneSectionBreak(newState.doc) || newState.doc.firstChild?.content.size !== 0) return null;
+        if (isLoneSectionBreak(oldState.doc)) return null;
+        if (!transactions.some(replacedWholeDocument)) return null;
+        const tr = newState.tr.replaceWith(0, newState.doc.content.size, newState.schema.nodes.paragraph.create());
+        return tr.setSelection(TextSelection.create(tr.doc, 1));
+      },
+    })
+);
+
 // Export the plugin array
-export const sectionBreakPlugin: MilkdownPlugin[] = [remarkPlugin, sectionBreakNode].flat();
+export const sectionBreakPlugin: MilkdownPlugin[] = [
+  remarkPlugin,
+  sectionBreakNode,
+  emptyParseParagraphPlugin,
+  emptyDocumentGuardPlugin,
+].flat();
 
 // Export the node for use in slash commands
 export { sectionBreakNode };
