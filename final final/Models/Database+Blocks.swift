@@ -7,6 +7,7 @@
 
 import Foundation
 import GRDB
+import os
 
 // MARK: - ProjectDatabase Block CRUD
 
@@ -177,14 +178,14 @@ extension ProjectDatabase {
 
     /// Delete a block by ID
     func deleteBlock(id: String) throws {
-        try write { db in
+        _ = try write { db in
             try Block.deleteOne(db, key: id)
         }
     }
 
     /// Delete all blocks for a project
     func deleteAllBlocks(projectId: String) throws {
-        try write { db in
+        _ = try write { db in
             try Block
                 .filter(Block.Columns.projectId == projectId)
                 .deleteAll(db)
@@ -232,6 +233,14 @@ extension ProjectDatabase {
     // resolveInsertPlacement, buildInsertedBlock) live in Database+BlocksInsert.swift —
     // split out to keep this file under the project's file-length limit.
 
+    /// Review fix 7 (t-c51215b8): the ids "Block not found for update" has already been logged for in this session.
+    private static let missingUpdateLog = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    /// True the first time `id` is reported missing in this session (the persisted log line is written once per id).
+    static func firstMissingUpdateReport(_ id: String) -> Bool {
+        missingUpdateLog.withLock { $0.insert(id).inserted }
+    }
+
     /// Applies editor-diff updates: existing blocks are patched, temp-ID blocks are resolved via idMapping, and unmatched updates are logged.
     /// Returns the ids actually written (a refused bibliography/notes-label update is excluded).
     @discardableResult
@@ -246,7 +255,13 @@ extension ProjectDatabase {
                 try applyUpdateToTempIdBlock(db: db, update: update, idMapping: idMapping)
                 if let resolved = idMapping[update.id] { written.append(resolved) }
             } else {
-                DebugLog.log(.data, "[Database+Blocks] Warning: Block not found for update: \(update.id)")
+                // t-c51215b8 (R3): always in the persisted log. The page edited a block under an id no row has (before R1, the id a
+                // whole-document write had replaced); the edit is not written, so this line is the trace of typing that did not reach
+                // the rows.
+                // Review fix 7: once per id per session, so typing into such a block cannot flood the persisted log.
+                if Self.firstMissingUpdateReport(update.id) {
+                    DebugLog.alwaysPersisted("[Database+Blocks] Block not found for update: \(update.id) — the edit was not written")
+                }
             }
         }
         return written

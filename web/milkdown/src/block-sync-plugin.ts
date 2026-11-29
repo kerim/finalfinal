@@ -5,12 +5,13 @@
 import { schemaCtx, serializerCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import type { Mark, Node, Schema } from '@milkdown/kit/prose/model';
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state';
+import { Mapping } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import { type Align, formatTable, type ParsedTable } from '../../shared/format-table';
 import { describeError } from '../../shared/log-safe';
-import { getAllBlockIds, getBlockIdZoomMode, SYNC_DIAG_DETAIL } from './block-id-plugin';
+import { getAllBlockIds, getBlockIdZoomMode, getManagedBlockIds, SYNC_DIAG_DETAIL } from './block-id-plugin';
 import type { CitationAttrs } from './citation-plugin';
 import { serializeCitation } from './citation-plugin';
 import {
@@ -62,10 +63,13 @@ export interface BlockInsert {
   headingLevel?: number;
   afterBlockId?: string;
   atDocumentStart?: boolean;
-  /** Zoom mode only (t-ef12ff75): the first block after this one that has a real (non-`temp-`) id, set when the new block is the
-   * zoomed view's first block. It has no block before it (no `afterBlockId`) and zoom mode never claims `atDocumentStart` (the zoomed
-   * view's start is not the book's), so without this Swift would place it at the END of the whole book. Swift puts it just before
-   * this block. Never set together with `afterBlockId`. */
+  /** The first top-level block after this one that Swift already has a row for: a real (non-`temp-`) id that is not Notes or
+   * Bibliography (`getManagedBlockIds`). Two uses:
+   *  - the zoomed view's first block (t-ef12ff75): it has no block before it (no `afterBlockId`) and zoom mode never claims
+   *    `atDocumentStart`, so Swift puts it just before this block (here the managed set is not consulted, as before);
+   *  - every other insert (t-e983bc1f / t-c51215b8, plan v2 F1): set ALONGSIDE `afterBlockId`. Swift uses it only when the
+   *    `afterBlockId` has no row (an unresolved temp id, or a real id deleted with no tombstone): the block then goes just before
+   *    this neighbour instead of after Notes at the end of the book, or being dropped. Undefined when no such block follows. */
   beforeBlockId?: string;
 }
 
@@ -841,9 +845,10 @@ const NO_LISTS: readonly Node[] = [];
 /**
  * Take a snapshot of current blocks
  */
-export function snapshotBlocks(doc: Node): Map<string, BlockSnapshot> {
+export function snapshotBlocks(doc: Node, ids?: ReadonlyMap<number, string>): Map<string, BlockSnapshot> {
   const snapshot = new Map<string, BlockSnapshot>();
-  const blockIds = getAllBlockIds();
+  // Review fix 2: the re-tag after a whole-document write snapshots the document AS IT WAS READ, under the ids the rows got.
+  const blockIds = ids ?? getAllBlockIds();
 
   // [SYNC-DIAG Phase 0] Collect offsets where blockIds is missing an entry;
   // emit a SINGLE aggregated log line at end of the function (not per skip).
@@ -1036,7 +1041,23 @@ export function computeChangeOps(
     }
   }
 
-  // Detect inserts (new blocks not in old snapshot)
+  // Detect inserts (new blocks not in old snapshot). Review fix 6: the order, the managed set and where the Notes/Bibliography
+  // start are worked out once per detection, not once per insert.
+  let insertContext: { sortedBlocks: Array<[string, BlockSnapshot]>; neighbourLimit: number } | null = null;
+  const contextForInserts = (): { sortedBlocks: Array<[string, BlockSnapshot]>; neighbourLimit: number } => {
+    if (insertContext) return insertContext;
+    const sortedBlocks = Array.from(newSnapshot.entries()).sort((a, b) => a[1].pos - b[1].pos);
+    const managed = getManagedBlockIds();
+    // Review fix 3: a neighbour is never a Notes/Bibliography block nor anything at or after the first managed heading.
+    const firstManagedHeading = sortedBlocks.findIndex(
+      ([otherId, block]) => block.blockType === 'heading' && managed.has(otherId)
+    );
+    insertContext = {
+      sortedBlocks,
+      neighbourLimit: firstManagedHeading < 0 ? sortedBlocks.length : firstManagedHeading,
+    };
+    return insertContext;
+  };
   for (const [id, newBlock] of newSnapshot) {
     if (!oldSnapshot.has(id) && id.startsWith('temp-')) {
       // New block with temporary ID
@@ -1044,10 +1065,17 @@ export function computeChangeOps(
       let afterBlockId: string | undefined;
       let atDocumentStart: boolean | undefined;
       let beforeBlockId: string | undefined;
-      const sortedBlocks = Array.from(newSnapshot.entries()).sort((a, b) => a[1].pos - b[1].pos);
+      const { sortedBlocks, neighbourLimit } = contextForInserts();
+      const managed = getManagedBlockIds();
 
       for (let i = 0; i < sortedBlocks.length; i++) {
         if (sortedBlocks[i][0] === id) {
+          if (i > 0 || !getBlockIdZoomMode()) {
+            // Plan v2 F1: the neighbour that follows, for Swift's placement when the block before has no row.
+            beforeBlockId = sortedBlocks
+              .slice(i + 1, Math.max(i + 1, neighbourLimit))
+              .find(([otherId]) => !otherId.startsWith('temp-') && !managed.has(otherId))?.[0];
+          }
           if (i > 0) {
             afterBlockId = sortedBlocks[i - 1][0];
           } else if (!getBlockIdZoomMode()) {
@@ -1098,6 +1126,45 @@ let pendingNewSnapshot: Map<string, BlockSnapshot> | null = null;
 // before calling detectChanges(), preventing stale temp IDs from
 // generating spurious INSERT/UPDATE pairs.
 const pendingIdRemap: Map<string, string> = new Map();
+
+/**
+ * coder-cedar (break-zoom-notes; VM run-1795754140-81046, V1): the baselines a push holds across a frame for its paused-edit detection
+ * (api-content.ts `deferredSnapshotAndUnpause`: a Notes/Bibliography rebuild push, a heading-level fix, a push with
+ * `detectPausedEdits`). Swift's acknowledgement of a report can land inside that frame; `updateSnapshotIds` re-keys these too, as it
+ * re-keys `lastSnapshot` and the debounce's snapshots (`pendingIdRemap`). Without it the detection found a just-confirmed temp id gone
+ * from the page, reported it deleted (a real id new to a baseline is never an insert), and Swift, resolving the temp id to the row it
+ * had just made, deleted that row while the page still showed the block.
+ */
+const heldBaselines: Set<Map<string, BlockSnapshot>> = new Set();
+
+/** Hold `baseline` until its detection runs: every id confirmation that lands meanwhile re-keys it in place. */
+export function holdBaselineForConfirmations(baseline: Map<string, BlockSnapshot>): void {
+  heldBaselines.add(baseline);
+}
+
+/** The detection is about to run on `baseline`: confirmations no longer touch it. */
+export function releaseHeldBaseline(baseline: Map<string, BlockSnapshot>): void {
+  heldBaselines.delete(baseline);
+}
+
+/** Re-keys `snapshot` in place by `mapping` (temp id → confirmed id), keeping its order. */
+function rekeySnapshotInPlace(snapshot: Map<string, BlockSnapshot>, mapping: ReadonlyMap<string, string>): void {
+  let touched = false;
+  for (const oldId of mapping.keys()) {
+    if (snapshot.has(oldId)) {
+      touched = true;
+      break;
+    }
+  }
+  if (!touched) return;
+  const entries = [...snapshot];
+  snapshot.clear();
+  for (const [id, block] of entries) {
+    const newId = mapping.get(id);
+    if (newId) snapshot.set(newId, { ...block, id: newId });
+    else snapshot.set(id, block);
+  }
+}
 
 /**
  * Re-key a snapshot map using accumulated ID remappings.
@@ -1205,6 +1272,7 @@ export const blockSyncPlugin = $prose((ctx) => {
       },
 
       apply(tr, value, _oldState, newState) {
+        noteTransactionForWholeWriteRead(tr); // review fix 2: every change since a whole-document write's read, paused or not
         if (!tr.docChanged || syncPaused) {
           return value;
         }
@@ -1262,6 +1330,7 @@ export function resetBlockSyncState(): void {
     pendingNewSnapshot = null;
   }
   pendingIdRemap.clear();
+  heldBaselines.clear();
   if (currentState) {
     currentState.pendingUpdates.clear();
     currentState.pendingInserts.clear();
@@ -1277,7 +1346,9 @@ export function resetBlockSyncState(): void {
  * see temp IDs as deleted and permanent IDs as new inserts.
  */
 export function updateSnapshotIds(mapping: Map<string, string>): void {
-  if (!currentState || mapping.size === 0) return;
+  if (mapping.size === 0) return;
+  for (const baseline of heldBaselines) rekeySnapshotInPlace(baseline, mapping);
+  if (!currentState) return;
   // [SYNC-DIAG Round 2] One log per call, capped 5 pairs
   if (SYNC_DIAG_DETAIL) {
     const pairs = Array.from(mapping.entries())
@@ -1337,8 +1408,151 @@ export function rebindCurrentStateFromView(view: EditorView): void {
  * to appear as new on next transaction), this properly captures the current
  * document as the new baseline.
  */
+// === Review fixes 1 and 2 (t-c51215b8): the re-tag after a whole-document write ===
+
+/**
+ * The document a whole-document write read (`getContentForWholeWrite`, api-content.ts), kept with a token and the mapping of every
+ * document-changing transaction since. The re-tag that follows the write (`syncBlockIds` with `wholeDocumentWrite`) aligns the pushed
+ * ids against THIS document, which the rows match by construction, and maps each block to the page as it is now, so a block added,
+ * split or removed in between is placed by the mapping, never by position (review finding #3). `lastDoc` is the document the mapping
+ * reaches: a state replaced without a transaction (setContent, a checkpoint swap) leaves it behind, and the re-tag then keeps the ids.
+ */
+interface WholeWriteRead {
+  token: number;
+  doc: Node;
+  mapping: Mapping;
+  lastDoc: Node;
+}
+
+let wholeWriteRead: WholeWriteRead | null = null;
+let wholeWriteReadCounter = 0;
+
+/** Records `doc` as the document a whole-document write is reading; returns the token Swift hands back with the re-tag. */
+export function recordWholeWriteRead(doc: Node): number {
+  wholeWriteReadCounter += 1;
+  wholeWriteRead = { token: wholeWriteReadCounter, doc, mapping: new Mapping(), lastDoc: doc };
+  return wholeWriteReadCounter;
+}
+
+/** The recorded read for `token` (and forgets it), or null when the token is not the latest read or the page changed without a
+ * transaction since (nothing to map through). */
+export function takeWholeWriteRead(token: number | undefined, currentDoc: Node): WholeWriteRead | null {
+  const read = wholeWriteRead;
+  wholeWriteRead = null;
+  if (!read || token === undefined || read.token !== token || read.lastDoc !== currentDoc) return null;
+  return read;
+}
+
+/** Every document-changing transaction extends the recorded read's mapping (called from the plugin's `apply`). */
+function noteTransactionForWholeWriteRead(tr: Transaction): void {
+  if (!wholeWriteRead || !tr.docChanged) return;
+  if (tr.before !== wholeWriteRead.lastDoc) {
+    // A transaction that does not start from the mapped document (a state was replaced in between): the mapping is broken.
+    wholeWriteRead = null;
+    return;
+  }
+  wholeWriteRead.mapping.appendMapping(tr.mapping);
+  wholeWriteRead.lastDoc = tr.doc;
+}
+
+/**
+ * Review fix 1: the insert and delete a whole-document re-tag queued must reach a report even when the outbox is holding (sync
+ * paused, a press latched) and a settle resets the maps before it posts. The re-tag names them here; `resetAndSnapshot` and
+ * `detectPausedEditsAndSnapshot` put back the ones still waiting in the maps after they clear them. Taken into a report (no longer in
+ * the maps), they leave the carry.
+ */
+let retagCarry: { tempIds: Set<string>; deletes: Set<string> } | null = null;
+
+/** Review fix 2: the temp ids whose insert has already been taken into a report and not yet acknowledged (in the baseline, no
+ * longer pending): the re-tag must not send them again. */
+export function reportedTempIds(): Set<string> {
+  const out = new Set<string>();
+  if (!currentState) return out;
+  // While a detection waits for its debounce, the baseline already holds the newest blocks; only those that were in the snapshot
+  // before the debounce began have been detected (and, not pending any more, reported).
+  const detected = pendingOldSnapshot ?? currentState.lastSnapshot;
+  for (const id of currentState.lastSnapshot.keys()) {
+    if (id.startsWith('temp-') && detected.has(id) && !currentState.pendingInserts.has(id)) out.add(id);
+  }
+  return out;
+}
+
+/**
+ * Round 4c (fix C; fb4b-verdict.md, second follow-up ruling): Swift refused a report whole for a stale write epoch (a whole-document
+ * write bumped the epoch between the report's writer turn and its apply) and its acknowledgement said so. The inserts that report
+ * carried were never written, and the page still counts them reported (`reportedTempIds`), so neither the re-tag nor a later
+ * detection would send them again. Each one whose block still carries that temp id on the page goes back in the maps as an insert
+ * built from the block as it is now (so it holds every later edit), and the next settle reports it under the current epoch. A block
+ * gone from the page, or re-tagged with a row's id (it was in the write's read), or already pending, needs nothing. Returns how many
+ * were put back.
+ */
+export function requeueRefusedInserts(tempIds: readonly string[]): number {
+  if (!currentState || tempIds.length === 0) return 0;
+  const state = currentState;
+  const wanted = tempIds.filter(
+    (id) => id.startsWith('temp-') && state.lastSnapshot.has(id) && !state.pendingInserts.has(id)
+  );
+  if (wanted.length === 0) return 0;
+  const withoutThem = new Map(state.lastSnapshot);
+  for (const id of wanted) withoutThem.delete(id);
+  const inserts = computeChangeOps(withoutThem, state.lastSnapshot).filter(
+    (op) => op.kind === 'insert' && wanted.includes(op.insert.tempId)
+  );
+  for (const op of inserts) {
+    if (op.kind !== 'insert') continue;
+    // The insert carries the block's current text: an update of it still waiting is folded in.
+    state.pendingUpdates.delete(op.insert.tempId);
+    state.pendingInserts.set(op.insert.tempId, op.insert);
+  }
+  if (inserts.length > 0) {
+    noteReportDetected();
+    noteReportSettled();
+  }
+  return inserts.length;
+}
+
+export function noteRetagCarry(tempIds: Iterable<string>, deletes: Iterable<string>): void {
+  retagCarry = { tempIds: new Set(tempIds), deletes: new Set(deletes) };
+  if (retagCarry.tempIds.size === 0 && retagCarry.deletes.size === 0) retagCarry = null;
+}
+
+function retagCarryStillPending(state: BlockSyncPluginState): { inserts: BlockInsert[]; deletes: string[] } | null {
+  if (!retagCarry) return null;
+  const inserts = [...retagCarry.tempIds].flatMap((id) => {
+    const insert = state.pendingInserts.get(id);
+    return insert ? [insert] : [];
+  });
+  const deletes = [...retagCarry.deletes].filter((id) => state.pendingDeletes.has(id));
+  retagCarry =
+    inserts.length + deletes.length > 0
+      ? { tempIds: new Set(inserts.map((i) => i.tempId)), deletes: new Set(deletes) }
+      : null;
+  return retagCarry ? { inserts, deletes } : null;
+}
+
+function restoreRetagCarry(
+  state: BlockSyncPluginState,
+  carried: { inserts: BlockInsert[]; deletes: string[] } | null
+): void {
+  if (!carried) return;
+  for (const insert of carried.inserts) {
+    if (state.lastSnapshot.has(insert.tempId) && !state.pendingInserts.has(insert.tempId)) {
+      // The block stays in the baseline: a later edit of it is detected as an update, which the maps merge into this insert.
+      state.pendingInserts.set(insert.tempId, insert);
+    }
+  }
+  for (const id of carried.deletes) {
+    if (!state.lastSnapshot.has(id)) state.pendingDeletes.add(id);
+  }
+  syncLog(
+    'BlockSync:retag',
+    `carried ${carried.inserts.length} insert(s) and ${carried.deletes.length} delete(s) across a reset`
+  );
+}
+
 export function resetAndSnapshot(doc: Node): void {
   if (!currentState) return;
+  const carried = retagCarryStillPending(currentState);
   // Cancel any pending detect timer — its captured snapshots are stale
   if (detectTimer) {
     clearTimeout(detectTimer);
@@ -1351,6 +1565,7 @@ export function resetAndSnapshot(doc: Node): void {
   currentState.pendingInserts.clear();
   currentState.pendingDeletes.clear();
   currentState.lastSnapshot = snapshotBlocks(doc);
+  restoreRetagCarry(currentState, carried);
 }
 
 /**
@@ -1379,6 +1594,7 @@ export function resetAndSnapshot(doc: Node): void {
  */
 export function detectPausedEditsAndSnapshot(doc: Node, baseline: Map<string, BlockSnapshot>): void {
   if (!currentState) return;
+  const carried = retagCarryStillPending(currentState);
   if (detectTimer) {
     clearTimeout(detectTimer);
     detectTimer = null;
@@ -1393,6 +1609,7 @@ export function detectPausedEditsAndSnapshot(doc: Node, baseline: Map<string, Bl
   const newSnapshot = snapshotBlocks(doc);
   detectChanges(baseline, newSnapshot, currentState);
   currentState.lastSnapshot = newSnapshot;
+  restoreRetagCarry(currentState, carried);
   noteReportSettled();
 }
 
@@ -1502,6 +1719,21 @@ export function reconcilePendingQueueAfterManagedRebuild(
 function repointPendingInsertsAfterManagedRebuild(mergedIds: readonly string[]): void {
   if (!currentState || currentState.pendingInserts.size === 0) return;
   const survivingSet = new Set(mergedIds);
+  // Plan v2 F1: a `beforeBlockId` the rebuild took away is re-pointed to the next surviving id after the insert's own position
+  // that is real and not managed (the rule computeChangeOps uses), or cleared when there is none.
+  const managed = getManagedBlockIds();
+  for (const [tempId, insert] of currentState.pendingInserts) {
+    if (insert.beforeBlockId === undefined || survivingSet.has(insert.beforeBlockId)) continue;
+    const idx = mergedIds.indexOf(tempId);
+    const follower =
+      idx < 0 ? undefined : mergedIds.slice(idx + 1).find((id) => !id.startsWith('temp-') && !managed.has(id));
+    currentState.pendingInserts.set(tempId, { ...insert, beforeBlockId: follower });
+    syncLog(
+      'BlockSync:reconcile',
+      `re-pointed pending insert tempId=${tempId.slice(0, 13)} beforeBlockId ` +
+        `${insert.beforeBlockId.slice(0, 8)}→${follower?.slice(0, 8) ?? 'none'}`
+    );
+  }
   for (const [tempId, insert] of currentState.pendingInserts) {
     if (insert.afterBlockId === undefined || survivingSet.has(insert.afterBlockId)) continue;
     const idx = mergedIds.indexOf(tempId);
@@ -1549,6 +1781,7 @@ export function destroyBlockSyncState(): void {
     pendingNewSnapshot = null;
   }
   pendingIdRemap.clear();
+  heldBaselines.clear();
   if (currentState) {
     currentState.pendingUpdates.clear();
     currentState.pendingInserts.clear();

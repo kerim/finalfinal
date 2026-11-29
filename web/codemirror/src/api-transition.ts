@@ -29,6 +29,7 @@ import { ChangeSet, EditorSelection, Text, type Transaction } from '@codemirror/
 import { describeError } from '../../shared/log-safe';
 import { setContent } from './api';
 import { getEditorView } from './editor-state';
+import { computeMinimalChanges, type TextChange } from './text-diff';
 import { holdTypingPushes, releaseTypingPushes } from './typing-push-hold';
 import { dispatchAsTyping, isTypingTransaction, typingReplay } from './typing-rebase';
 import { getRegistry, isLatched, matchUndoCarry, reanchorUndoCarry, type UndoCarryIds } from './undo-coordinator';
@@ -173,8 +174,66 @@ export type CarryPlan =
       outside: string | null;
       /** The caret on the target, when it was inside the zoomed chapter. */
       selection: EditorSelection | null;
+      /** Where the chapter both sides share sits in the live text and in the target (null: not found exactly once). */
+      kept: KeptChapter | null;
     }
   | { ok: false; reason: string };
+
+/**
+ * t-1a8f1b2b (coder-undo): the zoomed chapter's place on both sides of the swap: `[liveFrom, liveTo)` in the page's live text and
+ * `[targetFrom, targetTo)` in the target. The two hold the same chapter (with the typing recorded since the begin on the live side).
+ */
+export interface KeptChapter {
+  liveFrom: number;
+  liveTo: number;
+  targetFrom: number;
+  targetTo: number;
+}
+
+/** The chapter's place when nothing was typed since the begin: the live text is the step-1 text, so the body is found as it is. */
+function locateKeptChapter(live: string, target: string, kind: 'in' | 'out'): KeptChapter | null {
+  if (kind === 'in') {
+    const body = bodyOf(target);
+    const at = body.length > 0 ? unique(live, body) : -1;
+    return at < 0 ? null : { liveFrom: at, liveTo: at + body.length, targetFrom: 0, targetTo: body.length };
+  }
+  const body = bodyOf(live);
+  const at = body.length > 0 ? unique(target, body) : -1;
+  return at < 0 ? null : { liveFrom: 0, liveTo: body.length, targetFrom: at, targetTo: at + body.length };
+}
+
+/**
+ * t-1a8f1b2b (coder-undo; VM run-1795751163-63039, V6md): the swap's change as the text AROUND the chapter both sides share, so nothing
+ * inside the chapter is replaced and CodeMirror keeps the undo step of everything typed in it. Zoom in: the rest of the book is deleted
+ * and the mini-Notes appended; zoom out: the book before the chapter is inserted in front of it and the mini-Notes replaced by the rest of
+ * the book. Inside the chapter only the typing recorded since the begin differs (it is taken out here and replayed on top), and only that
+ * is changed (`computeMinimalChanges` of the two chapter texts). `setContent`'s own line diff could not be used for this: it compares lines
+ * with their newline, the zoomed text's last line has none (it ends the document) while the same line in the book does, so it replaced
+ * that unchanged line (and on a book past 500 lines, the whole chapter) and every undo step typed on it was lost. Adjacent changes are
+ * joined, so no two of them touch.
+ */
+export function keptChapterChanges(live: string, target: string, kept: KeptChapter): TextChange[] {
+  const inner = computeMinimalChanges(
+    live.slice(kept.liveFrom, kept.liveTo),
+    target.slice(kept.targetFrom, kept.targetTo)
+  ).map((change) => ({ from: change.from + kept.liveFrom, to: change.to + kept.liveFrom, insert: change.insert }));
+  const all: TextChange[] = [
+    { from: 0, to: kept.liveFrom, insert: target.slice(0, kept.targetFrom) },
+    ...inner,
+    { from: kept.liveTo, to: live.length, insert: target.slice(kept.targetTo) },
+  ].filter((change) => change.from !== change.to || change.insert !== '');
+  const joined: TextChange[] = [];
+  for (const change of all) {
+    const last = joined[joined.length - 1];
+    if (last !== undefined && last.to === change.from) {
+      last.to = change.to;
+      last.insert += change.insert;
+    } else {
+      joined.push({ ...change });
+    }
+  }
+  return joined;
+}
 
 const unique = (haystack: string, needle: string): number => {
   const at = haystack.indexOf(needle);
@@ -201,7 +260,15 @@ export function planCarry(
 ): CarryPlan {
   try {
     if (changes.length === 0)
-      return { ok: true, changes: null, replayed: 0, expected: target, outside: null, selection: null };
+      return {
+        ok: true,
+        changes: null,
+        replayed: 0,
+        expected: target,
+        outside: null,
+        selection: null,
+        kept: locateKeptChapter(live.toString(), target, kind),
+      };
     if (changes.some((change) => !change.carriable)) return { ok: false, reason: 'changed' };
     let check = Text.of(base.split('\n'));
     for (const change of changes) check = change.changes.apply(check);
@@ -267,7 +334,8 @@ export function planCarry(
         selection = EditorSelection.single(main.anchor - from + tFrom, main.head - from + tFrom);
       }
     }
-    return { ok: true, changes: composed, replayed, expected, outside, selection };
+    const kept: KeptChapter = { liveFrom: from, liveTo: to, targetFrom: tFrom, targetTo: tFrom + bodyLength };
+    return { ok: true, changes: composed, replayed, expected, outside, selection, kept };
   } catch (error) {
     return { ok: false, reason: describeError(error) };
   }
@@ -316,7 +384,14 @@ export function swapTransition(which: number, options: MarkdownSwapOptions): Mar
   recorded = [];
   baseText = '';
   try {
-    setContent(options.text, { scrollToStart: options.scrollToStart === true, origin: 'intentional' });
+    // t-1a8f1b2b (coder-undo): only the text around the chapter is replaced, so the undo steps typed in it survive (`keptChapterChanges`);
+    // when the chapter was not found exactly once, `setContent` works the change out itself, as before.
+    const edges = plan.kept === null ? null : keptChapterChanges(live.toString(), options.text, plan.kept);
+    setContent(options.text, {
+      scrollToStart: options.scrollToStart === true,
+      origin: 'intentional',
+      ...(edges !== null ? { changes: edges } : {}),
+    });
     // Re-anchored to the incoming text BEFORE the replay, so the replayed typing sits above the anchor and is never baked into it.
     const carried: UndoCarryIds = asksCarry ? reanchorUndoCarry(carryMatched, view.state.doc) : {};
     if (replaySpec) dispatchAsTyping(view, replaySpec);

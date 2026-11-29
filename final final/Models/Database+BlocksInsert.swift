@@ -23,17 +23,36 @@ extension ProjectDatabase {
         let tombstones: [String: DeletedAnchor]
         /// The section metadata of the heading rows THIS batch deletes, by row id (t-b097670d); see `processEditorInserts`.
         let carrySources: [String: SectionMetadataCarry]
+        /// Plan v2 F1 (t-e983bc1f / t-c51215b8), Rich Text only (set by the Rich Text apply, nil for Markdown and every other caller):
+        /// an insert whose anchor has no row (an unresolved temp id, a real id deleted with no tombstone, or no anchor at all) is
+        /// placed by its `beforeBlockId` neighbour, else before the Notes/Bibliography heading (inside the zoomed range when zoomed),
+        /// never after Notes at the end of the book and never rejected. See `unanchoredReplacement`.
+        let unanchoredPlacement: UnanchoredInsertPlacement?
 
         init(
             inserts: [BlockInsert],
             projectId: String,
             tombstones: [String: DeletedAnchor] = [:],
-            carrySources: [String: SectionMetadataCarry] = [:]
+            carrySources: [String: SectionMetadataCarry] = [:],
+            unanchoredPlacement: UnanchoredInsertPlacement? = nil
         ) {
             self.inserts = inserts
             self.projectId = projectId
             self.tombstones = tombstones
             self.carrySources = carrySources
+            self.unanchoredPlacement = unanchoredPlacement
+        }
+    }
+
+    /// Plan v2 F1: how the Rich Text apply wants an insert with no anchor row placed: the zoomed range the batch was taken in
+    /// (`EditorViewState.zoomedBlockRange`), or none.
+    struct UnanchoredInsertPlacement: Sendable, Equatable {
+        var zoomStart: Double?
+        var zoomEnd: Double?
+
+        init(zoomRange: (start: Double, end: Double?)? = nil) {
+            zoomStart = zoomRange?.start
+            zoomEnd = zoomRange?.end
         }
     }
 
@@ -73,58 +92,13 @@ extension ProjectDatabase {
         result: inout EditorApplyResult
     ) throws {
         let projectId = request.projectId
-        let tombstones = request.tombstones
         let carrySources = request.carrySources
         for insert in request.inserts {
-            var effectiveInsert = insert
-            var forceUnmanaged = false
-            var wasReanchored = false
-            // The anchor row the insert names: `afterBlockId` or, only when the insert has neither that nor `atDocumentStart`, the
-            // `beforeBlockId` of a zoomed front insert (t-ef12ff75). A missing one goes through the tombstones first. A before-anchor
-            // that a newer batch deleted re-anchors AFTER the deleted row's own predecessor, which is where the new block (just before
-            // the deleted row) belongs. With no tombstone an `afterBlockId` insert is rejected as stale, but a front insert is kept at
-            // the end of the book (the placement it had before it named a before-anchor), so its text is not lost.
-            let namedAnchorId = insert.afterBlockId ?? (insert.atDocumentStart == true ? nil : insert.beforeBlockId)
-            if let rawAfterId = namedAnchorId {
-                let anchorId = result.idMapping[rawAfterId] ?? rawAfterId
-                if !anchorId.hasPrefix("temp-"), try Block.fetchOne(db, key: anchorId) == nil {
-                    if let substitute = try resolveTombstoneChain(anchorId: anchorId, tombstones: tombstones, db: db) {
-                        switch substitute {
-                        case .after(let liveId):
-                            effectiveInsert = insert.reanchored(afterBlockId: liveId, atDocumentStart: nil, beforeBlockId: nil)
-                        case .documentStart:
-                            effectiveInsert = insert.reanchored(afterBlockId: nil, atDocumentStart: true, beforeBlockId: nil)
-                        }
-                        forceUnmanaged = true
-                        // Bug fix (t-94369a83 addendum A2 v2 judge round): counting
-                        // this as reanchored HERE, before the within-batch image-dedup
-                        // check below, wrongly counted a deduplicated insert too --
-                        // one that never actually creates a new row (it just maps onto
-                        // an already-inserted image's id). `wasReanchored` defers the
-                        // actual `result.reanchoredInserts.append` until after that dedup check has
-                        // had its chance to `continue` past this insert entirely.
-                        wasReanchored = true
-                        DebugLog.log(.data, "[Blocks] Re-anchored insert \(insert.tempId.prefix(13)): original anchor "
-                            + "\(anchorId.prefix(8)) was deleted by a newer batch, substituted via tombstone chain")
-                    } else if insert.afterBlockId == nil {
-                        // t-ef12ff75: a zoomed front insert whose before-anchor is gone and was never tombstoned. Its text is real, typed
-                        // user text, and nothing says where it belongs any more, so it takes the placement an insert with no anchor
-                        // always had: the end of the book. Rejecting it as stale (the rule for an `afterBlockId`) would drop the text.
-                        effectiveInsert = insert.reanchored(afterBlockId: nil, atDocumentStart: nil, beforeBlockId: nil)
-                        DebugLog.log(.data, "[Blocks] Zoomed front insert \(insert.tempId.prefix(13)): before-anchor "
-                            + "\(anchorId.prefix(8)) no longer exists and has no tombstone, kept at the end of the book")
-                    } else {
-                        result.rejectedStaleAnchorInserts.append(insert.tempId)
-                        DebugLog.log(.data, "[Blocks] Rejecting stale insert \(insert.tempId.prefix(13)): anchor "
-                            + "\(anchorId.prefix(8)) no longer exists (snapshot predates a structural rewrite, or "
-                            + "the tombstone chain could not resolve it to a live row)")
-                        continue
-                    }
-                }
-            }
+            guard let anchored = try anchorEditorInsert(insert, db: db, request: request, result: &result) else { continue }
+            let effectiveInsert = anchored.insert
             let placement = try resolveInsertPlacement(
                 db: db, insert: effectiveInsert, projectId: projectId, idMapping: result.idMapping,
-                nextSortOrder: &nextSortOrder, forceUnmanaged: forceUnmanaged
+                nextSortOrder: &nextSortOrder, forceUnmanaged: anchored.forceUnmanaged
             )
             var block = buildInsertedBlock(
                 insert: effectiveInsert, projectId: projectId, sortOrder: placement.sortOrder,
@@ -141,7 +115,7 @@ extension ProjectDatabase {
                 continue
             }
 
-            if wasReanchored { result.reanchoredInserts.append(insert.tempId) }
+            if anchored.wasReanchored { result.reanchoredInserts.append(insert.tempId) }
 
             try block.insert(db)
 
@@ -153,6 +127,94 @@ extension ProjectDatabase {
             // Record the mapping from temp ID to permanent ID
             result.idMapping[insert.tempId] = permanentId
         }
+    }
+
+    /// One insert of `processEditorInserts` once its anchor step has run: the insert as it will be placed (re-anchored when the anchor it
+    /// named has no row), whether its containment is forced off (`forceUnmanaged`, a tombstone re-anchor), and whether it counts as
+    /// re-anchored once it really makes a row.
+    private struct AnchoredEditorInsert {
+        var insert: BlockInsert
+        var forceUnmanaged = false
+        var wasReanchored = false
+    }
+
+    /// The anchor step of `processEditorInserts` for one insert (see its doc comment). Nil when the insert is rejected as stale
+    /// (recorded in `result.rejectedStaleAnchorInserts`); a placement that lands before the zoomed heading is recorded in
+    /// `result.zoomOpenerInsertIds`. Reads `result.idMapping`; changes no other field of `result`.
+    private func anchorEditorInsert(
+        _ insert: BlockInsert, db: Database, request: EditorInsertRequest, result: inout EditorApplyResult
+    ) throws -> AnchoredEditorInsert? {
+        let projectId = request.projectId
+        let tombstones = request.tombstones
+        var anchored = AnchoredEditorInsert(insert: insert)
+        // The anchor row the insert names: `afterBlockId` or, only when the insert has neither that nor `atDocumentStart`, the
+        // `beforeBlockId` of a zoomed front insert (t-ef12ff75). A missing one goes through the tombstones first. A before-anchor
+        // that a newer batch deleted re-anchors AFTER the deleted row's own predecessor, which is where the new block (just before
+        // the deleted row) belongs. With no tombstone an `afterBlockId` insert is rejected as stale, but a front insert is kept at
+        // the end of the book (the placement it had before it named a before-anchor), so its text is not lost.
+        let namedAnchorId = insert.afterBlockId ?? (insert.atDocumentStart == true ? nil : insert.beforeBlockId)
+        // Plan v2 F1 (Rich Text only): an anchor that is still a temp id here (released unresolved), or no anchor at all (a zoomed
+        // view's first block with nothing after it), used to land after the last row of the book, i.e. after Notes.
+        let mappedNamedAnchor = namedAnchorId.map { result.idMapping[$0] ?? $0 }
+        if let placement = request.unanchoredPlacement,
+           mappedNamedAnchor?.hasPrefix("temp-") == true || (namedAnchorId == nil && insert.atDocumentStart != true),
+           let replacement = try unanchoredReplacement(
+               db: db, insert: insert, projectId: projectId, idMapping: result.idMapping, tombstones: tombstones,
+               placement: placement) {
+            anchored.insert = replacement.insert
+            anchored.wasReanchored = true
+            DebugLog.alwaysPersisted("[Blocks] insert anchor had no row, placed by \(replacement.how): "
+                + "\(insert.tempId.prefix(13)) anchor=\(mappedNamedAnchor?.prefix(13) ?? "none")")
+            if replacement.how == Self.zoomOpenerPlacement { result.zoomOpenerInsertIds.append(insert.tempId) }
+        } else if let rawAfterId = namedAnchorId {
+            let anchorId = result.idMapping[rawAfterId] ?? rawAfterId
+            if !anchorId.hasPrefix("temp-"), try Block.fetchOne(db, key: anchorId) == nil {
+                if let substitute = try resolveTombstoneChain(anchorId: anchorId, tombstones: tombstones, db: db) {
+                    switch substitute {
+                    case .after(let liveId):
+                        anchored.insert = insert.reanchored(afterBlockId: liveId, atDocumentStart: nil, beforeBlockId: nil)
+                    case .documentStart:
+                        anchored.insert = insert.reanchored(afterBlockId: nil, atDocumentStart: true, beforeBlockId: nil)
+                    }
+                    anchored.forceUnmanaged = true
+                    // Bug fix (t-94369a83 addendum A2 v2 judge round): counting
+                    // this as reanchored HERE, before the within-batch image-dedup
+                    // check in the caller, wrongly counted a deduplicated insert too --
+                    // one that never actually creates a new row (it just maps onto
+                    // an already-inserted image's id). `wasReanchored` defers the
+                    // actual `result.reanchoredInserts.append` until after that dedup check has
+                    // had its chance to `continue` past this insert entirely.
+                    anchored.wasReanchored = true
+                    DebugLog.log(.data, "[Blocks] Re-anchored insert \(insert.tempId.prefix(13)): original anchor "
+                        + "\(anchorId.prefix(8)) was deleted by a newer batch, substituted via tombstone chain")
+                } else if let placement = request.unanchoredPlacement,
+                          let replacement = try unanchoredReplacement(
+                              db: db, insert: insert, projectId: projectId, idMapping: result.idMapping,
+                              tombstones: tombstones, placement: placement) {
+                    // Plan v2 F1 (Rich Text): the anchor row is gone with no tombstone. The text is real typed text: place it by
+                    // its following neighbour, or the Notes-safe fallback, instead of rejecting it or putting it at the end.
+                    anchored.insert = replacement.insert
+                    anchored.wasReanchored = true
+                    DebugLog.alwaysPersisted("[Blocks] insert anchor had no row, placed by \(replacement.how): "
+                        + "\(insert.tempId.prefix(13)) anchor=\(anchorId.prefix(13))")
+                    if replacement.how == Self.zoomOpenerPlacement { result.zoomOpenerInsertIds.append(insert.tempId) }
+                } else if insert.afterBlockId == nil {
+                    // t-ef12ff75: a zoomed front insert whose before-anchor is gone and was never tombstoned. Its text is real, typed
+                    // user text, and nothing says where it belongs any more, so it takes the placement an insert with no anchor
+                    // always had: the end of the book. Rejecting it as stale (the rule for an `afterBlockId`) would drop the text.
+                    anchored.insert = insert.reanchored(afterBlockId: nil, atDocumentStart: nil, beforeBlockId: nil)
+                    DebugLog.log(.data, "[Blocks] Zoomed front insert \(insert.tempId.prefix(13)): before-anchor "
+                        + "\(anchorId.prefix(8)) no longer exists and has no tombstone, kept at the end of the book")
+                } else {
+                    result.rejectedStaleAnchorInserts.append(insert.tempId)
+                    DebugLog.log(.data, "[Blocks] Rejecting stale insert \(insert.tempId.prefix(13)): anchor "
+                        + "\(anchorId.prefix(8)) no longer exists (snapshot predates a structural rewrite, or "
+                        + "the tombstone chain could not resolve it to a live row)")
+                    return nil
+                }
+            }
+        }
+        return anchored
     }
 
     /// t-b097670d: a heading insert that names a heading row this batch deletes (`carryMetadataFromId`, found in `carrySources`) takes that row's
@@ -194,6 +256,138 @@ extension ProjectDatabase {
             }
         }
         return nil
+    }
+
+    /// Plan v2 F1 (t-e983bc1f / t-c51215b8; coder notes 3 and 4): where a Rich Text insert whose anchor has no row goes, as an
+    /// insert the existing placement understands. Nil when the insert's anchor does have a row (nothing to change).
+    ///
+    /// 1. By its neighbour: an insert that named an `afterBlockId` and carries a `beforeBlockId` (the next real, non-managed block on
+    ///    the page) goes directly before that block. A `beforeBlockId` that names a deleted row goes through the tombstone lookup
+    ///    (note 3): the new block goes after the deleted row's live predecessor, where it was.
+    /// 2. Otherwise the fallback. Not zoomed: directly before the first Notes or Bibliography heading that sorts after the last body
+    ///    heading (body headings exclude section breaks and Notes/Bibliography rows); none: the end of the book. Zoomed (note 4):
+    ///    directly after the last row in the zoomed range that is not Notes/Bibliography, so below the range's end; an open-ended
+    ///    range (the last chapter) takes the unzoomed rule when that spot is inside the range; with no such row, directly before the
+    ///    zoomed heading.
+    /// Every placement is returned as "after the row directly before the new position" (or `atDocumentStart`), so the existing
+    /// after-anchor rule gives the Notes and Bibliography flags from the row before the new position, never from the block after
+    /// (finding 9).
+    func unanchoredReplacement(
+        db: Database, insert: BlockInsert, projectId: String, idMapping: [String: String],
+        tombstones: [String: DeletedAnchor], placement: UnanchoredInsertPlacement
+    ) throws -> (insert: BlockInsert, how: String)? {
+        func rowExists(_ rawId: String?) throws -> Block? {
+            guard let rawId else { return nil }
+            let id = idMapping[rawId] ?? rawId
+            if id.hasPrefix("temp-") { return nil }
+            return try Block.fetchOne(db, key: id)
+        }
+        // Nothing to do when the anchor the insert names resolves.
+        if insert.afterBlockId != nil {
+            if try rowExists(insert.afterBlockId) != nil { return nil }
+        } else if insert.atDocumentStart == true {
+            return nil
+        } else if insert.beforeBlockId != nil, try rowExists(insert.beforeBlockId) != nil {
+            return nil
+        }
+        /// The insert placed directly before `row`: after the row that sorts just before it, or at the document start.
+        func directlyBefore(_ row: Block) throws -> BlockInsert {
+            let previous = try Block
+                .filter(Block.Columns.projectId == projectId)
+                .filter(Block.Columns.sortOrder < row.sortOrder)
+                .order(Block.Columns.sortOrder.desc)
+                .fetchOne(db)
+            if let previous {
+                return insert.reanchored(afterBlockId: previous.id, atDocumentStart: nil, beforeBlockId: nil)
+            }
+            return insert.reanchored(afterBlockId: nil, atDocumentStart: true, beforeBlockId: nil)
+        }
+
+        let notesSafeTarget = try firstManagedHeadingAfterLastBodyHeading(db: db, projectId: projectId)
+        /// Review fix 3: a neighbour is used only when it is a body row: not Notes or Bibliography, and before the first
+        /// Notes/Bibliography heading at the end of the book. A page whose managed set is stale can name a Notes definition; placing
+        /// the block before it would put body text inside the Notes (bug A's shape).
+        func isBodyRow(_ row: Block) -> Bool {
+            guard !row.isNotes, !row.isBibliography, row.blockType != .bibliography else { return false }
+            if let notesSafeTarget, row.sortOrder >= notesSafeTarget.sortOrder { return false }
+            return true
+        }
+
+        // 1. The neighbour (only for an insert that named a block before it; a zoomed front insert's `beforeBlockId` IS its anchor).
+        /// Nil when there is no neighbour to place by (or it is not a body row): the fallback below applies.
+        func byNeighbour() throws -> (insert: BlockInsert, how: String)? {
+            if insert.afterBlockId != nil, let rawBefore = insert.beforeBlockId {
+                if let before = try rowExists(rawBefore) {
+                    if isBodyRow(before) { return (try directlyBefore(before), "neighbour") }
+                    // Not a body row: the Notes-safe fallback below.
+                } else {
+                    let beforeId = idMapping[rawBefore] ?? rawBefore
+                    if !beforeId.hasPrefix("temp-"),
+                       let substitute = try resolveTombstoneChain(anchorId: beforeId, tombstones: tombstones, db: db) {
+                        switch substitute {
+                        case .after(let liveId):
+                            return (insert.reanchored(afterBlockId: liveId, atDocumentStart: nil, beforeBlockId: nil), "neighbour (tombstone)")
+                        case .documentStart:
+                            return (insert.reanchored(afterBlockId: nil, atDocumentStart: true, beforeBlockId: nil), "neighbour (tombstone)")
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+        if let neighbour = try byNeighbour() { return neighbour }
+
+        // 2. The fallback.
+        /// Zoomed, the range starting at `start`. Nil when the range holds no row at all: the unzoomed rule below applies.
+        func zoomedFallback(from start: Double) throws -> (insert: BlockInsert, how: String)? {
+            if placement.zoomEnd == nil, let target = notesSafeTarget, target.sortOrder > start {
+                return (try directlyBefore(target), "fallback (zoomed, last chapter)")
+            }
+            var request = Block
+                .filter(Block.Columns.projectId == projectId)
+                .filter(Block.Columns.sortOrder >= start)
+                .filter(Block.Columns.isNotes == false && Block.Columns.isBibliography == false)
+                .filter(Block.Columns.blockType != BlockType.bibliography.rawValue)
+            if let end = placement.zoomEnd { request = request.filter(Block.Columns.sortOrder < end) }
+            if let last = try request.order(Block.Columns.sortOrder.desc).fetchOne(db) {
+                return (insert.reanchored(afterBlockId: last.id, atDocumentStart: nil, beforeBlockId: nil), "fallback (zoomed)")
+            }
+            if let heading = try Block
+                .filter(Block.Columns.projectId == projectId)
+                .filter(Block.Columns.sortOrder >= start)
+                .order(Block.Columns.sortOrder)
+                .fetchOne(db) {
+                return (try directlyBefore(heading), Self.zoomOpenerPlacement)
+            }
+            return nil
+        }
+        if let start = placement.zoomStart, let zoomed = try zoomedFallback(from: start) { return zoomed }
+        if let target = notesSafeTarget {
+            return (try directlyBefore(target), "fallback (before Notes/Bibliography)")
+        }
+        return (insert.reanchored(afterBlockId: nil, atDocumentStart: nil, beforeBlockId: nil), "fallback (end of book)")
+    }
+
+    /// Review fix 4: the `how` of the zoomed fallback that lands directly before the zoomed heading, below the range's start;
+    /// `processEditorInserts` reports such an insert as a zoom opener (`EditorApplyResult.zoomOpenerInsertIds`).
+    static let zoomOpenerPlacement = "fallback (zoomed, before the heading)"
+
+    /// Plan v2 F1: the first Notes or Bibliography heading that sorts after the last body heading (a heading that is not a section
+    /// break, not a pseudo-section, not Notes, not Bibliography). A damaged book with a Bibliography heading in the middle, or a
+    /// section-break row after Notes, still finds the Notes/Bibliography heading at the end. Nil when there is none.
+    private func firstManagedHeadingAfterLastBodyHeading(db: Database, projectId: String) throws -> Block? {
+        let lastBody = try Double.fetchOne(
+            db, sql: """
+                SELECT MAX(sortOrder) FROM block WHERE projectId = ? AND blockType = ? AND isNotes = 0 AND isBibliography = 0
+                AND isPseudoSection = 0
+                """, arguments: [projectId, BlockType.heading.rawValue]) ?? -Double.greatestFiniteMagnitude
+        return try Block
+            .filter(Block.Columns.projectId == projectId)
+            .filter(Block.Columns.blockType == BlockType.heading.rawValue)
+            .filter(Block.Columns.isNotes == true || Block.Columns.isBibliography == true)
+            .filter(Block.Columns.sortOrder > lastBody)
+            .order(Block.Columns.sortOrder)
+            .fetchOne(db)
     }
 
     /// Sort order plus bibliography- and Notes-containment for a resolved insert placement —

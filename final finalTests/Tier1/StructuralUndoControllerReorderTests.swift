@@ -325,4 +325,69 @@ extension StructuralUndoControllerTests {
         #expect(heldDuringPress == false, "only a zoomed press holds the zoom state still")
     }
 
+    // MARK: - Hold-zoom verdict (t-1a8f1b2b): a zoom pressed while a Cmd-Z is pending is held and runs once after it
+
+    // A zoom pressed (an Outline double-click, a heading ⌘-click, Exit Zoom) while ANY Cmd-Z is pending, here an unzoomed one on the
+    // slow route (a drag's undo), is held, not dropped, and runs exactly once after the press has answered; the press itself does not
+    // wait on the held zoom (no cycle). Before the verdict only a ZOOMED press held a zoom: a zoom pressed straight after an unzoomed
+    // Cmd-Z found the page latched and took the fallback zoom beside the press.
+    @Test("hold-zoom: a zoom pressed during a pending structural undo is held and runs once after it (Rich Text)")
+    func zoomPressedDuringAPendingUndoIsHeldRichText() async throws {
+        try await expectZoomHeldDuringAPendingUndo(markdown: false)
+    }
+
+    @Test("hold-zoom: a zoom pressed during a pending structural undo is held and runs once after it (Markdown)")
+    func zoomPressedDuringAPendingUndoIsHeldMarkdown() async throws {
+        try await expectZoomHeldDuringAPendingUndo(markdown: true)
+    }
+
+    private func expectZoomHeldDuringAPendingUndo(markdown: Bool) async throws {
+        let fixture = try makeReorderFixture()
+        if markdown { fixture.editorState.editorMode = .source }
+        let swapped = try swapSections(fixture.editorState.sections, "Methodology", "Results and Discussion")
+        #expect(await fixture.controller.performSectionReorder(sections: swapped) == .performed)
+        let entry = try #require(fixture.unifiedUndoService.undoStack.last)
+        let editorState = fixture.editorState
+        try #require(!editorState.zoomMustWaitForTransition, "set-up: no zoom is held before the press")
+        var heldWhilePending: Bool?
+        var runs = 0
+        // While the press is pending (its snapshot resolved, `contentState` still `.idle`): a zoom is pressed. The Outline's double-click
+        // asks `zoomMustWaitForTransition` and, when it holds, hands the zoom to `holdZoomUntilTransitionEnds` (`performUserZoomIn`).
+        fixture.controller.testAfterUndoSnapshotResolved = {
+            heldWhilePending = editorState.zoomMustWaitForTransition
+            if editorState.zoomMustWaitForTransition { editorState.holdZoomUntilTransitionEnds { runs += 1 } }
+        }
+
+        let started = ContinuousClock.now
+        await fixture.controller.handleStructuralRequest(opId: entry.id.uuidString, direction: .undo)
+        let pressTook = ContinuousClock.now - started
+
+        #expect(heldWhilePending == true, "zoom pressed during a pending structural undo was not held")
+        #expect(runs == 0, "the held zoom ran beside the press")
+        #expect(fixture.unifiedUndoService.redoStack.last?.id == entry.id, "the press did not finish")
+        #expect(pressTook < .seconds(10), "the press waited on the held zoom (it took \(pressTook))")
+        let deadline = ContinuousClock.now + .seconds(3)
+        while runs == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(runs == 1, "the held zoom did not run after the press answered")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runs == 1, "the held zoom ran more than once")
+        #expect(!editorState.zoomMustWaitForTransition, "a zoom is still held after the press answered")
+    }
+
+    // The page's own report, before the press's request has reached Swift: a zoom's begin refused with "pressLatched" (Rich Text) or
+    // "latched" (Markdown) counts as a pending press for a short grace, so the zoom is held, not taken down the fallback.
+    @Test("hold-zoom: the page's latched-press refusal counts as a pending press, briefly")
+    func pageLatchedRefusalCountsAsPending() async throws {
+        let editorState = EditorViewState()
+        #expect(!editorState.structuralPressPending)
+        #expect(!editorState.notePageLatchedPress(reason: "noEditor"), "another refusal is not a latched press")
+        #expect(!editorState.structuralPressPending)
+        #expect(editorState.notePageLatchedPress(reason: "pressLatched"))
+        #expect(editorState.zoomMustWaitForTransition, "zoom pressed during a pending structural undo was not held")
+        try await Task.sleep(for: EditorViewState.pageLatchGrace + .milliseconds(100))
+        #expect(!editorState.structuralPressPending, "the report outlived its grace")
+        #expect(editorState.notePageLatchedPress(reason: "latched"), "Markdown's refusal reason")
+        #expect(editorState.structuralPressPending)
+    }
+
 }

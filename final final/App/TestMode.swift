@@ -547,9 +547,10 @@ enum TestMode {
     }
 
     /// `FF_UI_TESTING_AUTOBACKUP_IDLE_SECONDS=<n>`: ONE idle backup per launch fires after `n` seconds of idle instead of 60, and only
-    /// AFTER the first editor-first section delete of the launch: the seam stays dormant (every idle timer takes the real 60 s) until
-    /// `armAutoBackupIdleSeamAfterStructuralClick()` has run at that delete's click, so the document load cannot use the one firing up before the
-    /// delete. From then on the next idle timer that is armed (the delete's own content change arms one) uses `n`;
+    /// AFTER the first editor-first structural click of the launch, in either editor (Rich Text or Markdown): the seam stays dormant
+    /// (every idle timer takes the real 60 s) until `armAutoBackupIdleSeamAfterStructuralClick()` has run at that click, so the document
+    /// load cannot use the one firing up before it. From then on the next idle timer that is armed (the click's own content change arms
+    /// one) uses `n`;
     /// `consumeAutoBackupIdleSeam()` is called when it really fires and the seam is spent. The 5-minute minimum between backups is NOT
     /// changed, so later backups do not add flushes at random moments. `nil` means the real timing.
     static var uiTestingAutoBackupIdleSeconds: Double? {
@@ -562,9 +563,11 @@ enum TestMode {
     private static var autoBackupIdleSeamArmed = false
     private static var autoBackupIdleSeamFired = false
 
-    /// Called by `runEditorFirstStructuralClick` at the first editor-first structural click (a section delete or a duplicate): from
-    /// here on the idle seam may take effect. A no-op outside a UI test (the getter above checks `isUITesting` and the variable
-    /// again). (Named `...AfterDelete` until t-18b7fa48 round 1e-i, when a duplicate began to arm it too.)
+    /// Called at an editor-first structural click in both editors: by `runEditorFirstStructuralClick` in Rich Text (a section delete or a
+    /// duplicate), and, since round 4d (fb4d-diag-V9d.md), by the Markdown editor-first Delete, Duplicate, Reorder and Restore clicks
+    /// (never by their undo or redo, as in Rich Text). From here on the idle seam may take effect. A no-op outside a UI test (the getter
+    /// above checks `isUITesting` and the variable again). (Named `...AfterDelete` until t-18b7fa48 round 1e-i, when a duplicate began
+    /// to arm it too.)
     @MainActor
     static func armAutoBackupIdleSeamAfterStructuralClick() {
         guard isUITesting else { return }

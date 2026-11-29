@@ -269,7 +269,9 @@ describe('applyBreakCommand', () => {
     return 1 + markdown.indexOf(cmdLabel) + cmdLabel.length;
   }
 
-  it('content before only: "Some notes /break" -> paragraph "Some notes" then section break', async () => {
+  // t-c51215b8 (final acceptance, item 3) changed the end of this case on purpose: after the break there is now an empty paragraph
+  // holding the caret, so typing at once goes after the break (it used to stay at the end of "Some notes", before the break).
+  it('content before only: "Some notes /break" -> paragraph "Some notes", section break, the caret in an empty paragraph', async () => {
     const markdown = 'Some notes /break';
     const e = await makeEditor(markdown);
     const view = e.ctx.get(editorViewCtx);
@@ -284,10 +286,13 @@ describe('applyBreakCommand', () => {
     applyBreakCommand(view, e.ctx, cmdStart, from);
 
     const doc = view.state.doc;
-    expect(doc.childCount).toBe(2);
+    expect(doc.childCount).toBe(3);
     expect(doc.child(0).type.name).toBe('paragraph');
     expect(doc.child(0).textContent.trim()).toBe('Some notes');
     expect(doc.child(1).type.name).toBe('section_break');
+    expect(doc.child(2).type.name).toBe('paragraph');
+    expect(doc.child(2).content.size).toBe(0);
+    expect(view.state.selection.$from.parent).toBe(doc.child(2));
   });
 
   it('content after only: "/break more notes" -> section break then paragraph "more notes"', async () => {
@@ -332,7 +337,9 @@ describe('applyBreakCommand', () => {
     expect(doc.child(2).textContent.trim()).toBe('here');
   });
 
-  it('control: bare "/break" still replaces the whole paragraph with a single section break', async () => {
+  // t-c51215b8 (plan v2 F-B1) changed the end of this case on purpose: the break still takes the whole paragraph's place, and the
+  // caret now goes to an empty paragraph after it (before F-B1 the break was the only block, the caret left on it).
+  it('control: bare "/break" replaces the whole paragraph with a section break, the caret in an empty paragraph after it', async () => {
     const markdown = '/break';
     const e = await makeEditor(markdown);
     const view = e.ctx.get(editorViewCtx);
@@ -346,8 +353,11 @@ describe('applyBreakCommand', () => {
     applyBreakCommand(view, e.ctx, cmdStart, from);
 
     const doc = view.state.doc;
-    expect(doc.childCount).toBe(1);
+    expect(doc.childCount).toBe(2);
     expect(doc.child(0).type.name).toBe('section_break');
+    expect(doc.child(1).type.name).toBe('paragraph');
+    expect(doc.child(1).content.size).toBe(0);
+    expect(view.state.selection.$from.parent).toBe(doc.child(1));
   });
 });
 

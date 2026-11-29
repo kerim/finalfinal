@@ -152,7 +152,10 @@ extension EditorViewState {
             await zoomOut()
         }
 
-        guard sections.first(where: { $0.id == sectionId }) != nil else {
+        // Feedback round 3, item B: the card's section, found again after the whole-document save above when the card is stale.
+        let cardId = sectionId
+        let sectionId = resolveOutlineCardId(cardId) ?? cardId
+        guard sections.first(where: { $0.id == sectionId }) != nil || (sectionId != cardId && outlineRowExists(sectionId)) else {
             DebugLog.log(.zoom, "[Zoom] zoomToSection(\(sectionId)) aborted: no matching outline section")
             // Judge fix round (must-fix): `zoomOut()` above may have been SKIPPED entirely
             // (e.g. `zoomedSectionId == sectionId` -- re-targeting an already-lost root that
@@ -161,6 +164,7 @@ extension EditorViewState {
             // here is unsafe in that case.
             clearZoomFlagsSafely()
             contentState = .idle
+            toastCenter.show(ToastFactory.zoomSectionNotFound()) // t-1a8f1b2b: never a silent "zoom does nothing"
             return
         }
 
@@ -170,6 +174,8 @@ extension EditorViewState {
             guard let target = try buildZoomInTarget(sectionId: sectionId, mode: mode, db: db, pid: pid) else {
                 clearZoomFlagsSafely()
                 contentState = .idle
+                // t-1a8f1b2b: the section's row was not found (on this path the whole-document save above gives a § row a new id).
+                toastCenter.show(ToastFactory.zoomSectionNotFound())
                 return
             }
             let descendantIds = target.descendantIds
@@ -678,14 +684,16 @@ extension EditorViewState {
     /// `replaceBlocks`: when the rows already stored are the rows this parse would store (the rule close and quit use,
     /// `LifecycleWholeDocumentWrite.matchingRowCount`), nothing is written, every row keeps its id and the write counter
     /// is not bumped. A zoomed flush ignores the flag: it always takes the range replace below, as before.
-    func flushContentToDatabase(overrideContent: String? = nil, skipUnchangedWrite: Bool = false) {
+    /// Returns true when it wrote the rows (round 4d: a live save covers the reports its read holds only after a write).
+    @discardableResult
+    func flushContentToDatabase(overrideContent: String? = nil, skipUnchangedWrite: Bool = false) -> Bool {
         let contentToFlush = overrideContent ?? switchInProgressContent ?? content
-        guard !contentToFlush.isEmpty else { return }
-        guard let db = projectDatabase, let pid = currentProjectId else { return }
+        guard !contentToFlush.isEmpty else { return false }
+        guard let db = projectDatabase, let pid = currentProjectId else { return false }
 
         if zoomedSectionId != nil && zoomedBlockRange == nil {
             DebugLog.log(.zoom, "[FLUSH] SKIP: zoom in-flight, no block range yet")
-            return
+            return false
         }
 
         // Cancel any pending debounced re-parse
@@ -700,7 +708,7 @@ extension EditorViewState {
             // (EditorViewState+ZoomedRangeWrite.swift), which the queued zoomed write (`MarkdownBlockWriter.writeZoomedNow`) runs too.
             if zoomedBlockRange != nil {
                 try applyZoomedRangeWrite(text: contentToFlush, db: db, pid: pid)
-                return
+                return true
             }
             // Strip zoom notes (returns the content unchanged when no marker is present).
             let contentToParse = SectionSyncService.stripZoomNotes(from: contentToFlush).stripped
@@ -723,8 +731,10 @@ extension EditorViewState {
             // when `skipUnchangedWrite` found them unchanged). The Markdown per-block writer's baseline ids are
             // stale either way; its next fire compares with the stored rows again.
             markdownWriter.noteDirectWholeWrite(text: contentToParse)
+            return true
         } catch {
             DebugLog.log(.zoom, "[EditorViewState] flushContentToDatabase error: \(error)")
+            return false
         }
     }
 
@@ -754,7 +764,16 @@ extension EditorViewState {
     /// from the DB's new ids -- otherwise the next incremental edit updates a row
     /// that no longer exists and is silently lost. Same pairing already used by the
     /// `zoomToSection` and `handleZoomedFootnoteInsertion` call sites.
-    func flushLiveContentToDatabase(currentContent: () async -> String?) async {
+    ///
+    /// Feedback round 3 (the doubled book; EditorViewState+LiveSave.swift): the save is skipped (false, one `[LiveSave] refused` line)
+    /// while a switch or zoom runs, and when the read does not fit the editor it would be written into: a read made while the mode or the
+    /// zoom changed under it; over a zoom range, a read not marked zoomed and Rich Text (`WholeWriteReadMarks`); unzoomed, a read marked
+    /// zoomed. In Markdown a read marked as the Rich Text page's is never used: the Markdown text (`content`) is saved instead. Returns
+    /// true when the text was written.
+    @discardableResult
+    func flushLiveContentToDatabase(
+        caller: LiveSaveCaller = .other, onWrite: ((String) -> Void)? = nil, currentContent: () async -> String?
+    ) async -> Bool {
         // Slice 2b (verdict-v3 T1): a quick undo or redo of a section delete waits for a flush that is running (`awaitRunningLiveFlush`).
         liveFlushRunning += 1
         defer { liveFlushRunning -= 1 }
@@ -762,13 +781,51 @@ extension EditorViewState {
         // delete job is waited for first (covers `modeAwareFlush`'s Rich Text branch, the old-path structural ops, Save Version
         // and export, which all flush through here). Only the delete's own job: never the writer's whole queue.
         await awaitPendingStructuralJobs()
+        if liveSaveMustWait {
+            noteLiveSaveRefused(caller: caller, readLength: nil, reason: "a switch or zoom is running")
+            return false
+        }
+        let modeAtRead = editorMode
+        let epochAtRead = zoomEpoch
+        let zoomedAtRead = zoomedBlockRange != nil
+        _ = blockSyncService?.takeWholeWriteReadMarks()   // nothing left over from an earlier read
+        _ = blockSyncService?.takeWholeWriteReportCover()
         // Skip the assignment on a failed/empty fetch rather than clobbering known-good
         // content with nothing. (The lifecycle save sequence differs on purpose: there an empty
         // fetch is a valid answer -- the user deleted everything -- N28.)
-        let freshContent = await currentContent()
+        var freshContent = await currentContent()
+        let marks = blockSyncService?.takeWholeWriteReadMarks()
+        let readCover = blockSyncService?.takeWholeWriteReportCover()   // round 4d: the reports the read holds
+        if let refusal = liveSaveReadRefusal(
+            modeAtRead: modeAtRead, epochAtRead: epochAtRead, zoomedAtRead: zoomedAtRead, marks: marks, readLength: freshContent?.utf8.count) {
+            noteLiveSaveRefused(caller: caller, readLength: freshContent?.utf8.count, reason: refusal)
+            return false
+        }
+        // UI-test seam (feedback round 4b, e2e E1/E2): a hold between the read and the write; then the read is checked again. In every
+        // normal launch it returns at once (no suspension), so nothing can change in between.
+        if await TestMode.holdLiveSaveBetweenReadAndWrite(caller: caller.rawValue), let refusal = liveSaveReadRefusal(
+            modeAtRead: modeAtRead, epochAtRead: epochAtRead, zoomedAtRead: zoomedAtRead, marks: marks, readLength: freshContent?.utf8.count) {
+            noteLiveSaveRefused(caller: caller, readLength: freshContent?.utf8.count, reason: refusal)
+            return false
+        }
+        if editorMode == .source, marks?.richText == true {
+            // A2: Markdown takes the Markdown text, never the Rich Text page's (`modeAwareFlush`'s branch).
+            DebugLog.alwaysPersisted("[LiveSave] \(caller.rawValue): Markdown mode, the Rich Text page's read set aside; saving the Markdown text")
+            freshContent = nil
+        }
         if let freshContent, !freshContent.isEmpty {
-            content = freshContent
-            noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            // Round 4c (fb4c-diag-E1.md, item A; fb4b-verdict.md, second follow-up ruling): in Rich Text the read is NOT adopted into
+            // Swift's copy. Assigning it made `content` differ from the page's last report, so `MilkdownEditor.updateNSView` replaced the
+            // whole page with this older read (`setContent`) while the user typed on: the keys typed since the read left the screen and
+            // the caret jumped (E1). The write below gets the read through `overrideContent`; Swift's copy stays at the page's own latest
+            // report, never ahead of the page, and the page's next content report catches it up. The readers of `content` after this
+            // flush are listed in the round-4c report; Save Version's section sync gets the read passed explicitly (`onWrite`).
+            // Markdown keeps its branch: its read is the Markdown text the editor holds, and adopting it pushes nothing back.
+            if editorMode != .wysiwyg {
+                content = freshContent
+                noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            }
+            onWrite?(freshContent)
             // MF3 (doc-open-blank-regression, judge round 4): also restage
             // `switchInProgressContent` when a switch window is already active, mirroring
             // the staging pattern of the Markdown lifecycle's fresh-content step
@@ -798,8 +855,23 @@ extension EditorViewState {
         // falling back to switchInProgressContent/content as it did before this fix --
         // same "" vs nil distinction judge round 2 required for the old
         // `flushAllPendingContent`'s return value.
-        flushContentToDatabase(overrideContent: freshContent?.isEmpty == false ? freshContent : nil)
-        await blockSyncService?.pushBlockIds(for: zoomedBlockRange)
+        let wroteRead = flushContentToDatabase(overrideContent: freshContent?.isEmpty == false ? freshContent : nil)
+            && freshContent?.isEmpty == false
+        // Markdown has no block-sync channel (`BlockSyncService.webView` is only ever the Rich Text page): no id push, as in
+        // `modeAwareFlush`'s Markdown branch.
+        guard editorMode == .wysiwyg else { return true }
+        // Round 4d (fb4b-verdict.md, third follow-up ruling): the rows now hold the read, and every report the read holds (posted in the
+        // read's own page turn, numbered up to the read's `through`) is superseded by this write, in this same stretch with no
+        // suspension since the write: none of them can be applied under the new epoch. Before, a Return's report that left the page
+        // after the read and reached Swift after the write was applied again, over the row this write had made: a doubled paragraph.
+        if wroteRead { blockSyncService?.coverReportsTheReadHolds(readCover) }
+        // Review fix 1: this is THE whole-document write: only its push lets the page finish the re-tag (R1). Feedback round 4b
+        // (t-d75f855f): zoomed too. The range write above bumped the epoch, so a report the page batched before it (typing made after
+        // the read) is refused and still acknowledged; the ranged push carries the read token, and the page re-tags against the zoomed
+        // read and re-reports every edit made since it. Without it the push reset the page's baseline and that typing never reached
+        // the rows (lost at the next Exit Zoom, switch or reopen).
+        await blockSyncService?.pushBlockIds(for: zoomedBlockRange, wholeDocumentWrite: true)
+        return true
     }
 
     // MARK: - Block Range Helpers

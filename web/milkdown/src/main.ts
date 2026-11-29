@@ -48,6 +48,7 @@ import {
   flushReportsApi,
   getBlockAtCursor,
   getContent,
+  getContentForWholeWrite,
   holdReportsForSaveApi,
   insertImage,
   releaseHeldTypingAndGetBatch,
@@ -194,6 +195,7 @@ import {
 import { redoReplaceRangeEditorFirst, replaceRangeEditorFirst } from './api-structural-replace';
 import { structuralSwapEditorFirst } from './api-structural-swap';
 import { beginTransition, endTransition, swapTransition, takeTransitionBatch } from './api-transition';
+import { replaceZoomNotesTail } from './api-zoom-notes';
 import { cancelCitationEdit, isCitationEditPopupOpen } from './citation-edit-popup';
 import { pushLiveContentToSwift } from './content-push';
 import { cancelLinkEditFromLadder, isLinkEditPopupOpen, linkTooltipPlugin, openLinkEdit } from './link-tooltip';
@@ -654,6 +656,7 @@ async function initEditor() {
 window.FinalFinal = {
   setContent,
   getContent,
+  getContentForWholeWrite,
   setFocusMode,
   // Typewriter scrolling (plan §4 bridge). Swift sends `focusMode && typewriterScrollingEnabled`
   // and the persisted whole-line offset; the shared module re-clamps the offset itself.
@@ -721,6 +724,8 @@ window.FinalFinal = {
   applyBlocks,
   confirmBlockIds: confirmBlockIdsApi,
   syncBlockIds,
+  // Round 4c (fix B): the zoomed footnote insertion's mini-Notes tail, in one transaction (api-zoom-notes.ts).
+  replaceZoomNotesTail,
   setContentWithBlockIds,
   scrollToBlock,
   getBlockAtCursor,

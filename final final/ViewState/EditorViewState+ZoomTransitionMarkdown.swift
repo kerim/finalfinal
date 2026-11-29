@@ -126,6 +126,7 @@ extension EditorViewState {
         }
         guard reply.succeeded, let token = reply.token, let raw = reply.raw else {
             DebugLog.alwaysPersisted("[TRANS] fallback=beginFailed kind=\(label) mode=markdown reason=\(reply.reason ?? "refused")")
+            notePageLatchedPress(reason: reply.reason) // a Cmd-Z the page has latched: the zoom's caller holds it (hold-zoom verdict)
             return .legacy
         }
         DebugLog.alwaysPersisted("[TRANS] begin token=\(token) kind=\(label) mode=markdown chars=\(raw.utf8.count)")
@@ -303,14 +304,28 @@ extension EditorViewState {
 
     /// Zoom IN in Markdown with the typing carried across. Typing outside the zoomed chapter comes back from the page and is written after
     /// the state is `.idle` again. False, having changed nothing, when the page could not begin; true when the zoom ran or was abandoned.
-    func zoomToSectionCarriedMarkdown(_ sectionId: String, mode: ZoomMode) async -> Bool {
+    func zoomToSectionCarriedMarkdown(_ cardId: String, mode: ZoomMode) async -> Bool {
         await awaitPendingStructuralJobs()
         guard projectDatabase != nil, currentProjectId != nil else { return false }
+        // Feedback round 3, item B: the card's section, found again when the card is stale (the session's 16:00:49 notice: the zoom out
+        // of "Impact on Language" had just given the § rows inside it new ids). Unknown: today's path shows the notice.
+        guard var sectionId = resolveOutlineCardId(cardId) else { return false }
         if zoomedSectionId != nil && zoomedSectionId != sectionId { // zoomed into another chapter: out first, carried
             guard await zoomOutCarriedMarkdown() else { return false }
             guard zoomedSectionId == nil else { return true } // the zoom out was abandoned
+            // The zoom out's save of the chapter gave the § rows inside it new ids (the Q4 run's R4, the session's 16:00:49 notice):
+            // find the card's section again.
+            guard let again = resolveOutlineCardId(sectionId) else { return false }
+            sectionId = again
         }
-        guard sections.contains(where: { $0.id == sectionId }) else { return false } // today's path aborts it
+        // Today's path aborts an unknown section. A section found again from a stale card is in the rows, not yet in `sections`.
+        guard sections.contains(where: { $0.id == sectionId }) || outlineRowExists(sectionId) else { return false }
+        return await beginAndSwapMarkdownZoomIn(sectionId: sectionId, mode: mode)
+    }
+
+    /// The Markdown zoom in once its section is known: the page holds, then `swapMarkdownZoomIn`, with `zoomRunning` set throughout.
+    /// False, having changed nothing, when the page could not begin; true when the zoom ran or was abandoned.
+    private func beginAndSwapMarkdownZoomIn(sectionId: String, mode: ZoomMode) async -> Bool {
         transitionHolds.zoomRunning = true
         defer { transitionHolds.zoomRunning = false }
         let token: Int
@@ -336,6 +351,7 @@ extension EditorViewState {
         do {
             guard let built = try buildZoomInTarget(sectionId: sectionId, mode: mode, db: db, pid: pid) else { // step 5
                 await abandonMarkdownZoomIn(token: token)
+                toastCenter.show(ToastFactory.zoomSectionNotFound()) // t-1a8f1b2b: never a silent "zoom does nothing"
                 return
             }
             target = built

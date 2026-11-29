@@ -1,0 +1,147 @@
+{
+  "scenario": "S2",
+  "goldenKey": "g1",
+  "events": [
+    {
+      "kind": "push",
+      "golden": "g1",
+      "preserveUserBlocks": false
+    },
+    {
+      "kind": "report",
+      "es": 1,
+      "changes": {
+        "updates": [],
+        "inserts": [
+          {
+            "tempId": "temp-1",
+            "blockType": "paragraph",
+            "textContent": "",
+            "markdownFragment": "",
+            "afterBlockId": "g03",
+            "beforeBlockId": "g04"
+          }
+        ],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "report",
+      "es": 2,
+      "changes": {
+        "updates": [
+          {
+            "id": "temp-1",
+            "textContent": "S2 new paragraph after P2.",
+            "markdownFragment": "S2 new paragraph after P2.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 2,
+      "idMapping": {
+        "temp-1": "perm-1-1"
+      }
+    }
+  ],
+  "pageTopLevel": [
+    {
+      "id": "g01",
+      "type": "heading",
+      "text": "Impact on Language"
+    },
+    {
+      "id": "g02",
+      "type": "paragraph",
+      "text": "P1 opens the chapter on language."
+    },
+    {
+      "id": "g03",
+      "type": "paragraph",
+      "text": "P2 closes the opening part."
+    },
+    {
+      "id": "perm-1-1",
+      "type": "paragraph",
+      "text": "S2 new paragraph after P2."
+    },
+    {
+      "id": "g04",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g05",
+      "type": "paragraph",
+      "text": "P3 follows the first break and cites a note."
+    },
+    {
+      "id": "g06",
+      "type": "paragraph",
+      "text": "P4 is the middle of the second part."
+    },
+    {
+      "id": "g07",
+      "type": "paragraph",
+      "text": "P5 ends the second part."
+    },
+    {
+      "id": "g08",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g09",
+      "type": "paragraph",
+      "text": "P6 opens the third part."
+    },
+    {
+      "id": "g10",
+      "type": "paragraph",
+      "text": ""
+    },
+    {
+      "id": "g11",
+      "type": "heading",
+      "text": "Recognition"
+    },
+    {
+      "id": "g12",
+      "type": "paragraph",
+      "text": "P7 is in the second chapter and cites a note."
+    },
+    {
+      "id": "g13",
+      "type": "heading",
+      "text": "Notes"
+    },
+    {
+      "id": "g14",
+      "type": "paragraph",
+      "text": " The first note."
+    },
+    {
+      "id": "g15",
+      "type": "paragraph",
+      "text": " The second note."
+    },
+    {
+      "id": "gbib01",
+      "type": "heading",
+      "text": "Bibliography"
+    },
+    {
+      "id": "gbib02",
+      "type": "paragraph",
+      "text": "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+    }
+  ],
+  "expectedTexts": [
+    "S2 new paragraph after P2."
+  ]
+}

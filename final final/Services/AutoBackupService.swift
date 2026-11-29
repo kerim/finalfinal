@@ -171,8 +171,17 @@ final class AutoBackupService {
         }
 
         if needsLiveFlush, !TestMode.uiTestingAutoBackupNoLiveFlush, let editorState {
-            await editorState.flushLiveContentToDatabase {
-                await editorState.blockSyncService?.fetchContentFromWebView()
+            // Feedback round 3 (A3, the doubled book): a switch or zoom is running, or one started while the page was read: the idle
+            // backup skips this tick and tries again after the next idle wait (it never writes a read it cannot place).
+            let busy = editorState.liveSaveMustWait
+            if busy { editorState.noteLiveSaveRefused(caller: .idleBackup, readLength: nil, reason: "a switch or zoom is running") }
+            let wrote = busy
+                ? false
+                : await editorState.flushLiveContentToDatabase(caller: .idleBackup) { await editorState.liveSaveRead() }
+            if !wrote {
+                DebugLog.log(.backup, "[AutoBackupService] Skipped this tick (\(reason)): the live save was refused; trying again later")
+                restartIdleTimer()
+                return
             }
         }
 

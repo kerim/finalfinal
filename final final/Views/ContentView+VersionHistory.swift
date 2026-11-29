@@ -24,15 +24,16 @@ extension ContentView {
         // snapshot reads it -- the same staleness gap fixed for export (incremental
         // block-sync diff alone can silently drop a pure block move). See
         // EditorViewState+Zoom.swift's flushLiveContentToDatabase(currentContent:).
-        await editorState.flushLiveContentToDatabase {
-            await editorState.blockSyncService?.fetchContentFromWebView()
-        }
+        // Feedback round 3 (A2, A3): held until a switch or zoom has finished, then the live save of the editor on screen (in Markdown
+        // the Markdown text, never the Rich Text page).
+        let written = await editorState.liveSaveForCommand(caller: .saveVersion)
 
         // Ensure sections are synced before snapshot (debounce may not have fired yet).
         // fromEditorChange: true — by the time this fires the content is definitionally the
         // user's real, settled state (not a pre-round-trip programmatic sync), so a real edit
         // immediately followed by Save Version must still reach Getting Started edit-detection.
-        await sectionSyncService.syncNow(editorState.content, fromEditorChange: true)
+        // Round 4c (item A): the text the live save wrote; in Rich Text it is no longer adopted into `editorState.content`.
+        await sectionSyncService.syncNow(written ?? editorState.content, fromEditorChange: true)
 
         let name = saveVersionName.isEmpty ? nil : saveVersionName
         let service = SnapshotService(database: db, projectId: pid)

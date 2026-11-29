@@ -1,0 +1,176 @@
+{
+  "scenario": "S15",
+  "goldenKey": "g1",
+  "events": [
+    {
+      "kind": "push",
+      "golden": "g1",
+      "preserveUserBlocks": false
+    },
+    {
+      "kind": "wholeWrite",
+      "markdown": "## Impact on Language\n\nP1 opens the chapter on language.\n\nP2 closes the opening part.\n\n<!-- ::break:: -->\n\nP3 follows the first break and cites a note.[^1]\n\nP4 is the middle of the second part.\n\nP5 ends the second part.\n\n<!-- ::break:: -->\n\nP6 opens the third part.\n\n<br />\n\n# Recognition\n\nP7 is in the second chapter and cites a note.[^2]\n\n# Notes\n\n[^1]: The first note.\n\n[^2]: The second note.\n\n# Bibliography\n\nAuthor, A. (2020). A synthetic entry. *Journal of Tests*, 1(1), 1-2.\n\n<!-- ::auto-bibliography-end:: -->\n",
+      "ids": [
+        "g01",
+        "w-1",
+        "w-2",
+        "w-3",
+        "w-4",
+        "w-5",
+        "w-6",
+        "w-7",
+        "w-8",
+        "w-9",
+        "g11",
+        "w-10",
+        "g13",
+        "w-11",
+        "w-12",
+        "gbib01",
+        "w-13"
+      ]
+    },
+    {
+      "kind": "report",
+      "es": 1,
+      "changes": {
+        "updates": [
+          {
+            "id": "w-5",
+            "textContent": "",
+            "markdownFragment": "",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 1,
+      "idMapping": {}
+    },
+    {
+      "kind": "report",
+      "es": 2,
+      "changes": {
+        "updates": [
+          {
+            "id": "w-5",
+            "textContent": "S15 typed into the emptied block.",
+            "markdownFragment": "S15 typed into the emptied block.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 2,
+      "idMapping": {}
+    },
+    {
+      "kind": "push",
+      "golden": "g2",
+      "preserveUserBlocks": true
+    }
+  ],
+  "pageTopLevel": [
+    {
+      "id": "g01",
+      "type": "heading",
+      "text": "Impact on Language"
+    },
+    {
+      "id": "w-1",
+      "type": "paragraph",
+      "text": "P1 opens the chapter on language."
+    },
+    {
+      "id": "w-2",
+      "type": "paragraph",
+      "text": "P2 closes the opening part."
+    },
+    {
+      "id": "w-3",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "w-4",
+      "type": "paragraph",
+      "text": "P3 follows the first break and cites a note."
+    },
+    {
+      "id": "w-5",
+      "type": "paragraph",
+      "text": "S15 typed into the emptied block."
+    },
+    {
+      "id": "w-6",
+      "type": "paragraph",
+      "text": "P5 ends the second part."
+    },
+    {
+      "id": "w-7",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "w-8",
+      "type": "paragraph",
+      "text": "P6 opens the third part."
+    },
+    {
+      "id": "w-9",
+      "type": "paragraph",
+      "text": ""
+    },
+    {
+      "id": "g11",
+      "type": "heading",
+      "text": "Recognition"
+    },
+    {
+      "id": "w-10",
+      "type": "paragraph",
+      "text": "P7 is in the second chapter and cites a note."
+    },
+    {
+      "id": "g13",
+      "type": "heading",
+      "text": "Notes"
+    },
+    {
+      "id": "g14",
+      "type": "paragraph",
+      "text": " The first note."
+    },
+    {
+      "id": "g2new01",
+      "type": "paragraph",
+      "text": " "
+    },
+    {
+      "id": "g15",
+      "type": "paragraph",
+      "text": " The second note."
+    },
+    {
+      "id": "gbib01",
+      "type": "heading",
+      "text": "Bibliography"
+    },
+    {
+      "id": "gbib02",
+      "type": "paragraph",
+      "text": "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+    }
+  ],
+  "expectedTexts": [
+    "S15 typed into the emptied block."
+  ]
+}

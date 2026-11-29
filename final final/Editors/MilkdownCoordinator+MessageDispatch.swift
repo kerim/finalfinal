@@ -395,6 +395,10 @@ extension MilkdownEditor.Coordinator {
             DebugLog.log(.editor, "\(prefix) JS \(msgType.uppercased()): \(msg)")
         case "plugin-error", "unhandledrejection", "error":
             DebugLog.log(.editor, "\(prefix) JS ERROR: \(msg)")
+        case "persisted":
+            // t-c51215b8: a tripwire the page wants in the persisted log whatever categories are on (e.g. "[Rebuild] kept N user
+            // blocks the push did not name", "[Retag] ...").
+            DebugLog.alwaysPersisted("\(prefix) \(msg)")
         default:
             DebugLog.log(.editor, "\(prefix) JS \(msgType.uppercased()): \(msg)")
         }

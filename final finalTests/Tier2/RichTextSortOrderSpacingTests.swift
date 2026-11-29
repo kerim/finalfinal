@@ -636,6 +636,32 @@ extension RichTextSortOrderSpacingTests {
         #expect(stack.editorState.zoomRangeStart(headingSortOrder: heading.sortOrder, allBlocks: all) == heading.sortOrder,
                 "only a start that a zoomed front insert lowered is kept; this one would pull the previous chapter's text into the zoom")
     }
+
+    // Review fix 4 (break-zoom-notes): an insert whose anchor had no row, placed by the writer's zoomed fallback directly before the
+    // zoomed heading (below the range's start), names no heading itself (`afterBlockId` set, no `beforeBlockId`). The writer reports it
+    // as an opener (`EditorApplyResult.zoomOpenerInsertIds`), and the widen must count it as one, or the new block drops out of the zoom.
+    @Test("review fix 4: a block the zoomed fallback put directly before the zoomed heading lowers the zoom range's start onto it")
+    func zoomedFallbackOpenerWidensTheRange() async throws {
+        let stack = try rig(Self.threeChapters)
+        let two = try zoomInto(stack, "# Chapter Two", before: "# Chapter Three")
+        let oneBody = try row(stack.db, startingWith: "One body.")
+        // The row the fallback made: directly before the heading, i.e. right after the row before it.
+        let minted = try await applyReport(stack, BlockChanges(inserts: [insert(1, after: oneBody.id)]))
+        let rowId = try #require(minted["temp-rt-1"], "premise: the row was made")
+        let made = try #require(try TestFixtureFactory.fetchBlocks(from: stack.db).first { $0.id == rowId })
+        #expect(made.sortOrder < two.sortOrder, "premise: the row sits below the zoom range's start")
+
+        // The insert as the page sent it: chained after a block that never got a row.
+        let sent = BlockInsert(tempId: "temp-rt-1", blockType: "paragraph", textContent: Self.pasted(1),
+                               markdownFragment: Self.pasted(1), headingLevel: nil, afterBlockId: "temp-ghost", atDocumentStart: nil)
+        stack.editorState.widenZoomedBlockRange(
+            toCoverFrontInsertsOf: [sent], idMapping: ["temp-rt-1": rowId], database: stack.db, fallbackOpeners: ["temp-rt-1"])
+
+        let range = try #require(stack.editorState.zoomedBlockRange)
+        #expect(range.start == made.sortOrder, "the zoom range did not widen onto the block the fallback put before the heading")
+        #expect(try rows(in: range, stack.db) == [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."],
+                "the block left the zoom")
+    }
 }
 
 // The zoomed flush and the block-id push that follows it (t-ef12ff75, round 3, the idle backup's ALIGNMENT MISMATCH): a flush while zoomed
@@ -684,7 +710,7 @@ extension RichTextSortOrderSpacingTests {
         let (stack, pushed) = (zoomed.stack, zoomed.pushed)
         let page = [Self.pasted(1), "# Chapter Two", "Two body.", "Two closing."]
 
-        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+        await stack.editorState.flushLiveContentToDatabase { stack.zoomedPageRead(zoomedPageText(front: Self.pasted(1))) }
 
         let ids = try #require(pushed.lists.last, "the flush pushed block ids")
         // The page's first block is the front block: an id list that starts at the heading is withheld by the page's alignment check.
@@ -693,7 +719,7 @@ extension RichTextSortOrderSpacingTests {
                 "the front block is stored once, directly above the heading")
 
         // The next flush writes the text again (one more edit in the front block): still once, ids still start at its row.
-        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: "Edited front.") }
+        await stack.editorState.flushLiveContentToDatabase { stack.zoomedPageRead(zoomedPageText(front: "Edited front.")) }
         let again = try #require(pushed.lists.last)
         #expect(try fragments(of: again, stack.db) == ["Edited front.", "# Chapter Two", "Two body.", "Two closing."])
         #expect(try rows(stack.db).map(\.markdownFragment) == [
@@ -706,7 +732,7 @@ extension RichTextSortOrderSpacingTests {
         let zoomed = try await zoomedWithFrontBlock()
         let (stack, root) = (zoomed.stack, zoomed.root)
 
-        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+        await stack.editorState.flushLiveContentToDatabase { stack.zoomedPageRead(zoomedPageText(front: Self.pasted(1))) }
 
         let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
         let front = try #require(all.first { $0.markdownFragment == Self.pasted(1) }, "the front block's row")
@@ -740,7 +766,9 @@ extension RichTextSortOrderSpacingTests {
         let minted = try await applyReport(stack, BlockChanges(inserts: [insert]))
         #expect(minted["temp-front-h"] != nil, "the report minted the front heading's row")
 
-        await stack.editorState.flushLiveContentToDatabase { [frontHeading, "# Chapter Two", "Two body.", "Two closing."].joined(separator: "\n\n") }
+        await stack.editorState.flushLiveContentToDatabase {
+            stack.zoomedPageRead([frontHeading, "# Chapter Two", "Two body.", "Two closing."].joined(separator: "\n\n"))
+        }
 
         let all = try TestFixtureFactory.fetchBlocks(from: stack.db)
         let front = try #require(all.first { $0.markdownFragment == frontHeading }, "the front heading's row")
@@ -757,7 +785,7 @@ extension RichTextSortOrderSpacingTests {
     func editOfTheFrontBlockAfterAZoomedFlushUpdatesItsRow() async throws {
         let zoomed = try await zoomedWithFrontBlock()
         let (stack, pushed) = (zoomed.stack, zoomed.pushed)
-        await stack.editorState.flushLiveContentToDatabase { zoomedPageText(front: Self.pasted(1)) }
+        await stack.editorState.flushLiveContentToDatabase { stack.zoomedPageRead(zoomedPageText(front: Self.pasted(1))) }
         let frontId = try #require(pushed.lists.last?.first, "the flush pushed an id for the page's first block")
 
         let edit = BlockUpdate(id: frontId, textContent: "Edited front.", markdownFragment: "Edited front.", headingLevel: nil)
@@ -766,5 +794,15 @@ extension RichTextSortOrderSpacingTests {
         #expect(try rows(stack.db).map(\.markdownFragment) == [
             "# Chapter One", "One body.", "Edited front.", "# Chapter Two", "Two body.", "Two closing.", "# Chapter Three", "Three body."],
             "the front block's row was updated in place: no second row, the heading untouched")
+    }
+}
+
+/// Feedback round 3 (the doubled book): the zoomed page's read, as the page marks it (`getContentForWholeWrite` answers `zoomed: true`,
+/// `mode: 'richtext'`). A zoom range now takes only a read marked so (`EditorViewState.flushLiveContentToDatabase`).
+@MainActor
+private extension TestStack {
+    func zoomedPageRead(_ text: String) -> String {
+        sync.lastWholeWriteReadMarks = WholeWriteReadMarks(zoomed: true, richText: true)
+        return text
     }
 }

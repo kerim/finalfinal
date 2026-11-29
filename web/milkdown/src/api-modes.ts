@@ -24,6 +24,7 @@ import {
 import { setFocusModeEnabled } from './focus-mode-plugin';
 import { restoreScrollPosition, saveScrollPosition } from './scroll-map';
 import { sectionBreakNode } from './section-break-plugin';
+import { applyBreakCommand } from './slash-commands';
 import { isSourceModeEnabled, setSourceModeEnabled } from './source-mode-plugin';
 import type { FindOptions, FindResult, SearchState } from './types';
 import { withSettingContent } from './typewriter-plugin';
@@ -703,11 +704,16 @@ export function insertBreak(): void {
   if (!editorInstance) return;
   try {
     const view = editorInstance.ctx.get(editorViewCtx);
-    const { from } = view.state.selection;
-    const nodeType = sectionBreakNode.type(editorInstance.ctx);
-    const node = nodeType.create();
-    const tr = view.state.tr.insert(from, node);
-    view.dispatch(tr);
+    const { from, empty, $from } = view.state.selection;
+    if (empty && $from.parent.type.name === 'paragraph') {
+      // t-c51215b8 (F-B1; final acceptance, item 3): in a paragraph the menu item does what /break does there, with an empty command
+      // at the caret: on an empty line the break takes the line's place, at the end of a line it goes after it, and either way the
+      // caret goes to an empty paragraph after the break; at the start or in the middle of a line the caret is at the start of the
+      // text after the break. Typing at once always lands after the break.
+      applyBreakCommand(view, editorInstance.ctx, from, from);
+    } else {
+      view.dispatch(view.state.tr.insert(from, sectionBreakNode.type(editorInstance.ctx).create()));
+    }
     view.focus();
   } catch {
     // Insert failed, ignore

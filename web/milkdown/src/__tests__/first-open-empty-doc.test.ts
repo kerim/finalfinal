@@ -154,6 +154,8 @@ describe('an empty document is an empty page, never a lone section break (t-80a5
     expect(root.querySelectorAll('.section-break').length).toBe(1);
   });
 
+  // t-c51215b8 (plan v2 F-B1) changed what /break leaves on purpose: the break takes the paragraph's place and the caret goes to an
+  // empty paragraph after it (before F-B1 the break was the only block), so the break still stays.
   it('/break typed into the empty first page replaces its paragraph with a break, and the break stays', async () => {
     const { root, view } = await mountMain();
     expect(topLevelTypes(view)).toEqual(['paragraph']);
@@ -161,7 +163,7 @@ describe('an empty document is an empty page, never a lone section break (t-80a5
     const { applyBreakCommand } = await import('../slash-commands');
     const { getEditorInstance } = await import('../editor-state');
     applyBreakCommand(view, getEditorInstance()!.ctx, 1, 7);
-    expect(topLevelTypes(view)).toEqual(['section_break']);
+    expect(topLevelTypes(view)).toEqual(['section_break', 'paragraph']);
     expect(root.querySelectorAll('.section-break').length).toBe(1);
   });
 
@@ -171,6 +173,11 @@ describe('an empty document is an empty page, never a lone section break (t-80a5
     const { applyBreakCommand } = await import('../slash-commands');
     const { getEditorInstance } = await import('../editor-state');
     applyBreakCommand(view, getEditorInstance()!.ctx, 1, 7);
+    // F-B1: /break leaves an empty paragraph after the break; removing it (its own history step) leaves the break alone, the
+    // document this case is about.
+    expect(topLevelTypes(view)).toEqual(['section_break', 'paragraph']);
+    view.dispatch(closeHistory(view.state.tr));
+    expect(joinBackward(view.state, view.dispatch, view)).toBe(true);
     expect(topLevelTypes(view)).toEqual(['section_break']);
     // A paragraph added after the break (as its own history step), then undone: the break alone comes back as it was.
     view.dispatch(closeHistory(view.state.tr));

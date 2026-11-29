@@ -157,6 +157,11 @@ struct ProjectSwitchStaleContentPushTests {
             editorState.projectDatabase = nil
             TestDatabaseTeardown.closeThenCleanUp(dir, db)
         }
+        // Round 4c (break-zoom-notes, fix A; fb4b-verdict.md, second follow-up ruling): the sibling no longer publishes in Rich Text (its
+        // read made the editor view replace the whole page with older text while the user typed). It still publishes in Markdown, so
+        // the tripwire is kept there: the project-switch flush must still never route through it. Re-checked as the note below asks:
+        // the project-switch flush keeps its own path, since the Markdown branch still publishes.
+        editorState.editorMode = .source
 
         await editorState.flushLiveContentToDatabase { freshFetchedContent }
 
@@ -183,6 +188,26 @@ struct ProjectSwitchStaleContentPushTests {
 
         let dbContent = try assembledDatabaseContent(from: db)
         #expect(dbContent.contains("PLUS an in-flight edit"))
+    }
+
+    @Test("Round 4c (fix A): in Rich Text flushLiveContentToDatabase writes its read but leaves editorState.content as the page last reported it")
+    @MainActor
+    func liveFlushInRichTextWritesTheReadWithoutPublishingIt() async throws {
+        let dir = try makeTempDir()
+
+        let (db, editorState) = try makeFixture(in: dir, name: "LiveFlushRichTextNoPublish")
+        defer {
+            editorState.projectDatabase = nil
+            TestDatabaseTeardown.closeThenCleanUp(dir, db)
+        }
+        editorState.editorMode = .wysiwyg
+        let lastReport = editorState.content
+
+        await editorState.flushLiveContentToDatabase { freshFetchedContent }
+
+        #expect(editorState.content == lastReport, "the Rich Text live save put its read in Swift's copy (the editor view would push it)")
+        let dbContent = try assembledDatabaseContent(from: db)
+        #expect(dbContent.contains("PLUS an in-flight edit"), "the Rich Text live save did not write its read")
     }
 
     // MARK: - (c) removed (round C8b)

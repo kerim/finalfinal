@@ -17,8 +17,9 @@ enum ReportIntake {
     static func configUserScript() -> WKUserScript {
         let interval = TestMode.uiTestingReportIntervalMs.map { ", intervalMs: \($0)" } ?? ""
         let repost = TestMode.isUITestingPushRepostOff ? ", repost: false" : ""
+        let waitForRead = TestMode.uiTestingReportsWaitForReadMs.map { ", waitForReadMs: \($0)" } ?? ""   // round 4d, e2e E5
         return WKUserScript(
-            source: "window.__FF_REPORTS__ = { enabled: true\(interval)\(repost) };",
+            source: "window.__FF_REPORTS__ = { enabled: true\(interval)\(repost)\(waitForRead) };",
             injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 }

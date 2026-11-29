@@ -19,7 +19,7 @@ import {
   setPendingSlashUndo,
 } from './editor-state';
 import { insertFootnoteWithDelete } from './footnote-plugin';
-import { KEEP_LONE_SECTION_BREAK_META, sectionBreakNode } from './section-break-plugin';
+import { caretIntoParagraphAfterBreak, KEEP_LONE_SECTION_BREAK_META, sectionBreakNode } from './section-break-plugin';
 import { handleGlobalUndoRedoKeydown } from './undo-coordinator';
 
 // === Slash command definitions ===
@@ -206,6 +206,10 @@ export function computeSlashCmdStart(doc: Node, from: number): number {
  *   the paragraph (break, then paragraph).
  * - Content on both sides: delete the command text, split the paragraph at
  *   that point, and insert the break between the two resulting paragraphs.
+ * The caret always ends up after the break (t-c51215b8): in the first two cases in an empty paragraph after it (the next block
+ * when that is an empty paragraph, else a new one: `caretIntoParagraphAfterBreak`), in the last two at the start of the text that
+ * followed the command, which now sits right after the break. The Insert Section Break menu item runs this too, with an empty
+ * command (`insertBreak`, api-modes.ts).
  */
 export function applyBreakCommand(view: any, ctx: Ctx, cmdStart: number, from: number): void {
   const nodeType = sectionBreakNode.type(ctx);
@@ -224,6 +228,9 @@ export function applyBreakCommand(view: any, ctx: Ctx, cmdStart: number, from: n
 
   if (!hasBefore && !hasAfter) {
     tr = tr.replaceWith(parentStart, parentEnd, node);
+    // t-c51215b8 (F-B1): typing straight after the command goes into an empty body paragraph after the break, never into the
+    // heading that follows it (the next block the caret would otherwise be mapped to).
+    tr = caretIntoParagraphAfterBreak(tr, parentStart);
   } else {
     tr = tr.delete(cmdStart, from);
     if (hasBefore && hasAfter) {
@@ -232,6 +239,9 @@ export function applyBreakCommand(view: any, ctx: Ctx, cmdStart: number, from: n
     } else if (hasBefore) {
       const insertPos = tr.mapping.map(parentEnd);
       tr = tr.insert(insertPos, node);
+      // Final acceptance, item 3: the caret follows the break into an empty paragraph after it (the F-B1 rule), so typing at once
+      // goes after the break; it used to stay at the end of the text before it.
+      tr = caretIntoParagraphAfterBreak(tr, insertPos);
     } else {
       tr = tr.insert(parentStart, node);
     }

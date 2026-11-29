@@ -53,11 +53,13 @@ protocol ReportApplierSink: AnyObject {
     /// Reserves a writer turn synchronously (`reserveWriterTurn`). Nil: no writer (nothing is admitted; the page re-posts it later).
     func reserveReportTurn() -> (WriterTicket, BlockWriteStamp)?
     /// Applies `changes` as `ticket` (`applyFetchedBatch`). `abandonAfterTurn` is asked once the turn comes; `onApplied` replaces
-    /// the separate id confirmation with the report's acknowledgement. Returns when the ticket has settled or was skipped.
-    func applyReportBatch(
+    /// the separate id confirmation with the report's acknowledgement; `onStaleEpochRefusal` runs just before it when the writer
+    /// refused the whole report for a stale write epoch (round 4c, fix C). Returns when the ticket has settled or was skipped.
+    func applyReportBatch( // swiftlint:disable:this function_parameter_count
         ticket: WriterTicket, stamp: BlockWriteStamp, changes: BlockChanges,
         abandonAfterTurn: @escaping @MainActor () -> Bool,
-        onApplied: @escaping @MainActor ([String: String]) async -> Void
+        onApplied: @escaping @MainActor ([String: String]) async -> Void,
+        onStaleEpochRefusal: @escaping @MainActor () -> Void
     ) async
     /// Evaluates a script on `reportPage` and returns its string answer (nil: no page, or it failed).
     func evaluateReportScript(_ script: String) async -> String?
@@ -118,6 +120,13 @@ final class ReportApplier {
     private var ackInFlight = false
     private var pendingAck: (session: String, mapping: [String: String])?
     private var lastAckedThrough: [String: Int] = [:]
+    /// Round 4c (fix C): the reports of each session the writer refused whole for a stale write epoch, not yet named in an
+    /// acknowledgement the page answered. The acknowledgement that covers one says so (`refused`, `refusedReports`).
+    private var refusedReports: [String: Set<Int>] = [:]
+    /// Counter (tests, the log): reports refused whole for a stale epoch.
+    private(set) var staleEpochRefusedCount = 0
+    /// Counter (tests): report numbers a live save's write superseded (`coverReportsTheReadHolds`).
+    private(set) var supersededByReadCount = 0
 
     // Counters (tests, and the `[PUSH] stats` line).
     private(set) var admittedCount = 0
@@ -255,7 +264,8 @@ final class ReportApplier {
             await sink.applyReportBatch(
                 ticket: ticket, stamp: stamp, changes: changes,
                 abandonAfterTurn: { [weak self] in self?.shouldDropAtTurn(session: session, number: number) ?? true },
-                onApplied: { [weak self] mapping in await self?.reportApplied(session: session, number: number, detectedAt: detectedAt, mapping) })
+                onApplied: { [weak self] mapping in await self?.reportApplied(session: session, number: number, detectedAt: detectedAt, mapping) },
+                onStaleEpochRefusal: { [weak self] in self?.noteRefused(session: session, number: number) })
             ticket.settleIfOpen(.noBatch)
             self?.turnSettled(session: session, number: number)
         }
@@ -285,6 +295,16 @@ final class ReportApplier {
         }
         markDecided(session: session, number: number)
         await acknowledge(session: session, mapping: mapping)
+    }
+
+    /// Round 4c (fix C; fb4b-verdict.md, second follow-up ruling): the writer refused report `number` whole for a stale write epoch (a
+    /// whole-document write bumped the epoch between its turn and its apply). Recorded before the report is marked decided, so the
+    /// acknowledgement that covers it names it, and the page puts the report's inserts back. Swift owns this signal: the page cannot
+    /// tell a refused report from an applied one whose acknowledgement is late.
+    private func noteRefused(session: String, number: Int) {
+        staleEpochRefusedCount += 1
+        refusedReports[session, default: []].insert(number)
+        DebugLog.alwaysPersisted("[PUSH] es=\(number) refused for a stale epoch: its acknowledgement says so")
     }
 
     private func turnSettled(session: String, number: Int) {
@@ -317,7 +337,10 @@ final class ReportApplier {
         let sessions = Set(ledgers.keys).union(activeSession.map { [$0] } ?? [])
         guard !sessions.isEmpty else { return }
         revoked.formUnion(sessions)
-        for session in sessions { ledgers.removeValue(forKey: session) }
+        for session in sessions {
+            ledgers.removeValue(forKey: session)
+            refusedReports.removeValue(forKey: session)
+        }
         activeSession = nil
         DebugLog.alwaysPersisted("[PUSH] revoked \(sessions.count) page session(s): \(reason)")
     }
@@ -358,6 +381,20 @@ final class ReportApplier {
     func registerSaveCover(session: String, through: Int) {
         guard !revoked.contains(session) else { return }
         let since = (ledgers[session]?.nextExpected ?? 1) - 1
+        registerCover(session: session, since: since, through: through)
+    }
+
+    /// Round 4d (fb4b-verdict.md, third follow-up ruling): a live save's direct write (outside the writer's queue) has just written its
+    /// read, which holds every report of `session` up to `through`. Unlike the lifecycle save's FB, that write is not queued behind the
+    /// reports already admitted, so they are covered too: every report not yet decided up to `through` is superseded by the write. Those
+    /// not yet admitted are decided now (dropped wherever they show up), those admitted and waiting are dropped at their turn
+    /// (`shouldDropAtTurn`); none is applied under the write's new epoch, and none is refused, so no acknowledgement says refused.
+    func coverReportsTheReadHolds(session: String, through: Int) {
+        guard !revoked.contains(session) else { return }
+        let since = decidedThrough(session: session)
+        guard through > since else { return }
+        supersededByReadCount += through - since
+        DebugLog.alwaysPersisted("[PUSH] es=\(since + 1)...\(through) superseded by the live save's write (its read holds them)")
         registerCover(session: session, since: since, through: through)
     }
 
@@ -444,10 +481,16 @@ extension ReportApplier {
     }
 
     private func sendAck(session: String, through: Int, mapping: [String: String]) async {
+        // Round 4c (fix C): the refused reports this acknowledgement covers. An accepted report's acknowledgement carries neither key.
+        let refused = (refusedReports[session] ?? []).filter { $0 <= through }.sorted()
         guard let sink, !revoked.contains(session),
-              let data = try? JSONEncoder().encode(AckPayload(session: session, through: through, idMapping: mapping)),
+              let data = try? JSONEncoder().encode(AckPayload(
+                session: session, through: through, idMapping: mapping,
+                refused: refused.isEmpty ? nil : true, refusedReports: refused.isEmpty ? nil : refused)),
               let payload = String(data: data, encoding: .utf8) else { return }
-        _ = await sink.evaluateReportScript("JSON.stringify(window.FinalFinal.ackReports ? window.FinalFinal.ackReports(\(payload)) : 0)")
+        let answer = await sink.evaluateReportScript("JSON.stringify(window.FinalFinal.ackReports ? window.FinalFinal.ackReports(\(payload)) : 0)")
+        // Kept until the page has answered an acknowledgement naming them (a lost one is sent again with the next).
+        if answer != nil, !refused.isEmpty { refusedReports[session]?.subtract(refused) }
     }
 
     // MARK: Test support
@@ -485,6 +528,10 @@ private struct AckPayload: Encodable {
     let session: String
     let through: Int
     let idMapping: [String: String]
+    /// Round 4c (fix C): true, with the numbers in `refusedReports`, when some of the reports were refused whole for a stale write
+    /// epoch; both absent (nil, not encoded) otherwise.
+    let refused: Bool?
+    let refusedReports: [Int]?
 }
 
 #if DEBUG

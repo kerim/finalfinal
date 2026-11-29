@@ -63,8 +63,9 @@ extension EditorViewState {
         // removing an id can shift that pairing and corrupt unrelated section metadata; a dead id left behind is harmless because nothing
         // in the DB matches it). M9 (judge fix round): reads `inserted` directly instead of two redundant `fetchBlock(id:)` round trips.
         var resolvedRootId: String?
+        // A § section's root is its section-break row (t-1a8f1b2b), bound by position like a heading (`resolveAnchorHeading`).
         if let currentId = zoomedSectionId,
-           inserted.contains(where: { $0.id == currentId && $0.blockType == .heading }) {
+           inserted.contains(where: { $0.id == currentId && ($0.blockType == .heading || $0.isPseudoSection) }) {
             // Common case, now including a rename: the anchor bound successfully in replaceBlocksInRange, so the root kept its own id.
             resolvedRootId = currentId
         } else if let fallbackHeading = inserted.first(where: {

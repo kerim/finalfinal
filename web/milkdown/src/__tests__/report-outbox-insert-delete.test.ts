@@ -11,13 +11,21 @@ import { gfm } from '@milkdown/kit/preset/gfm';
 import { closeHistory, undo } from '@milkdown/kit/prose/history';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ackReportsApi, beginReportCoverApi, endReportCoverApi } from '../api-content';
-import { blockIdPlugin, getAllBlockIds, setBlockIdZoomMode } from '../block-id-plugin';
+import { ackReportsApi, beginReportCoverApi, endReportCoverApi, syncBlockIds } from '../api-content';
+import {
+  blockIdPlugin,
+  getAllBlockIds,
+  setBlockIdsForTopLevel,
+  setBlockIdZoomMode,
+  setManagedBlockIds,
+} from '../block-id-plugin';
 import {
   type BlockChanges,
   blockSyncPlugin,
+  flushPendingBlockChanges,
   getBlockChanges,
   hasPendingChanges,
+  reconcilePendingQueueAfterManagedRebuild,
   resetAndSnapshot,
 } from '../block-sync-plugin';
 import { setEditorInstance } from '../editor-state';
@@ -210,6 +218,24 @@ describe('t-80274c66: an insert cancelled by its delete before it is sent', () =
     expect(atStart.inserts[0].afterBlockId).toBeUndefined();
   });
 
+  it('review fix 5: a paragraph chained after a cancelled one keeps its own following neighbour', () => {
+    const p = (tempId: string, afterBlockId: string, beforeBlockId: string) => ({
+      tempId,
+      blockType: 'paragraph',
+      textContent: '',
+      markdownFragment: '',
+      afterBlockId,
+      beforeBlockId,
+    });
+    const fold = foldBatches([
+      { updates: [], deletes: [], inserts: [p('temp-G', 'p1', 'p2'), p('temp-H', 'temp-G', 'p3')] },
+      { updates: [], inserts: [], deletes: ['temp-G'] },
+    ]);
+    expect(fold.inserts.map((i) => i.tempId)).toEqual(['temp-H']);
+    expect(fold.inserts[0].afterBlockId).toBe('p1');
+    expect(fold.inserts[0].beforeBlockId, "the kept insert's own neighbour was overwritten").toBe('p3');
+  });
+
   it("W4b (t-ef12ff75): the paragraph chained after a cancelled zoomed front insert takes the cancelled one's beforeBlockId", () => {
     const front = (tempId: string, afterBlockId?: string, beforeBlockId?: string) => ({
       tempId,
@@ -376,5 +402,79 @@ describe('t-80274c66: an insert cancelled by its delete before it is sent', () =
       detectedAts[1],
       "the report's detectedAt is the real edit's time, not the cancelled Return's"
     ).toBeGreaterThanOrEqual(editedAt);
+  });
+});
+
+describe('plan v2 F1: every Rich Text insert names the next block Swift has a row for (beforeBlockId)', () => {
+  afterEach(() => {
+    setManagedBlockIds([]);
+    setBlockIdZoomMode(false);
+    document.body.innerHTML = '';
+  });
+
+  /** A page whose blocks carry real ids (as after a load) and nothing pending; reports off, so the pending maps are read directly. */
+  async function pageWithIds(markdown: string, ids: string[], managed: string[] = []): Promise<EditorView> {
+    __resetReportOutboxForTest({ enabled: false, intervalMs: 0, repost: false, poster: () => true });
+    const { view } = await makeEditor(markdown);
+    setBlockIdsForTopLevel(ids, view.state.doc);
+    setManagedBlockIds(managed);
+    resetAndSnapshot(view.state.doc);
+    return view;
+  }
+
+  it('F1-W1: [P1, new N, new T, P2]: N names P2 (the temp block between is skipped), T names P2', async () => {
+    const view = await pageWithIds('First paragraph.\n\nSecond paragraph.', ['p1', 'p2']);
+    enterAtEnd(view, 0);
+    type(view, 1, 'New N.');
+    enterAtEnd(view, 1);
+    type(view, 2, 'New T.');
+    flushPendingBlockChanges();
+    const { inserts } = getBlockChanges();
+    const n = inserts.find((i) => i.textContent === 'New N.');
+    const t = inserts.find((i) => i.textContent === 'New T.');
+    expect(n?.afterBlockId).toBe('p1');
+    expect(n?.beforeBlockId).toBe('p2');
+    expect(t?.beforeBlockId).toBe('p2');
+  });
+
+  it('F1-W2: a Notes/Bibliography follower is skipped; with only managed blocks after it the insert names none', async () => {
+    const view = await pageWithIds(
+      'First paragraph.\n\nA managed block.\n\nThird paragraph.',
+      ['p1', 'm1', 'p3'],
+      ['m1']
+    );
+    enterAtEnd(view, 0);
+    type(view, 1, 'Before the managed block.');
+    enterAtEnd(view, 3);
+    type(view, 4, 'At the end.');
+    flushPendingBlockChanges();
+    const { inserts } = getBlockChanges();
+    expect(inserts.find((i) => i.textContent === 'Before the managed block.')?.beforeBlockId).toBe('p3');
+    expect(inserts.find((i) => i.textContent === 'At the end.')?.beforeBlockId).toBeUndefined();
+  });
+
+  it('F1-W3: a Notes rebuild that removes the named follower re-points beforeBlockId to the next surviving real block', async () => {
+    const view = await pageWithIds('First paragraph.\n\nSecond paragraph.\n\nThird paragraph.', ['p1', 'p2', 'p3']);
+    enterAtEnd(view, 0);
+    type(view, 1, 'New paragraph.');
+    flushPendingBlockChanges();
+    const tempId = idOf(1);
+    expect(tempId.startsWith('temp-'), 'premise: the new paragraph has a temp id').toBe(true);
+    reconcilePendingQueueAfterManagedRebuild(new Set(), ['p1', tempId, 'p3']);
+    const insert = getBlockChanges().inserts.find((i) => i.tempId === tempId);
+    expect(insert?.afterBlockId).toBe('p1');
+    expect(insert?.beforeBlockId).toBe('p3');
+  });
+
+  it('review fix 3: after an id push that carries the managed ids, a new paragraph at the end of the last chapter names no Notes block', async () => {
+    // The page's managed set is stale (a whole-document write gave the Notes rows new ids); the push brings the rows' set.
+    const view = await pageWithIds('Body one.\n\n# Notes\n\nA note paragraph.', ['p1', 'notes-h', 'n1'], []);
+    syncBlockIds(['p1', 'notes-h', 'n1'], false, undefined, { managedBlockIds: ['notes-h', 'n1'] });
+    enterAtEnd(view, 0);
+    type(view, 1, 'New last paragraph.');
+    flushPendingBlockChanges();
+    const insert = getBlockChanges().inserts.find((i) => i.textContent === 'New last paragraph.');
+    expect(insert?.afterBlockId).toBe('p1');
+    expect(insert?.beforeBlockId, 'the new paragraph named a Notes block as its neighbour').toBeUndefined();
   });
 });

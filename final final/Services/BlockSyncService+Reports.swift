@@ -59,6 +59,45 @@ private struct ReportHold: Decodable {
     let through: Int
 }
 
+/// Round 4d (fb4b-verdict.md, third follow-up ruling): the page session and outbox number a whole-write read named
+/// (`getContentForWholeWrite`, which posts what was pending in the same page turn): every report of that session up to `through` holds
+/// only changes the read holds. `held`: the page was holding its typing back (a waiting Cmd-Z), so what was pending stayed unposted.
+struct WholeWriteReportCover: Equatable {
+    let session: String
+    let through: Int
+    let held: Bool
+
+    init(session: String, through: Int, held: Bool) {
+        self.session = session
+        self.through = through
+        self.held = held
+    }
+
+    /// From the read's reply; nil when the reply does not carry the numbers.
+    init?(reply: [String: Any]) {
+        guard let session = reply["reportSession"] as? String, let through = (reply["reportThrough"] as? NSNumber)?.intValue else {
+            return nil
+        }
+        self.init(session: session, through: through, held: (reply["reportsHeld"] as? Bool) ?? false)
+    }
+}
+
+extension BlockSyncService {
+    /// Round 4d: a write from a whole-write read has just replaced the rows (the zoom range, or the whole document) and bumped the epoch.
+    /// In the same synchronous stretch, with no suspension since the write, every report the read holds (up to `cover.through`) is
+    /// covered as superseded by that write (`ReportApplier.coverReportsTheReadHolds`): one not yet taken is dropped when it comes, one
+    /// taken and waiting is dropped at its turn, and none is ever applied under the new epoch. Their acknowledgement is a plain one, so
+    /// the page puts nothing back (fix C acts only on a refusal). Called only after the write succeeded: a cover with no write would drop
+    /// the changes those reports carry.
+    func coverReportsTheReadHolds(_ cover: WholeWriteReportCover?) {
+        guard let cover else { return }
+        if cover.held {
+            DebugLog.alwaysPersisted("[LiveSave] the read was made while the page held its typing back: what was pending stays for the re-tag")
+        }
+        reportApplier.coverReportsTheReadHolds(session: cover.session, through: cover.through)
+    }
+}
+
 extension BlockSyncService: ReportApplierSink {
     // MARK: ReportApplierSink
 
@@ -74,7 +113,8 @@ extension BlockSyncService: ReportApplierSink {
     func applyReportBatch(
         ticket: WriterTicket, stamp: BlockWriteStamp, changes: BlockChanges,
         abandonAfterTurn: @escaping @MainActor () -> Bool,
-        onApplied: @escaping @MainActor ([String: String]) async -> Void
+        onApplied: @escaping @MainActor ([String: String]) async -> Void,
+        onStaleEpochRefusal: @escaping @MainActor () -> Void = {}
     ) async {
         guard let database = projectDatabase, let projectId, let webView else {
             ticket.settleIfOpen(.noBatch)
@@ -86,7 +126,8 @@ extension BlockSyncService: ReportApplierSink {
         await SystemWriteScope.$heldEditorSeq.withValue(ticket.seq) {
             await applyFetchedBatch(
                 ticket: ticket, changes: changes, stamp: stamp, webView: webView, database: database, projectId: projectId,
-                abandonAfterTurn: abandonAfterTurn, abandonOutcome: .empty, onApplied: onApplied)
+                abandonAfterTurn: abandonAfterTurn, abandonOutcome: .empty, onApplied: onApplied,
+                onStaleEpochRefusal: onStaleEpochRefusal)
         }
     }
 

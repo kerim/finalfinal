@@ -290,6 +290,9 @@ extension ProjectDatabase {
     ///      (the "user deleted the root heading, revealing an existing child" case, where
     ///      binding the anchor would misattribute that other heading's content to the anchor's
     ///      id instead of leaving both to resolve independently).
+    /// A § section's zoom root (t-1a8f1b2b: a double-click on a § card) is its section-break row: it binds to the first non-empty
+    /// new block when that is a section break too (a break has no title or level for (c)), so the root keeps its id across the zoomed
+    /// save instead of losing it and ending the zoom.
     static func resolveAnchorHeading(
         existing: [Block],
         newBlocks: [Block],
@@ -297,7 +300,7 @@ extension ProjectDatabase {
     ) -> (preserved: PreservedHeading, newIndex: Int)? {
         guard let anchorId else { return nil }
         guard let anchorBlock = existing.first(where: { $0.id == anchorId }),
-              anchorBlock.blockType == .heading,
+              anchorBlock.blockType == .heading || anchorBlock.isPseudoSection,
               !anchorBlock.isNotes, !anchorBlock.isBibliography else {
             return nil
         }
@@ -305,6 +308,9 @@ extension ProjectDatabase {
             return nil
         }
         let candidate = newBlocks[newIndex]
+        if anchorBlock.isPseudoSection {
+            return candidate.isPseudoSection ? (PreservedHeading(from: anchorBlock), newIndex) : nil
+        }
         guard candidate.blockType == .heading, !candidate.isNotes, !candidate.isBibliography else {
             return nil
         }

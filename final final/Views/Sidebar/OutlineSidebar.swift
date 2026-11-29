@@ -46,6 +46,9 @@ struct OutlineSidebar: View {
     /// click queue up against an in-flight transition). No default: every call site (this
     /// file's own `#Preview` included) states its value explicitly.
     let canZoomOut: Bool
+    /// F-C2: called when a double-click asks for a zoom into the Notes or Bibliography section, which is refused; the pane shows the
+    /// notice (`EditorViewState.showZoomRefusedForManagedSection`). Nil (a preview): the refusal stays silent.
+    var onZoomRefusedManaged: ((_ isNotes: Bool) -> Void)?
     /// Called when drag operation starts - use to suppress sync
     var onDragStarted: (() -> Void)?
     /// Called when drag operation ends - use to resume sync
@@ -472,18 +475,13 @@ struct OutlineSidebar: View {
                 onScrollToSection(section.id)
             },
             onDoubleClick: { receivedMode in
-                // Prevent zoom on managed sections — zoom filters these out,
-                // producing empty content that destroys them on flush
-                guard !section.isBibliography && !section.isNotes else { return }
-
-                if zoomedSectionId == section.id {
-                    // Zoom out if already zoomed to this section
-                    onZoomOut?()
-                } else {
-                    // Pseudo-sections always use shallow zoom (show only the pseudo-section itself)
-                    // Regular sections use the received mode (full or shallow based on Option key)
-                    let mode = section.isPseudoSection ? .shallow : receivedMode
-                    onZoomToSection?(section.id, mode)
+                switch Self.doubleClickAction(
+                    isNotes: section.isNotes, isBibliography: section.isBibliography,
+                    isPseudoSection: section.isPseudoSection, isZoomedSection: zoomedSectionId == section.id,
+                    receivedMode: receivedMode) {
+                case .refuseManaged(let isNotes): onZoomRefusedManaged?(isNotes)
+                case .zoomOut: onZoomOut?()
+                case .zoomIn(let mode): onZoomToSection?(section.id, mode)
                 }
             },
             onSectionUpdated: onSectionUpdated,
@@ -794,4 +792,24 @@ struct SectionTitleTooltip: View {
     .frame(width: 300, height: 500)
     .environment(ThemeManager.shared)
     .environment(GoalColorSettingsManager.shared)
+}
+
+/// What a double-click on a section card does (review #29: the decision the card's closure makes, testable without the view).
+enum OutlineCardDoubleClickAction: Equatable {
+    /// The Notes or Bibliography card: refused with a notice (a zoom would filter the section out and destroy it on the next save).
+    case refuseManaged(isNotes: Bool)
+    /// The card of the section the editor is zoomed into: zoom out.
+    case zoomOut
+    /// Any other card: zoom in (a pseudo-section always shallow, the others in the mode the click asked for).
+    case zoomIn(ZoomMode)
+}
+
+extension OutlineSidebar {
+    static func doubleClickAction(
+        isNotes: Bool, isBibliography: Bool, isPseudoSection: Bool, isZoomedSection: Bool, receivedMode: ZoomMode
+    ) -> OutlineCardDoubleClickAction {
+        if isNotes || isBibliography { return .refuseManaged(isNotes: isNotes) }
+        if isZoomedSection { return .zoomOut }
+        return .zoomIn(isPseudoSection ? .shallow : receivedMode)
+    }
 }

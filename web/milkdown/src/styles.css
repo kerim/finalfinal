@@ -102,9 +102,9 @@ body {
    from this hint too, matching the click handler's own reach.
 
    `:not([data-managed])` excludes the auto-generated Bibliography and Notes headings:
-   HeadingZoomClickRouter.decide() (Swift) always drops a ⌘-click on one of these
-   ("managed section -- zoom would destroy it"), so the hint must not promise an action
-   that silently does nothing. `data-managed` is a block-id-plugin.ts decoration, driven by
+   HeadingZoomClickRouter.decide() (Swift) refuses a ⌘-click on one of these with a notice
+   (`.refuseManaged`: a zoom would destroy the section), so the hint must not promise a zoom
+   that never happens. `data-managed` is a block-id-plugin.ts decoration, driven by
    Swift's isBibliography/isNotes flags (Block.swift) threaded through
    setContentWithBlockIds's `managedBlockIds` option -- see that function's and
    setManagedBlockIds's doc comments. This replaced an earlier `.auto-bib-marker`

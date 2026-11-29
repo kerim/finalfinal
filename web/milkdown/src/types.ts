@@ -92,6 +92,8 @@ declare global {
     FinalFinal: {
       setContent: (markdown: string, options?: { scrollToStart?: boolean; cloakToken?: number }) => void;
       getContent: () => string;
+      /** Review fix 2 (t-c51215b8): the read a whole-document write makes, with the token its re-tag hands back. */
+      getContentForWholeWrite: () => { markdown: string; token: number; zoomed: boolean; mode: 'richtext' };
       setFocusMode: (enabled: boolean) => void;
       /** Typewriter scrolling. Swift sends `focusMode && typewriterScrollingEnabled`;
        *  `lineOffset` is whole lines, clamped to [-10, 10] on both sides. */
@@ -202,7 +204,14 @@ declare global {
       releaseReportHold: () => void;
       applyBlocks: (blocks: Block[]) => void;
       confirmBlockIds: (mapping: Record<string, string>) => void;
-      syncBlockIds: (orderedIds: string[], zoomMode: boolean, expected?: ExpectedBlockMeta[]) => void;
+      syncBlockIds: (
+        orderedIds: string[],
+        zoomMode: boolean,
+        expected?: ExpectedBlockMeta[],
+        options?: { wholeDocumentWrite?: boolean; readToken?: number; managedBlockIds?: string[] }
+      ) => void;
+      /** Round 4c (fix B): the zoomed footnote insertion's mini-Notes tail, in one transaction (api-zoom-notes.ts). */
+      replaceZoomNotesTail: (markdown: string) => boolean;
       setContentWithBlockIds: (
         markdown: string,
         blockIds: string[],

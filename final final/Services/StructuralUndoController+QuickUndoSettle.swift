@@ -201,7 +201,9 @@ extension StructuralUndoController {
         editorState.efJobRegistry.markSettled(key)
         efSlots.markFallback(opId)
         liftOverlay(of: opId, ifOwned: epochUnmoved, editorState: editorState)
-        await editorState.flushLiveContentToDatabase { [weak self] in await self?.blockSyncService?.fetchContentFromWebView() }
+        await editorState.flushLiveContentToDatabase(caller: .quickUndoFallback) { [weak self] in
+            await self?.blockSyncService?.fetchContentForWholeWrite()
+        }
         forgetCommittedDerivedState()   // the flush rewrote the Notes rows from the editor's text
         editorState.refreshSections()
     }

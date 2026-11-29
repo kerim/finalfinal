@@ -656,7 +656,7 @@ class EditorViewState {
 
     // MARK: - Sidebar State (Phase 1.6)
     var sections: [SectionViewModel] = [] {
-        didSet { invalidateOutlineCache(); noteLocalSectionsWrite() }
+        didSet { invalidateOutlineCache(); noteLocalSectionsWrite(); rememberBreakCards() }
     }
     var statusFilter: SectionStatus?
     var headerLevelFilter: Int?
@@ -1007,6 +1007,18 @@ class EditorViewState {
     @ObservationIgnored
     private var isShowingOutlineSnapshot = false
 
+    // MARK: - Selection State
+
+    /// Word count of the current editor text selection, or nil when nothing is selected.
+    /// Fed by the selectionChanged push from both editors; counted with the same
+    /// MarkdownUtils rules as the document total so the two numbers agree.
+    var selectedWordCount: Int?
+
+}
+
+// MARK: - Outline cache and observation (the cache's stored properties are in the class body)
+
+extension EditorViewState {
     private func noteLocalSectionsWrite() {
         if !isShowingOutlineSnapshot { localSectionsWriteCount &+= 1 }
     }
@@ -1149,14 +1161,6 @@ class EditorViewState {
             if vm.parentId != newParentId { vm.parentId = newParentId }
         }
     }
-
-    // MARK: - Selection State
-
-    /// Word count of the current editor text selection, or nil when nothing is selected.
-    /// Fed by the selectionChanged push from both editors; counted with the same
-    /// MarkdownUtils rules as the document total so the two numbers agree.
-    var selectedWordCount: Int?
-
 }
 
 extension EditorViewState {

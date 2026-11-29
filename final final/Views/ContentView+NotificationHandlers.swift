@@ -633,6 +633,7 @@ extension ContentView {
         // zoom in, hooked at the call site rather than inside EditorViewState+Zoom.swift's
         // zoomToSection() itself -- matches the zoom-out barrier's placement below.
         unifiedUndoService.invalidateAll(reason: reason)
+        TestMode.armAutoBackupIdleSeamAtZoomIn()   // UI-test seam (feedback round 4b, e2e E1); a no-op in every normal launch
         findBarState.clearSearch()
         let zoomInStart = Date()
         // Phase 5 job A7: Rich Text takes the carried path (ContentView+ZoomTransition.swift); it falls back to the lines below itself.
@@ -642,7 +643,7 @@ extension ContentView {
         }
         editorState.contentState = .zoomTransition
         Task {
-            await editorState.zoomToSection(sectionId, mode: mode)
+            await editorState.withZoomWorkingSign { await editorState.zoomToSection(sectionId, mode: mode) }   // feedback round 3, item 2
             await blockSyncService.pushBlockIds(for: editorState.zoomedBlockRange)
             await annotationSyncService.syncNow(editorState.content)
             editorState.contentState = .idle
@@ -721,13 +722,16 @@ extension ContentView {
             // The carried zoom out (EditorViewState+ZoomTransition.swift); false = the page could not begin: today's path, unchanged.
             // A carried zoom out is back to `.idle` itself (a rebuild may have started since), so the state is not touched after it.
             var setsIdle = true
-            if !carried {
-                await editorState.zoomOut(restoreScrollToSectionId: savedSectionId)
-            } else if await editorState.zoomOutCarried(restoreScrollToSectionId: savedSectionId) {
-                setsIdle = false
-            } else {
-                editorState.contentState = .zoomTransition
-                await editorState.zoomOut(restoreScrollToSectionId: savedSectionId)
+            // Feedback round 3, item 2: the working sign once the zoom out has taken a second, on every road.
+            await editorState.withZoomWorkingSign {
+                if !carried {
+                    await editorState.zoomOut(restoreScrollToSectionId: savedSectionId)
+                } else if await editorState.zoomOutCarried(restoreScrollToSectionId: savedSectionId) {
+                    setsIdle = false
+                } else {
+                    editorState.contentState = .zoomTransition
+                    await editorState.zoomOut(restoreScrollToSectionId: savedSectionId)
+                }
             }
             DebugLog.log(.zoom, "[ZoomClick] zoomOut() settled in \(Date().timeIntervalSince(zoomOutStart))s")
             if setsIdle { editorState.contentState = .idle }
@@ -754,8 +758,9 @@ extension ContentView {
 
     /// Handles a Cmd-click on a heading in the editor (heading-zoom-click-handler.ts, via the
     /// `zoomHeadingClicked` message and `.zoomHeadingClicked` notification). Always-on -- no
-    /// Focus Mode gate anywhere in this path; the only gate is `contentState == .idle`, applied
-    /// inside `HeadingZoomClickRouter.decide`.
+    /// Focus Mode gate anywhere in this path. `HeadingZoomClickRouter.decide` holds the click while a
+    /// switch, a zoom or one of `zoomBusyStates` runs, refuses Notes/Bibliography with a notice, and
+    /// drops it only during a project switch.
     @MainActor
     func handleZoomHeadingClicked(_ notification: Notification) {
         guard let blockId = notification.userInfo?["blockId"] as? String else {
@@ -783,6 +788,9 @@ extension ContentView {
             // Phase 5 job A7: a switch or a zoom is running. The click is decided again, from the top, once it is over.
             DebugLog.log(.zoom, "[ZoomClick] Cmd-click on \(blockId) held: \(reason)")
             editorState.holdZoomUntilTransitionEnds { handleZoomHeadingClicked(notification) }
+        case .refuseManaged(let isNotes):
+            // F-C2: a Cmd-click on the Notes or Bibliography heading says why it does not zoom.
+            editorState.showZoomRefusedForManagedSection(isNotes: isNotes)
         case .zoomIn(let id, let mode):
             performUserZoomIn(id, mode: mode, reason: "user zoomed in (heading Cmd-click)")
         case .zoomOut:

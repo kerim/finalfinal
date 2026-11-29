@@ -193,7 +193,9 @@ describe('detectChanges — atDocumentStart flag on position-0 inserts', () => {
       expect(firstInsert?.afterBlockId).toBeUndefined();
       expect(firstInsert?.beforeBlockId).toBe('real-para-id');
       expect(secondInsert?.afterBlockId).toBe(firstInsert?.tempId);
-      expect(secondInsert?.beforeBlockId).toBeUndefined();
+      // Plan v2 F1 (break-zoom-notes): every insert now also names the next real, non-managed block, for Swift's placement when
+      // its `afterBlockId` never gets a row (here: the first block's temp id). Before F1 this was never set with `afterBlockId`.
+      expect(secondInsert?.beforeBlockId).toBe('real-para-id');
     });
   });
 });

@@ -171,6 +171,18 @@ export interface TextChange {
   insert: string;
 }
 
+/** `text` with `changes` applied (sorted, disjoint, in `text`'s offsets), or null when they are not sorted and disjoint or fall outside it. */
+export function applyTextChanges(text: string, changes: readonly TextChange[]): string | null {
+  let result = '';
+  let at = 0;
+  for (const change of changes) {
+    if (change.from < at || change.to < change.from || change.to > text.length) return null;
+    result += text.slice(at, change.from) + change.insert;
+    at = change.to;
+  }
+  return result + text.slice(at);
+}
+
 /** The most line-level edits (lines deleted plus lines inserted) the refined diff will follow; beyond it one span covers the middle. */
 const REFINED_LINE_EDIT_LIMIT = 2000;
 /** The most character-level edits it follows inside ONE changed line-run, and the longest run (old plus new characters) it tries. */

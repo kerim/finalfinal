@@ -286,6 +286,25 @@ const emptyDocumentGuardPlugin = $prose(
     })
 );
 
+/**
+ * t-c51215b8 (plan v2 F-B1): a break that took the place of the empty line the caret was on (the /break command on a line of its
+ * own, the Insert Section Break menu item on an empty line) leaves the caret in an empty body paragraph directly after the break:
+ * the next block when that is an empty paragraph, otherwise a new one put there. Left to ProseMirror, the caret went to the next
+ * textblock, so typing at once went INTO the heading after the break (`# Notes`, the next chapter's title) or onto the front of the
+ * next paragraph; at the end of the document the break itself stayed selected and the typing replaced it. `breakPos` is the
+ * break's position in `tr.doc`.
+ */
+export function caretIntoParagraphAfterBreak(tr: Transaction, breakPos: number): Transaction {
+  const breakNode = tr.doc.nodeAt(breakPos);
+  if (!breakNode) return tr;
+  const paragraph = tr.doc.type.schema.nodes.paragraph;
+  const after = breakPos + breakNode.nodeSize;
+  const next = tr.doc.nodeAt(after);
+  const nextIsEmptyParagraph = next !== null && next.type === paragraph && next.content.size === 0;
+  const withParagraph = nextIsEmptyParagraph ? tr : tr.insert(after, paragraph.create());
+  return withParagraph.setSelection(TextSelection.create(withParagraph.doc, after + 1));
+}
+
 // Export the plugin array
 export const sectionBreakPlugin: MilkdownPlugin[] = [
   remarkPlugin,

@@ -43,11 +43,29 @@ final class TransitionHoldState {
     /// The one zoom held behind a transition (the newest press replaces an older one: the last wish wins), and the task waiting to run it.
     var heldZoom: (@MainActor () -> Void)?
     var heldZoomTask: Task<Void, Never>?
+    /// Review #29 (t-c51215b8): how long a held zoom waits while the editor is in one of `zoomBusyStates` before it gives up. The
+    /// production value is `EditorViewState.transitionIdleWaitTimeout` (15 s); a unit test sets a short one.
+    var busyWaitLimit: Duration = EditorViewState.transitionIdleWaitTimeout
     /// Undo across a zoom (docs/architecture/unified-undo.md): the number of Cmd-Z / Cmd-Shift-Z presses that were made while the editor was
     /// ZOOMED and have not finished (raised in `StructuralUndoController.handleStructuralRequest`, before the press waits at the gate, and
     /// lowered when it has answered). A zoom pressed meanwhile is held (`zoomMustWaitForTransition`), so the press never meets a zoom state
     /// that changes under it: an Exit Zoom there would zoom the user out in the middle of the press, or a re-zoom would undo it.
     var zoomedUndoPresses = 0
+    /// Feedback round 3, item B: every § card an Outline reading has shown, by id: where it was and what it was called
+    /// (`EditorViewState.rememberBreakCards`). A § card pressed just before its row was replaced (a zoomed save gives the § rows in its
+    /// range new ids) is found again from this, even after a newer reading has dropped the card (`resolveOutlineCardId`).
+    var knownBreakCards: [String: OutlineCardIdentity] = [:]
+    /// Feedback round 3, item 2: how many user zooms are running (a zoom in can run a zoom out first); only the outermost shows the
+    /// working sign (`withZoomWorkingSign`).
+    var zoomWorkingSignDepth = 0
+    /// t-1a8f1b2b (hold-zoom verdict): every Cmd-Z / Cmd-Shift-Z press that has reached Swift and not yet been answered, zoomed or not,
+    /// on the quick and the slow route, in both editors (raised in `StructuralUndoController.handleStructuralRequest` before the press
+    /// waits at the gate, lowered after its answer has reached the page, which is when the page's undo latch lets go). Read through
+    /// `EditorViewState.structuralPressPending`.
+    var structuralPresses = 0
+    /// When the page last refused a zoom's begin because a press is latched there (`pressLatched` in Rich Text, `latched` in Markdown):
+    /// the press was made and its request has not reached Swift yet. Counts as pending for `EditorViewState.pageLatchGrace`.
+    var pageLatchedPressSeenAt: ContinuousClock.Instant?
     /// Undo across a zoom: the ids `UnifiedUndoService.carryAcrossZoomOut` kept for the zoom OUT now under way (set by `performUserZoomOut`,
     /// consumed by the page swap, which hands them to the page as an argument of that one call).
     var zoomOutCarry: (undo: UUID?, redo: UUID?)?
@@ -112,6 +130,7 @@ extension EditorViewState {
         switch await blockSync.beginTransition() {
         case .notStarted(let reason):
             DebugLog.alwaysPersisted("[TRANS] fallback=beginFailed kind=\(label) reason=\(reason)")
+            notePageLatchedPress(reason: reason) // a Cmd-Z the page has latched: the zoom's caller holds it instead (hold-zoom verdict)
             return .legacy
         case .barrierTimedOut:
             toastCenter.show(ToastFactory.zoomCancelledBehindEarlierChange())
@@ -140,6 +159,11 @@ extension EditorViewState {
     /// Zoom OUT with the typing carried across (Rich Text). Returns false, having changed nothing, when the page could not begin (the
     /// caller then runs today's `zoomOut`); true when the zoom out ran or was abandoned.
     func zoomOutCarried(restoreScrollToSectionId: String?) async -> Bool {
+        // Feedback round 3, item 2: a zoom out that runs past a second shows the working sign until it is done.
+        await withZoomWorkingSign { await zoomOutCarriedUnsigned(restoreScrollToSectionId: restoreScrollToSectionId) }
+    }
+
+    private func zoomOutCarriedUnsigned(restoreScrollToSectionId: String?) async -> Bool {
         if editorMode == .source { return await zoomOutCarriedMarkdown() } // Phase 5 job A8
         await awaitPendingStructuralJobs()
         guard zoomedSectionId != nil else { return true }
@@ -230,17 +254,33 @@ extension EditorViewState {
     /// Zoom IN with the typing carried across (Rich Text). Typing in blocks outside the zoomed range comes back from the page as an
     /// ordinary batch, written after the state is `.idle` again. Returns false, having changed nothing, when the page could not begin
     /// (the caller then runs today's `zoomToSection`); true when the zoom ran or was abandoned.
-    func zoomToSectionCarried(_ sectionId: String, mode: ZoomMode) async -> Bool {
-        if editorMode == .source { return await zoomToSectionCarriedMarkdown(sectionId, mode: mode) } // Phase 5 job A8
+    func zoomToSectionCarried(_ cardId: String, mode: ZoomMode) async -> Bool {
+        // Feedback round 3, item 2: a zoom that runs past a second shows the working sign until it is done.
+        await withZoomWorkingSign { await zoomToSectionCarriedUnsigned(cardId, mode: mode) }
+    }
+
+    private func zoomToSectionCarriedUnsigned(_ cardId: String, mode: ZoomMode) async -> Bool {
+        if editorMode == .source { return await zoomToSectionCarriedMarkdown(cardId, mode: mode) } // Phase 5 job A8
         await awaitPendingStructuralJobs()
         guard let blockSync = blockSyncService, projectDatabase != nil, currentProjectId != nil else { return false }
-        // Zoomed into another section: out first, carried, as its own transition.
+        // Feedback round 3, item B: the card's section, found again when the card is stale (a zoomed save gave its § row a new id).
+        // Unknown: today's path shows the notice.
+        guard var sectionId = resolveOutlineCardId(cardId) else { return false }
+        // Feedback round 4: zoomed into another section, straight there in ONE transition, never through the whole book
+        // (EditorViewState+ZoomAcross.swift). Nil: the editor was no longer zoomed when the hop had its turn: a zoom in from the whole book.
         if zoomedSectionId != nil && zoomedSectionId != sectionId {
-            guard await zoomOutCarried(restoreScrollToSectionId: nil) else { return false }
-            guard zoomedSectionId == nil else { return true } // the zoom out was abandoned
+            if let outcome = await zoomAcrossCarried(blockSync, sectionId: sectionId, mode: mode) { return outcome }
+            guard let again = resolveOutlineCardId(sectionId) else { return false }
+            sectionId = again
         }
-        // Anything today's path handles by aborting (an unknown section) is left to it.
-        guard sections.contains(where: { $0.id == sectionId }) else { return false }
+        // Anything today's path handles by aborting (an unknown section) is left to it. A section found again from a stale card is in
+        // the rows, not yet in `sections` (the Outline's next reading).
+        guard sections.contains(where: { $0.id == sectionId }) || outlineRowExists(sectionId) else { return false }
+        return await zoomInCarriedFromWholeBook(blockSync, sectionId: sectionId, mode: mode)
+    }
+
+    /// Steps 1 to 7 of a zoom in from the whole book (the editor is not zoomed).
+    private func zoomInCarriedFromWholeBook(_ blockSync: BlockSyncService, sectionId: String, mode: ZoomMode) async -> Bool {
         transitionHolds.zoomRunning = true
         defer { transitionHolds.zoomRunning = false }
         let token: Int
@@ -269,6 +309,7 @@ extension EditorViewState {
         do {
             guard let built = try buildZoomInTarget(sectionId: sectionId, mode: mode, db: db, pid: pid) else { // step 5
                 await abandonZoomIn(blockSync, token: token)
+                toastCenter.show(ToastFactory.zoomSectionNotFound()) // t-1a8f1b2b: never a silent "zoom does nothing"
                 return
             }
             target = built
@@ -313,7 +354,7 @@ extension EditorViewState {
     /// (they are read from the same rows). Without it every carried zoom set off a section sync today's path never ran; in the first A/B
     /// runs that showed as the zoomed chapter's section rows swept at the next switch to Markdown. Waiting for the paint instead, as
     /// today's path does, cost 100 to 700 ms per zoom in the A/B runs (the acknowledgement often came before the wait began).
-    private func noteSwappedContent(_ markdown: String) {
+    func noteSwappedContent(_ markdown: String) {
         sectionSyncService?.noteContentAlreadySynced(markdown)
         noteSwiftCopyReplaced()   // round 3: called on the line before each swap's `content = ...` (both zoom swaps): the copy is replaced
     }

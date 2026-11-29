@@ -160,6 +160,7 @@ struct OutlineSidebarPane: View {
                 onZoomToSection: onZoomToSection,
                 onZoomOut: onZoomOutFromSidebar,
                 canZoomOut: editorState.zoomExitClickable,
+                onZoomRefusedManaged: { isNotes in editorState.showZoomRefusedForManagedSection(isNotes: isNotes) },
                 onDragStarted: onDragStarted,
                 onDragEnded: onDragEnded,
                 onDuplicateSection: onDuplicateSection,

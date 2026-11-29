@@ -165,8 +165,8 @@ struct ZoomExitPillTests {
 
     /// The Exit Zoom controls (status bar chevron, breadcrumb, the sidebar's own exit) are disabled everywhere but idle, except while a
     /// structural sequence runs on a zoomed editor: a click then goes into `performUserZoomOut`, which holds it. A zoom OUT must wait
-    /// in that state too, but the heading Cmd-click router still reads `zoomMustWaitForTransition`, which does not include it (it drops
-    /// such a click, as before).
+    /// in that state too, and since F-C2 (break-zoom-notes) `zoomMustWaitForTransition` includes it, so the heading Cmd-click router
+    /// holds such a click too.
     @Test("zoomExitClickable: idle and a zoomed structural sequence; every other state stays disabled")
     func zoomExitClickableStates() {
         let editorState = EditorViewState()
@@ -186,7 +186,8 @@ struct ZoomExitPillTests {
         editorState.zoomedSectionId = "sec-1"
         editorState.contentState = .structuralUndo
         #expect(editorState.zoomOutMustWait, "an Exit Zoom click during the sequence is held")
-        #expect(!editorState.zoomMustWaitForTransition, "the heading Cmd-click router's input is unchanged")
+        #expect(editorState.zoomMustWaitForTransition,
+                "F-C2 (break-zoom-notes): a heading Cmd-click during a structural sequence is now held too (.structuralUndo is a zoomBusyState)")
         editorState.contentState = .idle
         #expect(!editorState.zoomOutMustWait)
     }

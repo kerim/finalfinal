@@ -1,0 +1,243 @@
+{
+  "scenario": "S16",
+  "goldenKey": "g1",
+  "events": [
+    {
+      "kind": "push",
+      "golden": "g1",
+      "preserveUserBlocks": false
+    },
+    {
+      "kind": "report",
+      "es": 1,
+      "changes": {
+        "updates": [
+          {
+            "id": "g05",
+            "textContent": "S16 after the first break. P3 follows the first break and cites a note.",
+            "markdownFragment": "S16 after the first break. P3 follows the first break and cites a note.[^1]",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "report",
+      "es": 2,
+      "changes": {
+        "updates": [
+          {
+            "id": "g09",
+            "textContent": "S16 after the second break. P6 opens the third part.",
+            "markdownFragment": "S16 after the second break. P6 opens the third part.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "report",
+      "es": 3,
+      "changes": {
+        "updates": [],
+        "inserts": [
+          {
+            "tempId": "temp-1",
+            "blockType": "paragraph",
+            "textContent": "",
+            "markdownFragment": "",
+            "afterBlockId": "g09",
+            "beforeBlockId": "g10"
+          }
+        ],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "report",
+      "es": 4,
+      "changes": {
+        "updates": [
+          {
+            "id": "temp-1",
+            "textContent": "S16 new paragraph after the second break.",
+            "markdownFragment": "S16 new paragraph after the second break.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 4,
+      "idMapping": {
+        "temp-1": "perm-3-1"
+      }
+    },
+    {
+      "kind": "report",
+      "es": 5,
+      "changes": {
+        "updates": [],
+        "inserts": [
+          {
+            "tempId": "temp-2",
+            "blockType": "paragraph",
+            "textContent": "",
+            "markdownFragment": "",
+            "afterBlockId": "g05",
+            "beforeBlockId": "g06"
+          }
+        ],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 5,
+      "idMapping": {
+        "temp-2": "perm-5-1"
+      }
+    },
+    {
+      "kind": "push",
+      "golden": "g2",
+      "preserveUserBlocks": true
+    },
+    {
+      "kind": "report",
+      "es": 6,
+      "changes": {
+        "updates": [
+          {
+            "id": "perm-5-1",
+            "textContent": "S16 typed while the Notes push was built.",
+            "markdownFragment": "S16 typed while the Notes push was built.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 6,
+      "idMapping": {}
+    }
+  ],
+  "pageTopLevel": [
+    {
+      "id": "g01",
+      "type": "heading",
+      "text": "Impact on Language"
+    },
+    {
+      "id": "g02",
+      "type": "paragraph",
+      "text": "P1 opens the chapter on language."
+    },
+    {
+      "id": "g03",
+      "type": "paragraph",
+      "text": "P2 closes the opening part."
+    },
+    {
+      "id": "g04",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g05",
+      "type": "paragraph",
+      "text": "S16 after the first break. P3 follows the first break and cites a note."
+    },
+    {
+      "id": "perm-5-1",
+      "type": "paragraph",
+      "text": "S16 typed while the Notes push was built."
+    },
+    {
+      "id": "g06",
+      "type": "paragraph",
+      "text": "P4 is the middle of the second part."
+    },
+    {
+      "id": "g07",
+      "type": "paragraph",
+      "text": "P5 ends the second part."
+    },
+    {
+      "id": "g08",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g09",
+      "type": "paragraph",
+      "text": "S16 after the second break. P6 opens the third part."
+    },
+    {
+      "id": "perm-3-1",
+      "type": "paragraph",
+      "text": "S16 new paragraph after the second break."
+    },
+    {
+      "id": "g10",
+      "type": "paragraph",
+      "text": ""
+    },
+    {
+      "id": "g11",
+      "type": "heading",
+      "text": "Recognition"
+    },
+    {
+      "id": "g12",
+      "type": "paragraph",
+      "text": "P7 is in the second chapter and cites a note."
+    },
+    {
+      "id": "g13",
+      "type": "heading",
+      "text": "Notes"
+    },
+    {
+      "id": "g14",
+      "type": "paragraph",
+      "text": " The first note."
+    },
+    {
+      "id": "g2new01",
+      "type": "paragraph",
+      "text": " "
+    },
+    {
+      "id": "g15",
+      "type": "paragraph",
+      "text": " The second note."
+    },
+    {
+      "id": "gbib01",
+      "type": "heading",
+      "text": "Bibliography"
+    },
+    {
+      "id": "gbib02",
+      "type": "paragraph",
+      "text": "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+    }
+  ],
+  "expectedTexts": [
+    "S16 after the first break. ",
+    "S16 after the second break. ",
+    "S16 new paragraph after the second break.",
+    "S16 typed while the Notes push was built."
+  ]
+}

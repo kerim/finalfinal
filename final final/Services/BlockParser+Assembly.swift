@@ -507,6 +507,15 @@ extension BlockParser {
         let nonEmpty: Bool
     }
 
+    /// t-c51215b8 (B2): whether a row's fragment is only the empty-line marker the stock Milkdown serializer writes for an empty
+    /// paragraph that is not the document's last node (`<br />`, also accepted as `<br/>` and `<br>`): the page shows such a row as a
+    /// BLANK paragraph. Used only when ids are aligned (`alignmentPairs`); the stored text, the word count, the close check and
+    /// `extractTextContent` are unchanged.
+    static func isBlankParagraphFragment(_ fragment: String) -> Bool {
+        let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == "<br />" || trimmed == "<br/>" || trimmed == "<br>"
+    }
+
     /// Single source of truth for "which blocks get a top-level PM id, and what they're
     /// expected to be" — idsForProseMirrorAlignment delegates here TOTALLY (see below), so the
     /// id array and the metadata array cannot drift apart in count/order by construction.
@@ -528,7 +537,11 @@ extension BlockParser {
             if mergesIntoPreviousList(
                 isListBlock: isListBlock, type: block.blockType, signature: signature,
                 prevType: prevListType, prevSignature: prevListSignature) { continue }
-            let nonEmpty = !block.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            // t-c51215b8 (B2): an empty line the whole-document save stored as `<br />` is a BLANK paragraph on the page. Its
+            // textContent is the marker text itself, so without this the page's empty paragraph would fail the "expected non-blank"
+            // check, the id would be withheld at every load and the page would insert a second row, leaving this one behind (a ghost).
+            let nonEmpty = !(block.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || isBlankParagraphFragment(block.markdownFragment))
             result.append((block.id, BlockAlignmentMeta(blockType: block.blockType.rawValue, nonEmpty: nonEmpty)))
             prevListType = isListBlock ? block.blockType : nil
             prevListSignature = isListBlock ? signature : nil

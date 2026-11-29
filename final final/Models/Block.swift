@@ -521,11 +521,11 @@ struct BlockInsert: Codable, Sendable {
     let headingLevel: Int?
     let afterBlockId: String?   // Insert after this block
     let atDocumentStart: Bool?  // True when this block is literal doc position 0
-    /// t-ef12ff75, Rich Text zoom only: the first block AFTER this one that already has a row (a real, non-`temp-` id). Sent when the new
-    /// block is the zoomed view's first block, which has no block before it (no `afterBlockId`) and, in zoom mode, never claims
-    /// `atDocumentStart` (the zoomed view's start is not the book's). `resolveInsertPlacement` puts the row just before it, between that
-    /// row and the row that sits before it in the whole book; without it such an insert landed at the END of the book. Never set together
-    /// with `afterBlockId`. Absent on the wire (every older batch, every non-zoom insert) decodes as nil.
+    /// Rich Text only: the first block AFTER this one that already has a row (a real, non-`temp-` id, never Notes or Bibliography).
+    /// Two uses: (1) t-ef12ff75, the zoomed view's first block, which has no `afterBlockId` and in zoom mode never claims
+    /// `atDocumentStart`: `resolveInsertPlacement` puts the row just before this block; (2) plan v2 F1 (break-zoom-notes), every other
+    /// Rich Text insert, set ALONGSIDE `afterBlockId`: used only when the `afterBlockId` has no row (`unanchoredReplacement`), and then
+    /// only if it is a body row. Absent on the wire (Markdown inserts, older batches) decodes as nil.
     let beforeBlockId: String?
     /// t-b097670d, Markdown per-block writer only (Rich Text payloads never carry either field; absent on the wire decodes as nil):
     /// the id of a heading row that THIS SAME BATCH deletes, whose status, tags and goals the new row takes over. Honoured only

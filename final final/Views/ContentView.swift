@@ -315,14 +315,13 @@ struct ContentView: View {
             #endif
             escapeLadder.findBarState = findBarState
             escapeLadder.editorState = editorState
-            DocumentManager.shared.flushBeforeExport = { [weak editorState] in
+            DocumentManager.shared.flushBeforeExport = { [weak editorState = editorState] in
                 guard let editorState else { return }
                 // See EditorViewState+Zoom.swift's flushLiveContentToDatabase(currentContent:)
                 // for why a full re-parse (not the incremental block-sync diff) is needed
                 // here -- it silently drops pure block moves.
-                await editorState.flushLiveContentToDatabase {
-                    await editorState.blockSyncService?.fetchContentFromWebView()
-                }
+                // Feedback round 3 (A2, A3): held until a switch or zoom has finished; in Markdown the Markdown text.
+                await editorState.liveSaveForCommand(caller: .export)
             }
             structuralUndoController.configure(
                 editorState: editorState,

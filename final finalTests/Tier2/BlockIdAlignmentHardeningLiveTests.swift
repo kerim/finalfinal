@@ -32,7 +32,10 @@
 //  link/image forms are stripped -- so Swift's nonEmpty is genuinely true for this
 //  content; see block-id-plugin.ts's CONTENT_CHECK_ATOM_EXEMPTIONS comment).
 //
-//  Both tests read current position->id assignments via a small test-only JS accessor,
+//  Test 3 (t-c51215b8 R1, review #27) drives the real whole-document write (`flushLiveContentToDatabase`) with a paragraph emptied
+//  between its read and its id push, and waits (at most 5 s) for that slot to end on a real id whose row holds the page's text.
+//
+//  The tests read current position->id assignments via a small test-only JS accessor,
 //  `window.FinalFinal.__testGetBlockIds()`, added alongside this file in main.ts
 //  following the exact existing `__testSnapshot()` test-only-hook convention (read-only,
 //  delegates to the block-id plugin's pre-existing exported getAllBlockIds()).
@@ -232,6 +235,10 @@ final class BlockIdAlignmentHardeningLiveTests: XCTestCase {
             "mismatched slot must NOT be aliased onto the newly-pushed id (would silently attach a DB row's " +
             "identity to content that disagrees with it) -- got \(after[1].id)"
         )
+        // t-c51215b8 review fix 1 (review-verdict.md): this bare `syncBlockIds(…, false, …)` is NOT the push that follows a
+        // whole-document write (that one carries `wholeDocumentWrite` and the read's token), so the page keeps the pre-R1 rule it
+        // always had here: a withheld slot keeps its previous id. (This line is the test's original assertion, restored; R1's re-tag
+        // after a whole-document write is covered by the web tests in retag-whole-document-write.test.ts.)
         XCTAssertEqual(
             after[1].id, realIds[1],
             "mismatched slot should retain its previous (real, correct) id rather than taking on any new identity"
@@ -317,6 +324,77 @@ final class BlockIdAlignmentHardeningLiveTests: XCTestCase {
             stack.collector.messages.contains { $0.contains("ALIGNMENT MISMATCH") },
             "no mismatch should be reported for a correct push -- the citation exemption must prevent a false " +
             "positive, got: \(stack.collector.messages)"
+        )
+    }
+
+    // MARK: - Test 3: R1 through the real whole-document write (t-c51215b8, review #27)
+
+    /// The whole-document write (`flushLiveContentToDatabase`: the idle backup, Save Version, export) reads the page, writes every
+    /// row anew (a paragraph gets a fresh id), then pushes the new ids with the read's metadata. A paragraph emptied between the read
+    /// and the push is a slot the metadata calls non-blank: before R1 the page withheld the new id there and kept the old one, which
+    /// no row has any more, so the emptying never reached the rows. With R1 the page aligns the push against the document the write
+    /// read and reports the edit under the new id. Within 5 seconds the slot must carry a real (non-`temp-`) id whose row holds what
+    /// the page shows (an empty paragraph). The emptying is a real transaction (find, then replace all with a space, as
+    /// FootnoteExportRaceTests types); the page's reports reach the real intake through EditorTestHelper's `blockReport` relay.
+    @MainActor
+    func testWholeDocumentWrite_paragraphEmptiedBetweenReadAndPush_slotEndsOnARowHoldingThePageText() async throws {
+        let stack = try await makeStack(content: "# Heading\n\nAlpha paragraph.\n\nBeta paragraph.\n\nGamma paragraph.")
+        defer { stack.helper.webView.configuration.userContentController.removeScriptMessageHandler(forName: "errorHandler") }
+        let helper = stack.helper
+        let pid = try TestFixtureFactory.getProjectId(from: stack.db)
+
+        let blocks = try TestFixtureFactory.fetchBlocks(from: stack.db).sorted { $0.sortOrder < $1.sortOrder }
+        let realIds = BlockParser.idsForProseMirrorAlignment(blocks)
+        let content = BlockParser.assembleMarkdown(from: blocks)
+        await stack.sync.setContentWithBlockIds(markdown: content, blockIds: realIds)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let oldBetaId = try XCTUnwrap(blocks.first { $0.markdownFragment.hasPrefix("Beta") }?.id)
+        let loaded = try await readBlockIds(helper)
+        XCTAssertEqual(loaded.map(\.id), realIds, "premise: the page holds the rows' ids")
+
+        // A real EditorViewState wired as the app wires it (QuitFlushDuplicateInsertTests.makeStack's pattern).
+        let editorState = EditorViewState()
+        editorState.blockSyncService = stack.sync
+        stack.sync.editorState = editorState
+        editorState.projectDatabase = stack.db
+        editorState.currentProjectId = pid
+        editorState.content = content
+
+        await editorState.flushLiveContentToDatabase {
+            let read = await stack.sync.fetchContentForWholeWrite()
+            // Right after the read, the user empties Beta.
+            _ = try? await helper.webView.evaluateJavaScript("window.FinalFinal.find('Beta paragraph.'); true")
+            _ = try? await helper.webView.evaluateJavaScript("window.FinalFinal.replaceAll(' '); true")
+            return read
+        }
+        let pageText = try await helper.webView.evaluateJavaScript("window.FinalFinal.getContent()") as? String ?? ""
+        XCTAssertFalse(pageText.contains("Beta paragraph."), "premise: the page's Beta paragraph was emptied")
+        XCTAssertNil(try stack.db.read { try Block.fetchOne($0, key: oldBetaId) }, "premise: the write gave Beta's row a new id")
+
+        // Bounded wait: the slot (the page's third block, after the heading and Alpha) ends on a real id whose row holds the page's
+        // (empty) text.
+        let deadline = Date().addingTimeInterval(5)
+        var lastSeen = "no read yet"
+        var settled = false
+        while Date() < deadline {
+            let ids = try await readBlockIds(helper)
+            if ids.count == 4 {
+                let slotId = ids[2].id
+                let row = try stack.db.read { try Block.fetchOne($0, key: slotId) }
+                let stored = row?.textContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !slotId.hasPrefix("temp-"), row?.projectId == pid, stored == "" {
+                    settled = true
+                    break
+                }
+                lastSeen = "slot id \(slotId), its row's text \(stored.map { "\"\($0)\"" } ?? "(no row)")"
+            } else {
+                lastSeen = "\(ids.count) blocks on the page"
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(
+            settled,
+            "the emptied paragraph's slot did not end on a real id whose row holds the page's text within 5 s: \(lastSeen)"
         )
     }
 }

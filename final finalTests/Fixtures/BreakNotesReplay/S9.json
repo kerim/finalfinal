@@ -1,0 +1,217 @@
+{
+  "scenario": "S9",
+  "goldenKey": "g1",
+  "events": [
+    {
+      "kind": "push",
+      "golden": "g1",
+      "preserveUserBlocks": false
+    },
+    {
+      "kind": "report",
+      "es": 1,
+      "changes": {
+        "updates": [],
+        "inserts": [
+          {
+            "tempId": "temp-1",
+            "blockType": "section_break",
+            "textContent": "",
+            "markdownFragment": "<!-- ::break:: -->",
+            "afterBlockId": "g06",
+            "beforeBlockId": "g07"
+          },
+          {
+            "tempId": "temp-2",
+            "blockType": "paragraph",
+            "textContent": "",
+            "markdownFragment": "",
+            "afterBlockId": "temp-1",
+            "beforeBlockId": "g07"
+          }
+        ],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 1,
+      "idMapping": {
+        "temp-1": "perm-1-1",
+        "temp-2": "perm-1-2"
+      }
+    },
+    {
+      "kind": "report",
+      "es": 2,
+      "changes": {
+        "updates": [],
+        "inserts": [],
+        "deletes": [
+          "perm-1-1",
+          "perm-1-2"
+        ]
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 2,
+      "idMapping": {}
+    },
+    {
+      "kind": "report",
+      "es": 3,
+      "changes": {
+        "updates": [],
+        "inserts": [
+          {
+            "tempId": "temp-3",
+            "blockType": "section_break",
+            "textContent": "",
+            "markdownFragment": "<!-- ::break:: -->",
+            "afterBlockId": "g06",
+            "beforeBlockId": "g07"
+          },
+          {
+            "tempId": "temp-4",
+            "blockType": "paragraph",
+            "textContent": "",
+            "markdownFragment": "",
+            "afterBlockId": "temp-3",
+            "beforeBlockId": "g07"
+          }
+        ],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 3,
+      "idMapping": {
+        "temp-3": "perm-3-1",
+        "temp-4": "perm-3-2"
+      }
+    },
+    {
+      "kind": "report",
+      "es": 4,
+      "changes": {
+        "updates": [
+          {
+            "id": "g07",
+            "textContent": "S9 typed after the redo. P5 ends the second part.",
+            "markdownFragment": "S9 typed after the redo. P5 ends the second part.",
+            "blockType": "paragraph"
+          }
+        ],
+        "inserts": [],
+        "deletes": []
+      }
+    },
+    {
+      "kind": "ack",
+      "through": 4,
+      "idMapping": {}
+    }
+  ],
+  "pageTopLevel": [
+    {
+      "id": "g01",
+      "type": "heading",
+      "text": "Impact on Language"
+    },
+    {
+      "id": "g02",
+      "type": "paragraph",
+      "text": "P1 opens the chapter on language."
+    },
+    {
+      "id": "g03",
+      "type": "paragraph",
+      "text": "P2 closes the opening part."
+    },
+    {
+      "id": "g04",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g05",
+      "type": "paragraph",
+      "text": "P3 follows the first break and cites a note."
+    },
+    {
+      "id": "g06",
+      "type": "paragraph",
+      "text": "P4 is the middle of the second part."
+    },
+    {
+      "id": "perm-3-1",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "perm-3-2",
+      "type": "paragraph",
+      "text": ""
+    },
+    {
+      "id": "g07",
+      "type": "paragraph",
+      "text": "S9 typed after the redo. P5 ends the second part."
+    },
+    {
+      "id": "g08",
+      "type": "section_break",
+      "text": ""
+    },
+    {
+      "id": "g09",
+      "type": "paragraph",
+      "text": "P6 opens the third part."
+    },
+    {
+      "id": "g10",
+      "type": "paragraph",
+      "text": ""
+    },
+    {
+      "id": "g11",
+      "type": "heading",
+      "text": "Recognition"
+    },
+    {
+      "id": "g12",
+      "type": "paragraph",
+      "text": "P7 is in the second chapter and cites a note."
+    },
+    {
+      "id": "g13",
+      "type": "heading",
+      "text": "Notes"
+    },
+    {
+      "id": "g14",
+      "type": "paragraph",
+      "text": " The first note."
+    },
+    {
+      "id": "g15",
+      "type": "paragraph",
+      "text": " The second note."
+    },
+    {
+      "id": "gbib01",
+      "type": "heading",
+      "text": "Bibliography"
+    },
+    {
+      "id": "gbib02",
+      "type": "paragraph",
+      "text": "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+    }
+  ],
+  "expectedTexts": [
+    "S9 typed after the redo. "
+  ]
+}

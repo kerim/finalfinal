@@ -128,6 +128,9 @@ struct EditorApplyResult: Sendable {
     /// Temp ids whose insert re-anchored via the tombstone chain (§2(a)) instead of
     /// resolving directly against its own anchor -- telemetry, not loss.
     var reanchoredInserts: [String] = []
+    /// Review fix 4 (t-c51215b8): temp ids of Rich Text inserts the zoomed fallback placed directly before the zoomed heading (their
+    /// anchor had no row): the zoom's own openers, which `widenZoomedBlockRange` counts so the row stays inside the zoom range.
+    var zoomOpenerInsertIds: [String] = []
     /// Temp ids whose insert was rejected because its anchor was missing and the
     /// tombstone chain could not resolve it to a live row either -- a real,
     /// counted loss (`staleAnchorInsertsRejected`).
@@ -270,7 +273,9 @@ extension ProjectDatabase {
         stamp batchStamp: BlockWriteStamp,
         tombstones: [String: DeletedAnchor] = [:],
         renumberSortOrdersIfCrowded renumberIfCrowded: Bool = false,
-        dedupImagesWithinBatch: Bool = true
+        dedupImagesWithinBatch: Bool = true,
+        // Plan v2 F1: set by the Rich Text apply only (see EditorInsertRequest.unanchoredPlacement); nil keeps every other path.
+        unanchoredPlacement: UnanchoredInsertPlacement? = nil
     ) throws -> EditorApplyResult {
         // t-80274c66: deletes run before inserts below, so an insert whose own delete is in this batch would make a row after its
         // delete found nothing. The editor no longer sends such a pair; any that still arrives is taken out here first.
@@ -383,14 +388,16 @@ extension ProjectDatabase {
                 renumbers = try processEditorInsertsRenumberingIfCrowded(
                     db: db, inserts: changes.inserts, projectId: projectId,
                     options: InsertPassOptions(
-                        tombstones: tombstones, dedupImagesWithinBatch: dedupImagesWithinBatch, carrySources: carrySources),
+                        tombstones: tombstones, dedupImagesWithinBatch: dedupImagesWithinBatch, carrySources: carrySources,
+                        unanchoredPlacement: unanchoredPlacement),
                     result: &result)
             } else {
                 var insertedImageSources: [String: String] = [:]
                 try processEditorInserts(
                     db: db,
                     request: EditorInsertRequest(
-                        inserts: changes.inserts, projectId: projectId, tombstones: tombstones, carrySources: carrySources),
+                        inserts: changes.inserts, projectId: projectId, tombstones: tombstones, carrySources: carrySources,
+                        unanchoredPlacement: unanchoredPlacement),
                     nextSortOrder: &nextSortOrder, insertedImageSources: &insertedImageSources, result: &result)
             }
             result.writtenInsertIds = Array(result.idMapping.values)
@@ -569,6 +576,8 @@ extension ProjectDatabase {
         let dedupImagesWithinBatch: Bool
         /// The section metadata of the heading rows the batch deletes (t-b097670d); see `processEditorInserts`.
         let carrySources: [String: SectionMetadataCarry]
+        /// Plan v2 F1: the Rich Text placement of an insert whose anchor has no row (nil for Markdown).
+        var unanchoredPlacement: UnanchoredInsertPlacement?
     }
 
     /// `processEditorInserts` for a batch that re-spaces the positions: the inserts one at a time, with the crowding
@@ -596,7 +605,14 @@ extension ProjectDatabase {
         var nextSortOrder = (try Double.fetchOne(
             db, sql: "SELECT MAX(sortOrder) FROM block WHERE projectId = ?", arguments: [projectId]) ?? 0) + 1.0
         for insert in inserts {
-            if try Self.insertWouldCrowd(db: db, insert: insert, projectId: projectId, idMapping: result.idMapping) {
+            // Plan v2 F1: an insert whose anchor has no row is checked for crowding where it will really land.
+            var probe = insert
+            if let placement = options.unanchoredPlacement, let replacement = try unanchoredReplacement(
+                db: db, insert: insert, projectId: projectId, idMapping: result.idMapping, tombstones: options.tombstones,
+                placement: placement) {
+                probe = replacement.insert
+            }
+            if try Self.insertWouldCrowd(db: db, insert: probe, projectId: projectId, idMapping: result.idMapping) {
                 let old = try Self.renumberAllSortOrders(db: db, projectId: projectId)
                 renumbers.append(old)
                 nextSortOrder = Double(old.count) + 1.0
@@ -606,7 +622,8 @@ extension ProjectDatabase {
             try processEditorInserts(
                 db: db,
                 request: EditorInsertRequest(
-                    inserts: [insert], projectId: projectId, tombstones: options.tombstones, carrySources: options.carrySources),
+                    inserts: [insert], projectId: projectId, tombstones: options.tombstones, carrySources: options.carrySources,
+                    unanchoredPlacement: options.unanchoredPlacement),
                 nextSortOrder: &nextSortOrder, insertedImageSources: &insertedImageSources, result: &result)
         }
         if !inserts.isEmpty, let old = try Self.renumberSortOrdersIfCrowded(db: db, projectId: projectId) {

@@ -406,6 +406,8 @@ private struct HeldOp {
     let kind: Kind
     let holderSeq: UInt64
     let holderStamp: BlockWriteStamp
+    /// Plan v2 F1: the Rich Text placement for an insert whose anchor never gets a row (released unresolved). Nil: Markdown.
+    var unanchoredPlacement: ProjectDatabase.UnanchoredInsertPlacement?
 }
 
 private struct WriterState {
@@ -2071,7 +2073,8 @@ actor DocumentWriter {
     /// held-insert releases at one spot is not covered.
     func applyEditorBatch(
         _ seq: UInt64, _ changes: BlockChanges, stamp: BlockWriteStamp,
-        renumberSortOrdersIfCrowded: Bool = false, dedupImagesWithinBatch: Bool = true
+        renumberSortOrdersIfCrowded: Bool = false, dedupImagesWithinBatch: Bool = true,
+        unanchoredPlacement: ProjectDatabase.UnanchoredInsertPlacement? = nil
     ) -> WriterApplyOutcome {
         let admission: AdmissionResult = state.withLock { writerState in
             if writerState.skipped.contains(seq) { return .refuse(.skipped) }
@@ -2095,7 +2098,8 @@ actor DocumentWriter {
         }
 
         let (toApply, toHold): (BlockChanges, [(String, HeldOp)]) = state.withLock { writerState in
-            processIncomingLocked(changes, holderSeq: seq, holderStamp: stamp, writerState: &writerState)
+            processIncomingLocked(
+                changes, holderSeq: seq, holderStamp: stamp, unanchoredPlacement: unanchoredPlacement, writerState: &writerState)
         }
         if !toHold.isEmpty {
             let signal = state.withLock { writerState -> Signal in
@@ -2125,7 +2129,8 @@ actor DocumentWriter {
         do {
             let result = try database.applyBlockChangesFromEditor(
                 toApply, for: projectId, stamp: stamp, tombstones: tombstoneSnapshot,
-                renumberSortOrdersIfCrowded: renumberSortOrdersIfCrowded, dedupImagesWithinBatch: dedupImagesWithinBatch)
+                renumberSortOrdersIfCrowded: renumberSortOrdersIfCrowded, dedupImagesWithinBatch: dedupImagesWithinBatch,
+                unanchoredPlacement: unanchoredPlacement)
             let (mintedTempIds, tombstoneSignal): ([String], Signal) = state.withLock { writerState in
                 for (tempId, permanentId) in result.idMapping { writerState.tempIdMap[tempId] = permanentId }
                 var sig = Signal(handler: writerState.testEventHandler)
@@ -2570,7 +2575,8 @@ actor DocumentWriter {
     /// would not bother). When the relevant gate is false, nothing is held: an
     /// unresolved temp id is passed straight through, exactly as it was before.
     private nonisolated func processIncomingLocked(
-        _ changes: BlockChanges, holderSeq: UInt64, holderStamp: BlockWriteStamp, writerState: inout WriterState
+        _ changes: BlockChanges, holderSeq: UInt64, holderStamp: BlockWriteStamp,
+        unanchoredPlacement: ProjectDatabase.UnanchoredInsertPlacement? = nil, writerState: inout WriterState
     ) -> (BlockChanges, [(String, HeldOp)]) {
         let holdInserts = holdingActiveLocked(writerState)
         let holdUpdatesDeletes = mintPossibleLocked(writerState)
@@ -2601,7 +2607,8 @@ actor DocumentWriter {
         for insert in changes.inserts {
             if holdInserts, let awaited = stillUnresolved(insert.afterBlockId) {
                 held.append((awaited, HeldOp(kind: .insert(insert),
-                                              holderSeq: holderSeq, holderStamp: holderStamp)))
+                                              holderSeq: holderSeq, holderStamp: holderStamp,
+                                              unanchoredPlacement: unanchoredPlacement)))
             } else {
                 let resolvedAfter = insert.afterBlockId.map(resolve)
                 keepInserts.append(insert.reanchored(afterBlockId: resolvedAfter, atDocumentStart: insert.atDocumentStart))
@@ -2662,7 +2669,8 @@ actor DocumentWriter {
                 let releaseChanges = resolvedForRelease(heldOp, tempIdMap: snapshot)
                 do {
                     let result = try database.applyBlockChangesFromEditor(
-                        releaseChanges, for: projectId, stamp: heldOp.holderStamp, tombstones: tombstoneSnapshot)
+                        releaseChanges, for: projectId, stamp: heldOp.holderStamp, tombstones: tombstoneSnapshot,
+                    unanchoredPlacement: heldOp.unanchoredPlacement)
                     var mintedTempId: String?
                     let signal = state.withLock { writerState -> Signal in
                         var sig = Signal(handler: writerState.testEventHandler)
@@ -2850,7 +2858,8 @@ actor DocumentWriter {
             let releaseChanges = resolvedForRelease(heldOp, tempIdMap: tempIdMap)
             do {
                 let result = try database.applyBlockChangesFromEditor(
-                    releaseChanges, for: projectId, stamp: heldOp.holderStamp, tombstones: tombstoneSnapshot)
+                    releaseChanges, for: projectId, stamp: heldOp.holderStamp, tombstones: tombstoneSnapshot,
+                    unanchoredPlacement: heldOp.unanchoredPlacement)
                 var mintedTempId: String?
                 let signal = state.withLock { writerState -> Signal in
                     var sig = Signal(handler: writerState.testEventHandler)

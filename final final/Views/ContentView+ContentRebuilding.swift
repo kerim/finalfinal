@@ -40,24 +40,12 @@ extension ContentView {
         /// then excludes — mirrors `HeadingZoomClickRouter.decide`'s own
         /// `section.isBibliography || section.isNotes` "managed section" check.
         let managedBlockIds: Set<String>
-    }
 
-    /// Fetch blocks from DB and return assembled markdown + ordered block IDs + image metadata
-    /// Used for atomic content+ID pushes (bibliography rebuild, etc.)
-    func fetchBlocksWithIds() -> BlockFetchResult? {
-        guard let db = documentManager.projectDatabase,
-              let pid = documentManager.projectId else { return nil }
-
-        do {
-            let allBlocks: [Block]
-            if let zoomedIds = editorState.zoomedSectionIds {
-                let blocks = try db.fetchBlocks(projectId: pid)
-                allBlocks = filterBlocksForZoom(blocks, zoomedIds: zoomedIds, zoomedBlockRange: editorState.zoomedBlockRange)
-            } else {
-                allBlocks = try db.fetchBlocks(projectId: pid)
-            }
-
-            let sorted = allBlocks.sorted { a, b in
+        /// The push `fetchBlocksWithIds` builds from the rows it read (already zoom-filtered when zoomed). Split out of
+        /// `fetchBlocksWithIds` with no change of behaviour (break-zoom-notes P-B0) so a test can build the very push a Notes or
+        /// Bibliography rebuild sends from a test database's rows (BreakNotesGoldenTests writes it for the web replay test).
+        static func make(from blocks: [Block]) -> BlockFetchResult {
+            let sorted = blocks.sorted { a, b in
                 let aKey = (a.sortOrder, a.blockType == .heading ? 0 : 1)
                 let bKey = (b.sortOrder, b.blockType == .heading ? 0 : 1)
                 return aKey < bKey
@@ -90,6 +78,24 @@ extension ContentView {
                 markdown: markdown, blockIds: ids, imageMeta: imageMeta,
                 bibBoundaryIndex: bibBoundaryIndex, bibBoundaryEndIndex: bibBoundaryEndIndex,
                 expectedBlocks: expectedBlocks, managedBlockIds: managedBlockIds)
+        }
+    }
+
+    /// Fetch blocks from DB and return assembled markdown + ordered block IDs + image metadata
+    /// Used for atomic content+ID pushes (bibliography rebuild, etc.)
+    func fetchBlocksWithIds() -> BlockFetchResult? {
+        guard let db = documentManager.projectDatabase,
+              let pid = documentManager.projectId else { return nil }
+
+        do {
+            let allBlocks: [Block]
+            if let zoomedIds = editorState.zoomedSectionIds {
+                let blocks = try db.fetchBlocks(projectId: pid)
+                allBlocks = filterBlocksForZoom(blocks, zoomedIds: zoomedIds, zoomedBlockRange: editorState.zoomedBlockRange)
+            } else {
+                allBlocks = try db.fetchBlocks(projectId: pid)
+            }
+            return BlockFetchResult.make(from: allBlocks)
         } catch {
             return nil
         }
@@ -495,14 +501,24 @@ extension ContentView {
             // further typing) -- reuses the same bounded-timeout WebView-fetch
             // fallback pattern the close path (`ContentView+ProjectLifecycle.swift`'s
             // `handleProjectClosed`) already uses.
-            let fresh = await blockSyncService.fetchContentFromWebView(timeout: .seconds(2)) ?? editorState.content
-            editorState.content = fresh
-            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            // Feedback round 4b (t-d75f855f, follow-up ruling): a recorded, zoomed whole-write read, so the range can be written from it
+            // and the push below can re-tag against it (EditorViewState+ZoomedFootnoteSave.swift).
+            let freshRead = await editorState.zoomedFootnoteRead(blockSyncService)
+            // UI-test seam (feedback round 4b, e2e E3): a hold between the read and the push, where only the push's re-tag can save what
+            // is typed. A no-op in every normal launch.
+            await TestMode.holdLiveSaveBetweenReadAndWrite(caller: "zoomed footnote insert")
+            let fresh = freshRead.text
+            // Round 4c (fix B): in Rich Text nothing from the read is assigned to Swift's copy (it made `updateNSView` replace the whole
+            // page with older text after the push); Markdown keeps its path.
+            let richText = editorState.editorMode == .wysiwyg
+            if !richText {
+                editorState.content = fresh
+                editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            }
 
-            // Recalculate zoom range using count-based boundary. Reads `editorState.
-            // content`, already updated to `fresh` above, so this and everything below
-            // is built from `fresh` -- never from pre-wait state.
-            recalculateZoomRangeCountBased(projectId: projectId)
+            // Recalculate zoom range using count-based boundary, from `fresh` (passed explicitly: in Rich Text it is not `content`), so
+            // this and everything below is built from `fresh` -- never from pre-wait state.
+            recalculateZoomRangeCountBased(projectId: projectId, text: fresh)
 
             // Rebuild zoomed content with updated mini #Notes
             let (body, _) = SectionSyncService.stripZoomNotes(from: fresh)
@@ -518,9 +534,10 @@ extension ContentView {
                 miniNotesSection += "\n[^\(ref)]: \(def)\n"
             }
 
-            let combined = body + miniNotesSection
-            editorState.content = combined
-            editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            if !richText {
+                editorState.content = body + miniNotesSection
+                editorState.noteSwiftCopyReplaced()   // round 3: Swift's copy replaced; the footnote service forgets its posted renumber
+            }
             // Set pending image meta for CodeMirror (footnote insertion doesn't change figures)
             if let result = fetchBlocksWithIds() {
                 editorState.pendingImageMeta = result.imageMeta
@@ -533,7 +550,19 @@ extension ContentView {
             // taking a concurrent edit's undo history with it.
             updateSourceContentIfNeeded()
 
-            guard let range = editorState.zoomedBlockRange else {
+            // Round 4c (fix B): Rich Text writes the body from the read, pushes the ids with the re-tag, then replaces only the page's
+            // mini-Notes tail and takes the page's text into Swift's copy (EditorViewState+ZoomedFootnoteSave.swift).
+            if richText {
+                await editorState.finishZoomedFootnoteInsertionRichText(
+                    blockSyncService, read: freshRead, miniNotes: miniNotesSection, projectId: projectId
+                ) {
+                    await Task.yield()
+                    postScrollToFootnoteDefinition(label: label, blockId: insertedBlockId)
+                }
+                return
+            }
+
+            guard editorState.zoomedBlockRange != nil else {
                 editorState.contentState = .idle
                 return
             }
@@ -545,27 +574,33 @@ extension ContentView {
             // this array, so the footnote-blanking vector cannot occur here; a body-paragraph
             // mis-ID is theoretically possible but unobserved. Not fixed this pass to keep the
             // change surgical.
-            await blockSyncService.pushBlockIds(for: range)
+            // Feedback round 4b (t-d75f855f, follow-up ruling): Markdown mode keeps the round-4b path (the Rich Text page is not on
+            // screen, so the read is Swift's copy and nothing is written from it).
+            await editorState.saveZoomedFootnoteBodyAndPushIds(blockSyncService, read: freshRead, projectId: projectId)
 
             editorState.contentState = .idle
 
             await Task.yield()
 
-            // Scroll to new definition
-            var scrollUserInfo: [String: Any] = ["label": label]
-            if let insertedBlockId {
-                scrollUserInfo["blockId"] = insertedBlockId
-            }
-            NotificationCenter.default.post(
-                name: .scrollToFootnoteDefinition,
-                object: nil,
-                userInfo: scrollUserInfo
-            )
+            postScrollToFootnoteDefinition(label: label, blockId: insertedBlockId)
         }
         editorState.registerRebuildTask(rebuildTask)
     }
 
-    private func recalculateZoomRangeCountBased(projectId: String) {
+    /// Scroll to the new definition (both modes, at the end of the zoomed insertion).
+    private func postScrollToFootnoteDefinition(label: String, blockId: String?) {
+        var scrollUserInfo: [String: Any] = ["label": label]
+        if let blockId {
+            scrollUserInfo["blockId"] = blockId
+        }
+        NotificationCenter.default.post(
+            name: .scrollToFootnoteDefinition,
+            object: nil,
+            userInfo: scrollUserInfo
+        )
+    }
+
+    private func recalculateZoomRangeCountBased(projectId: String, text: String) {
         guard let db = documentManager.projectDatabase,
               let zoomedId = editorState.zoomedSectionId,
               let headingBlock = try? db.fetchBlock(id: zoomedId) else { return }
@@ -573,7 +608,7 @@ extension ContentView {
         let headingStart = headingBlock.sortOrder
 
         // Count body blocks in zoom scope (same approach as flushContentToDatabase)
-        let (body, _) = SectionSyncService.stripZoomNotes(from: editorState.content)
+        let (body, _) = SectionSyncService.stripZoomNotes(from: text)
         // C5: threads the DB-resolved Notes title for consistency with every other production
         // `BlockParser.parse` site -- low-stakes here specifically (only `bodyBlocks.count` is
         // used, and `body` is already mini-Notes-stripped so Notes recognition rarely matters),

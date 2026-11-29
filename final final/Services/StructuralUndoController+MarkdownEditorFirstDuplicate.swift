@@ -183,6 +183,7 @@ extension StructuralUndoController {
         editorState.pendingEditorFirstJobs += 1
         run.countRaised = true
 
+        TestMode.armAutoBackupIdleSeamAfterStructuralClick()   // UI-test seam, at the click (round 4d); a no-op outside a UI test
         // Step 4: the pending re-parse is cancelled, and the boundary hygiene the old body does.
         await prepareMarkdownPageForStructuralCommand()
 

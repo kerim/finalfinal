@@ -8,6 +8,7 @@ import { Selection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PRESERVE_USER_BLOCKS_PARSE_FAILURE_SENTINEL, setContentWithBlockIds } from '../api-content';
+import { bibliographyEndMarkerPlugin } from '../bibliography-end-marker-plugin';
 import {
   blockIdPlugin,
   getAllBlockIds,
@@ -70,6 +71,8 @@ describe('setContentWithBlockIds preserveUserBlocks — rebuild-flush-typing-rac
         ctx.set(rootCtx, div);
         ctx.set(defaultValueCtx, markdown);
       })
+      // t-c51215b8: the auto-bibliography end marker the app's Bibliography ends with (h1), registered before commonmark as in main.ts.
+      .use(bibliographyEndMarkerPlugin)
       .use(commonmark)
       .use(gfm)
       .use(highlightPlugin)
@@ -313,7 +316,13 @@ describe('setContentWithBlockIds preserveUserBlocks — rebuild-flush-typing-rac
   });
 
   it('(h1) a stale managed set (real ids) does not stop the old-side fallback rule: one entry changed, one removed, exactly one bibliography heading survives, P keeps its edit', async () => {
-    const editor = await makeEditor('# Heading\n\nP.\n\n## Bibliography\n\nEntry A.\n\nEntry B.');
+    // t-c51215b8 (B1, judge M2): the Bibliography ends with the auto-bibliography end marker, as every Bibliography Swift
+    // assembles does (BlockParser's terminator). With the managed set cleared, the page knows Entry A and Entry B are
+    // Bibliography content only because they sit between a heading the push names as managed and that marker; a real-id block
+    // with nothing known-managed after it (the last block of the document) is now kept as the user's (B1/M2).
+    const editor = await makeEditor(
+      '# Heading\n\nP.\n\n## Bibliography\n\nEntry A.\n\nEntry B.\n\n<!-- ::auto-bibliography-end:: -->'
+    );
     setEditorInstance(editor);
     const view = editor.ctx.get(editorViewCtx);
     seed(view, ['id-h', 'id-p', 'id-bib-h', 'id-bib-a', 'id-bib-b'], ['id-bib-h', 'id-bib-a', 'id-bib-b']);
@@ -329,7 +338,7 @@ describe('setContentWithBlockIds preserveUserBlocks — rebuild-flush-typing-rac
 
     // Entry A changed (gets a new row id); Entry B was deleted outright; the heading's id is
     // unchanged, but is explicitly flagged managed by THIS push's own managedBlockIds.
-    const dbMarkdown = '# Heading\n\nP.\n\n## Bibliography\n\nEntry A changed.';
+    const dbMarkdown = '# Heading\n\nP.\n\n## Bibliography\n\nEntry A changed.\n\n<!-- ::auto-bibliography-end:: -->';
     const merged = setContentWithBlockIds(dbMarkdown, ['id-h', 'id-p', 'id-bib-h', 'id-bib-a2'], {
       managedBlockIds: ['id-bib-h', 'id-bib-a2'],
       preserveUserBlocks: true,

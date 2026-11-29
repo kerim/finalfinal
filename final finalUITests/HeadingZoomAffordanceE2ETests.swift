@@ -209,6 +209,6 @@ final class HeadingZoomAffordanceE2ETests: XCTestCase {
     // Manual verification substitutes: Cmd-hold over a Bibliography or Notes heading in the
     // running app and confirm no pointer-cursor/underline hint appears, then Cmd-click it and
     // confirm nothing zooms. The click-side exclusion itself
-    // (`HeadingZoomClickRouter.decide`'s `isBibliography || isNotes` drop branch) already has
+    // (`HeadingZoomClickRouter.decide`'s `isBibliography || isNotes` `.refuseManaged` branch) already has
     // direct unit coverage in `final finalTests/Tier1/HeadingZoomClickRouterTests.swift`.
 }

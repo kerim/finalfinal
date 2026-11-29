@@ -1,0 +1,573 @@
+{
+  "g1" : {
+    "bibBoundaryEndIndex" : 17,
+    "bibBoundaryIndex" : 15,
+    "blockIds" : [
+      "g01",
+      "g02",
+      "g03",
+      "g04",
+      "g05",
+      "g06",
+      "g07",
+      "g08",
+      "g09",
+      "g10",
+      "g11",
+      "g12",
+      "g13",
+      "g14",
+      "g15",
+      "gbib01",
+      "gbib02"
+    ],
+    "expected" : [
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "section_break",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "section_break",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      }
+    ],
+    "managedBlockIds" : [
+      "g13",
+      "g14",
+      "g15",
+      "gbib01",
+      "gbib02"
+    ],
+    "markdown" : "## Impact on Language\n\nP1 opens the chapter on language.\n\nP2 closes the opening part.\n\n<!-- ::break:: -->\n\nP3 follows the first break and cites a note.[^1]\n\nP4 is the middle of the second part.\n\nP5 ends the second part.\n\n<!-- ::break:: -->\n\nP6 opens the third part.\n\n<br \/>\n\n# Recognition\n\nP7 is in the second chapter and cites a note.[^2]\n\n# Notes\n\n[^1]: The first note.\n\n[^2]: The second note.\n\n# Bibliography\n\nAuthor, A. (2020). A synthetic entry. *Journal of Tests*, 1(1), 1-2.\n\n<!-- ::auto-bibliography-end:: -->",
+    "rows" : [
+      {
+        "blockType" : "heading",
+        "fragment" : "## Impact on Language",
+        "headingLevel" : 2,
+        "id" : "g01",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 1,
+        "textContent" : "Impact on Language"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P1 opens the chapter on language.",
+        "id" : "g02",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 2,
+        "textContent" : "P1 opens the chapter on language."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P2 closes the opening part.",
+        "id" : "g03",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 3,
+        "textContent" : "P2 closes the opening part."
+      },
+      {
+        "blockType" : "section_break",
+        "fragment" : "<!-- ::break:: -->",
+        "id" : "g04",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : true,
+        "sortOrder" : 4,
+        "textContent" : ""
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P3 follows the first break and cites a note.[^1]",
+        "id" : "g05",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 5,
+        "textContent" : "P3 follows the first break and cites a note."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P4 is the middle of the second part.",
+        "id" : "g06",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 6,
+        "textContent" : "P4 is the middle of the second part."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P5 ends the second part.",
+        "id" : "g07",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 7,
+        "textContent" : "P5 ends the second part."
+      },
+      {
+        "blockType" : "section_break",
+        "fragment" : "<!-- ::break:: -->",
+        "id" : "g08",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : true,
+        "sortOrder" : 8,
+        "textContent" : ""
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P6 opens the third part.",
+        "id" : "g09",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 9,
+        "textContent" : "P6 opens the third part."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "<br \/>",
+        "id" : "g10",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 10,
+        "textContent" : "<br \/>"
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Recognition",
+        "headingLevel" : 1,
+        "id" : "g11",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 11,
+        "textContent" : "Recognition"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P7 is in the second chapter and cites a note.[^2]",
+        "id" : "g12",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 12,
+        "textContent" : "P7 is in the second chapter and cites a note."
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Notes",
+        "headingLevel" : 1,
+        "id" : "g13",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 13,
+        "textContent" : "Notes"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "[^1]: The first note.",
+        "id" : "g14",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 14,
+        "textContent" : "The first note."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "[^2]: The second note.",
+        "id" : "g15",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 15,
+        "textContent" : "The second note."
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Bibliography",
+        "headingLevel" : 1,
+        "id" : "gbib01",
+        "isBibliography" : true,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 16,
+        "textContent" : "Bibliography"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "Author, A. (2020). A synthetic entry. *Journal of Tests*, 1(1), 1-2.",
+        "id" : "gbib02",
+        "isBibliography" : true,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 17,
+        "textContent" : "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+      }
+    ]
+  },
+  "g2" : {
+    "bibBoundaryEndIndex" : 18,
+    "bibBoundaryIndex" : 16,
+    "blockIds" : [
+      "g01",
+      "g02",
+      "g03",
+      "g04",
+      "g05",
+      "g06",
+      "g07",
+      "g08",
+      "g09",
+      "g10",
+      "g11",
+      "g12",
+      "g13",
+      "g14",
+      "g2new01",
+      "g15",
+      "gbib01",
+      "gbib02"
+    ],
+    "expected" : [
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "section_break",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "section_break",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : false
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "heading",
+        "nonEmpty" : true
+      },
+      {
+        "blockType" : "paragraph",
+        "nonEmpty" : true
+      }
+    ],
+    "managedBlockIds" : [
+      "g13",
+      "g14",
+      "g15",
+      "g2new01",
+      "gbib01",
+      "gbib02"
+    ],
+    "markdown" : "## Impact on Language\n\nP1 opens the chapter on language.\n\nP2 closes the opening part.\n\n<!-- ::break:: -->\n\nP3 follows the first break and cites a note.[^1] A new note.[^2]\n\nP4 is the middle of the second part.\n\nP5 ends the second part.\n\n<!-- ::break:: -->\n\nP6 opens the third part.\n\n<br \/>\n\n# Recognition\n\nP7 is in the second chapter and cites a note.[^3]\n\n# Notes\n\n[^1]: The first note.\n\n[^2]: \n\n[^3]: The second note.\n\n# Bibliography\n\nAuthor, A. (2020). A synthetic entry. *Journal of Tests*, 1(1), 1-2.\n\n<!-- ::auto-bibliography-end:: -->",
+    "rows" : [
+      {
+        "blockType" : "heading",
+        "fragment" : "## Impact on Language",
+        "headingLevel" : 2,
+        "id" : "g01",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 1,
+        "textContent" : "Impact on Language"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P1 opens the chapter on language.",
+        "id" : "g02",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 2,
+        "textContent" : "P1 opens the chapter on language."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P2 closes the opening part.",
+        "id" : "g03",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 3,
+        "textContent" : "P2 closes the opening part."
+      },
+      {
+        "blockType" : "section_break",
+        "fragment" : "<!-- ::break:: -->",
+        "id" : "g04",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : true,
+        "sortOrder" : 4,
+        "textContent" : ""
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P3 follows the first break and cites a note.[^1] A new note.[^2]",
+        "id" : "g05",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 5,
+        "textContent" : "P3 follows the first break and cites a note.[^1] A new note.[^2]"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P4 is the middle of the second part.",
+        "id" : "g06",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 6,
+        "textContent" : "P4 is the middle of the second part."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P5 ends the second part.",
+        "id" : "g07",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 7,
+        "textContent" : "P5 ends the second part."
+      },
+      {
+        "blockType" : "section_break",
+        "fragment" : "<!-- ::break:: -->",
+        "id" : "g08",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : true,
+        "sortOrder" : 8,
+        "textContent" : ""
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P6 opens the third part.",
+        "id" : "g09",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 9,
+        "textContent" : "P6 opens the third part."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "<br \/>",
+        "id" : "g10",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 10,
+        "textContent" : "<br \/>"
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Recognition",
+        "headingLevel" : 1,
+        "id" : "g11",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 11,
+        "textContent" : "Recognition"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "P7 is in the second chapter and cites a note.[^3]",
+        "id" : "g12",
+        "isBibliography" : false,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 12,
+        "textContent" : "P7 is in the second chapter and cites a note.[^3]"
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Notes",
+        "headingLevel" : 1,
+        "id" : "g13",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 13,
+        "textContent" : "Notes"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "[^1]: The first note.",
+        "id" : "g14",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 14,
+        "textContent" : "The first note."
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "[^2]: ",
+        "id" : "g2new01",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 15,
+        "textContent" : ""
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "[^3]: The second note.",
+        "id" : "g15",
+        "isBibliography" : false,
+        "isNotes" : true,
+        "isPseudoSection" : false,
+        "sortOrder" : 16,
+        "textContent" : "The second note."
+      },
+      {
+        "blockType" : "heading",
+        "fragment" : "# Bibliography",
+        "headingLevel" : 1,
+        "id" : "gbib01",
+        "isBibliography" : true,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 17,
+        "textContent" : "Bibliography"
+      },
+      {
+        "blockType" : "paragraph",
+        "fragment" : "Author, A. (2020). A synthetic entry. *Journal of Tests*, 1(1), 1-2.",
+        "id" : "gbib02",
+        "isBibliography" : true,
+        "isNotes" : false,
+        "isPseudoSection" : false,
+        "sortOrder" : 18,
+        "textContent" : "Author, A. (2020). A synthetic entry. Journal of Tests, 1(1), 1-2."
+      }
+    ]
+  },
+  "note" : "Written by final finalTests\/Tier1\/BreakNotesGoldenTests.swift (break-zoom-notes P-B0). Do not edit by hand."
+}

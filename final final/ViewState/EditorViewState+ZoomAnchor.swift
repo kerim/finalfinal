@@ -54,7 +54,9 @@ extension EditorViewState {
     /// was applied (a refused or failed write made no row).
     func widenZoomedBlockRange(afterWrite outcome: WriterApplyOutcome, changes: BlockChanges, database: ProjectDatabase?) {
         guard case .applied(let result) = outcome, let database else { return }
-        widenZoomedBlockRange(toCoverFrontInsertsOf: changes.inserts, idMapping: result.idMapping, database: database)
+        widenZoomedBlockRange(
+            toCoverFrontInsertsOf: changes.inserts, idMapping: result.idMapping, database: database,
+            fallbackOpeners: Set(result.zoomOpenerInsertIds))
     }
 
     /// t-ef12ff75: keeps a zoomed front insert inside the zoom range. A block the user puts ABOVE the zoomed heading (Return at the start of
@@ -73,9 +75,14 @@ extension EditorViewState {
     ///
     /// The row's number and the range are read within one length of the renumber log: a re-spacing that commits between the two reads would
     /// give them numbers of different ages, so the pair is read again.
-    func widenZoomedBlockRange(toCoverFrontInsertsOf inserts: [BlockInsert], idMapping: [String: String], database: ProjectDatabase) {
+    /// Review fix 4: `fallbackOpeners` are the temp ids the writer's zoomed fallback placed directly before the zoomed heading (F1, their
+    /// anchor had no row); they count as openers too.
+    func widenZoomedBlockRange(
+        toCoverFrontInsertsOf inserts: [BlockInsert], idMapping: [String: String], database: ProjectDatabase,
+        fallbackOpeners: Set<String> = []
+    ) {
         guard zoomedBlockRangeAnchor != nil else { return }
-        let run = zoomFrontRun(of: inserts, idMapping: idMapping)
+        let run = zoomFrontRun(of: inserts, idMapping: idMapping, fallbackOpeners: fallbackOpeners)
         guard !run.openers.isEmpty || !run.followers.isEmpty else { return }
         zoomFrontRowIds.formUnion(run.openers + run.followers)
         guard !run.openers.isEmpty else { return }
@@ -97,12 +104,15 @@ extension EditorViewState {
     /// for is left out): `openers` name the zoomed heading's side (`beforeBlockId`, no `afterBlockId`, no `atDocumentStart`), `followers`
     /// are chained after an opener of this batch or after a row of `zoomFrontRowIds`. The inserts are walked in the batch's order, which
     /// is the order the editor chained them in.
-    private func zoomFrontRun(of inserts: [BlockInsert], idMapping: [String: String]) -> (openers: [String], followers: [String]) {
+    private func zoomFrontRun(
+        of inserts: [BlockInsert], idMapping: [String: String], fallbackOpeners: Set<String> = []
+    ) -> (openers: [String], followers: [String]) {
         var runTempIds = Set<String>()
         var openers: [String] = []
         var followers: [String] = []
         for insert in inserts {
-            let namesHeading = insert.afterBlockId == nil && insert.atDocumentStart != true && insert.beforeBlockId != nil
+            let namesHeading = (insert.afterBlockId == nil && insert.atDocumentStart != true && insert.beforeBlockId != nil)
+                || fallbackOpeners.contains(insert.tempId)
             let followsRun = insert.afterBlockId.map { runTempIds.contains($0) || zoomFrontRowIds.contains($0) } ?? false
             guard namesHeading || followsRun else { continue }
             runTempIds.insert(insert.tempId)

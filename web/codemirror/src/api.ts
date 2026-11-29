@@ -46,7 +46,7 @@ import { getRecentUserEditSpan } from './recent-edit-span';
 import { keepRedoList, keptRedoOnto } from './redo-branch';
 import { installState, trace } from './state-install';
 import { formatTableCommand, insertTableCommand } from './table-format';
-import { computeMinimalChanges } from './text-diff';
+import { applyTextChanges, computeMinimalChanges, type TextChange } from './text-diff';
 import type { AnnotationType, FindOptions, FindResult, ParsedAnnotation, SearchState } from './types';
 import { withAppOrigin } from './typewriter-plugin';
 import { dispatchAsTyping } from './typing-rebase';
@@ -223,7 +223,7 @@ let typewriterDocumentLoaded = false;
 
 export function setContent(
   markdown: string,
-  options?: { scrollToStart?: boolean; origin?: 'derived' | 'intentional' }
+  options?: { scrollToStart?: boolean; origin?: 'derived' | 'intentional'; changes?: TextChange[] }
 ): void {
   const view = getEditorView();
   if (!view) return;
@@ -239,8 +239,15 @@ export function setContent(
   // undo-mode-switch-focus second timing gap): unrelated text sitting BETWEEN two
   // separated corrections keeps its own undo history too, instead of being swallowed
   // into one giant replaced range the way a single-span diff would.
+  //
+  // `options.changes` (t-1a8f1b2b, coder-undo): a caller that knows which text both sides share (the zoom's swap keeps the chapter,
+  // api-transition.ts `keptChapterChanges`) passes the change itself; it is used only when it turns the page's text into `markdown`.
   const current = view.state.doc.toString();
-  const changes = computeMinimalChanges(current, markdown);
+  const given = options?.changes;
+  const changes =
+    given !== undefined && applyTextChanges(current, given) === markdown
+      ? given
+      : computeMinimalChanges(current, markdown);
 
   // Typewriter scrolling readiness (plan §2.6). Identity, not content: an editor that
   // mounts on an EMPTY document still has to become ready, so the mark is not gated on a

@@ -58,6 +58,7 @@ extension ContentView {
         // Slice 0 measurement (StructuralTrace.swift): the event that is current when the menu action fires is the click that
         // chose the menu item. Read here, before the Task hop below. Silent unless tracing is on.
         StructuralTrace.noteCommandClick(label: "sectionDelete", event: NSApp.currentEvent)
+        // Feedback round 3, item B: a stale § card is found again inside `performSectionDelete` (the one Outline card lookup).
         Task {
             let outcome = await structuralUndoController.performSectionDelete(rootId: sectionId)
             // N2 (Phase B remediation plan): honest three-way reporting -- previously ANY
@@ -102,7 +103,7 @@ extension ContentView {
             return
         }
         StructuralTrace.noteCommandClick(label: "sectionDuplicate", event: NSApp.currentEvent) // slice 0 measurement, as above
-        Task {
+        Task {   // feedback round 3, item B: a stale § card is found again inside `performSectionDuplicate`
             let outcome = await structuralUndoController.performSectionDuplicate(rootId: sectionId)
             switch outcome {
             case .performed:

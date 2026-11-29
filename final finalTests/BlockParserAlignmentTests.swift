@@ -51,7 +51,7 @@ struct BlockParserAlignmentTests {
                   textContent: "Test", markdownFragment: "# Test",
                   headingLevel: 1),
             Block(projectId: "p1", sortOrder: 3, blockType: .paragraph,
-                  textContent: "Hello", markdownFragment: "Hello"),
+                  textContent: "Hello", markdownFragment: "Hello")
         ]
 
         let result = BlockParser.assembleMarkdown(from: blocks)
@@ -73,7 +73,7 @@ struct BlockParserAlignmentTests {
                   textContent: "Body text", markdownFragment: "Body text"),
             Block(projectId: "p1", sortOrder: 4, blockType: .paragraph,
                   textContent: "Ref entry", markdownFragment: "Ref entry",
-                  isBibliography: true),
+                  isBibliography: true)
         ]
 
         let ids = BlockParser.idsForProseMirrorAlignment(blocks)
@@ -94,7 +94,7 @@ struct BlockParserAlignmentTests {
             Block(projectId: "p1", sortOrder: 3, blockType: .bulletList,
                   textContent: "Item 2", markdownFragment: "- Item 2"),
             Block(projectId: "p1", sortOrder: 4, blockType: .paragraph,
-                  textContent: "Para", markdownFragment: "Para"),
+                  textContent: "Para", markdownFragment: "Para")
         ]
 
         let ids = BlockParser.idsForProseMirrorAlignment(blocks)
@@ -134,7 +134,7 @@ struct BlockParserAlignmentTests {
                   isNotes: true),
             Block(id: "bib-block", projectId: "p1", sortOrder: 5, blockType: .paragraph,
                   textContent: "Smith (2020)", markdownFragment: "Smith (2020)",
-                  isBibliography: true),
+                  isBibliography: true)
         ]
 
         let assembled = BlockParser.assembleMarkdown(from: blocks)
@@ -158,7 +158,7 @@ struct BlockParserAlignmentTests {
                   isNotes: true),
             Block(id: "bib-block", projectId: "p1", sortOrder: 5, blockType: .paragraph,
                   textContent: "Smith (2020)", markdownFragment: "Smith (2020)",
-                  isBibliography: true),
+                  isBibliography: true)
         ]
 
         let ids = BlockParser.idsForProseMirrorAlignment(blocks)
@@ -215,7 +215,7 @@ struct BlockParserAlignmentTests {
             Block(id: "c", projectId: "p1", sortOrder: 3, blockType: .image,
                   textContent: "", markdownFragment: "![alt](img.png)"),
             Block(id: "d", projectId: "p1", sortOrder: 4, blockType: .codeBlock,
-                  textContent: "let x = 1", markdownFragment: "```\nlet x = 1\n```"),
+                  textContent: "let x = 1", markdownFragment: "```\nlet x = 1\n```")
         ]
 
         let pairs = BlockParser.alignmentPairs(blocks)
@@ -244,7 +244,7 @@ struct BlockParserAlignmentTests {
         // so nonEmpty must be false.
         let blocks = [
             Block(id: "hr1", projectId: "p1", sortOrder: 1, blockType: .horizontalRule,
-                  textContent: "", markdownFragment: "---"),
+                  textContent: "", markdownFragment: "---")
         ]
 
         let pairs = BlockParser.alignmentPairs(blocks)
@@ -266,7 +266,7 @@ struct BlockParserAlignmentTests {
             Block(id: "item2", projectId: "p1", sortOrder: 3, blockType: .bulletList,
                   textContent: "Item 2", markdownFragment: "- Item 2"),
             Block(id: "para", projectId: "p1", sortOrder: 4, blockType: .paragraph,
-                  textContent: "Para", markdownFragment: "Para"),
+                  textContent: "Para", markdownFragment: "Para")
         ]
 
         let pairs = BlockParser.alignmentPairs(blocks)
@@ -317,7 +317,7 @@ struct BlockParserAlignmentTests {
             Block(id: "d", projectId: "p1", sortOrder: 4, blockType: .bulletList,
                   textContent: "Item 2", markdownFragment: "- Item 2"),
             Block(id: "e", projectId: "p1", sortOrder: 5, blockType: .heading,
-                  textContent: "End", markdownFragment: "# End", headingLevel: 1),
+                  textContent: "End", markdownFragment: "# End", headingLevel: 1)
         ]
         #expect(BlockParser.idsForProseMirrorAlignment(fixture1) == ["a", "c", "e"])
 
@@ -327,13 +327,13 @@ struct BlockParserAlignmentTests {
             Block(id: "marker", projectId: "p1", sortOrder: 2, blockType: .bibliography,
                   textContent: "", markdownFragment: "<!-- ::auto-bibliography:: -->"),
             Block(id: "y", projectId: "p1", sortOrder: 3, blockType: .paragraph,
-                  textContent: "Ref", markdownFragment: "Ref", isBibliography: true),
+                  textContent: "Ref", markdownFragment: "Ref", isBibliography: true)
         ]
         #expect(BlockParser.idsForProseMirrorAlignment(fixture2) == ["x", "y"])
 
         let fixture3 = [
             Block(id: "only", projectId: "p1", sortOrder: 1, blockType: .orderedList,
-                  textContent: "One", markdownFragment: "1. One"),
+                  textContent: "One", markdownFragment: "1. One")
         ]
         #expect(BlockParser.idsForProseMirrorAlignment(fixture3) == ["only"])
     }
@@ -345,7 +345,7 @@ struct BlockParserAlignmentTests {
             Block(id: "marker-block", projectId: "p1", sortOrder: 2, blockType: .bibliography,
                   textContent: "", markdownFragment: "<!-- ::auto-bibliography:: -->"),
             Block(id: "heading-block", projectId: "p1", sortOrder: 3, blockType: .heading,
-                  textContent: "References", markdownFragment: "# References", headingLevel: 1),
+                  textContent: "References", markdownFragment: "# References", headingLevel: 1)
         ]
 
         let ids = BlockParser.idsForProseMirrorAlignment(blocks)
@@ -368,7 +368,7 @@ struct BlockParserAlignmentTests {
             Block(id: "blank", projectId: "p1", sortOrder: 1, blockType: .paragraph,
                   textContent: "   ", markdownFragment: "&nbsp;"),
             Block(id: "filled", projectId: "p1", sortOrder: 2, blockType: .paragraph,
-                  textContent: "hi", markdownFragment: "hi"),
+                  textContent: "hi", markdownFragment: "hi")
         ]
 
         let pairs = BlockParser.alignmentPairs(blocks)
@@ -379,6 +379,47 @@ struct BlockParserAlignmentTests {
         #expect(pairs[1].id == "filled")
         #expect(pairs[1].meta.nonEmpty == true)
     }
+
+    // t-c51215b8 (B2): an empty line the whole-document save stored as `<br />` (the row the real book holds: text and fragment
+    // both the marker) is a BLANK paragraph on the page, so its alignment meta must say blank; otherwise the page withholds the
+    // id at every load and the row is left behind as a ghost. Only the alignment meta changes: the stored row is untouched.
+    @Test func alignmentPairsTreatsAnEmptyLineMarkerRowAsBlank() {
+        var brRow = Block(id: "br-row", projectId: "p1", sortOrder: 2, blockType: .paragraph,
+                          textContent: "<br />", markdownFragment: "<br />")
+        brRow.recalculateWordCount()
+        let storedText = brRow.textContent
+        let storedFragment = brRow.markdownFragment
+        let storedWordCount = brRow.wordCount
+        let blocks = [
+            Block(id: "before", projectId: "p1", sortOrder: 1, blockType: .paragraph,
+                  textContent: "P6 opens the third part.", markdownFragment: "P6 opens the third part."),
+            brRow,
+            Block(id: "heading", projectId: "p1", sortOrder: 3, blockType: .heading,
+                  textContent: "Recognition", markdownFragment: "# Recognition", headingLevel: 1)
+        ]
+
+        let pairs = BlockParser.alignmentPairs(blocks)
+
+        #expect(pairs.map { $0.id } == ["before", "br-row", "heading"])
+        #expect(pairs[1].meta.blockType == "paragraph")
+        #expect(pairs[1].meta.nonEmpty == false, "expected nonEmpty false for a <br /> row")
+        #expect(pairs[0].meta.nonEmpty == true)
+        #expect(pairs[2].meta.nonEmpty == true)
+        // The stored row is what it was: same text, same fragment, same word count (B2 changes only the alignment meta).
+        #expect(blocks[1].textContent == storedText && storedText == "<br />")
+        #expect(blocks[1].markdownFragment == storedFragment)
+        var recounted = blocks[1]
+        recounted.recalculateWordCount()
+        #expect(blocks[1].wordCount == storedWordCount && recounted.wordCount == storedWordCount)
+        // The spellings the marker can take; a paragraph that merely contains a line break is not one.
+        #expect(BlockParser.isBlankParagraphFragment("<br />"))
+        #expect(BlockParser.isBlankParagraphFragment(" <br/>\n"))
+        #expect(BlockParser.isBlankParagraphFragment("<br>"))
+        #expect(!BlockParser.isBlankParagraphFragment("Text<br />more"))
+    }
+}
+
+extension BlockParserAlignmentTests {
 
     // MARK: - detectBlockType (via the public parse() entry point — detectBlockType itself
     // is `private`, so @testable import cannot reach it directly; parse() is the real

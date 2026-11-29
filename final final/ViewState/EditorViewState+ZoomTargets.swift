@@ -51,15 +51,27 @@ extension EditorViewState {
     /// cannot be read. Reads `sections` for the descendant ids; changes nothing.
     func buildZoomInTarget(sectionId: String, mode: ZoomMode, db: ProjectDatabase, pid: String) throws -> ZoomInTarget? {
         // Find the heading block BEFORE computing descendant IDs
-        guard let headingBlock = try db.fetchBlock(id: sectionId), let headingLevel = headingBlock.headingLevel else {
-            DebugLog.log(.zoom, "[Zoom] zoomToSection(\(sectionId)) aborted: block missing or not a heading (headingLevel nil)")
+        guard let headingBlock = try db.fetchBlock(id: sectionId) else {
+            DebugLog.log(.zoom, "[Zoom] zoomToSection(\(sectionId)) aborted: block missing")
             return nil
         }
-        let descendantIds = mode == .shallow ? getShallowDescendantIds(of: sectionId) : getDescendantIds(of: sectionId)
-
-        // Find the range boundary (next heading that ends this zoom scope)
         let sorted = try db.fetchBlocks(projectId: pid).sorted { $0.sortOrder < $1.sortOrder }
-        let endSortOrder = zoomEndSortOrder(after: headingBlock, headingLevel: headingLevel, mode: mode, in: sorted)
+        // t-1a8f1b2b (feedback round): a § card is a section break row, which has no heading level of its own, so every zoom asked of
+        // one (a double-click on a § card in the Outline) used to stop right here and nothing happened. Its section is the text from
+        // the break up to the next break or the next heading; it takes the level of the heading it sits under.
+        let breakRoot = headingBlock.headingLevel == nil && headingBlock.isPseudoSection
+        guard let headingLevel = headingBlock.headingLevel ?? (breakRoot ? Self.levelOfHeading(before: headingBlock, in: sorted) : nil) else {
+            DebugLog.log(.zoom, "[Zoom] zoomToSection(\(sectionId)) aborted: not a heading or a section break (headingLevel nil)")
+            return nil
+        }
+        // A § section has no sections of its own: the next § is its sibling, not its child.
+        let descendantIds: Set<String> = breakRoot
+            ? [sectionId]
+            : (mode == .shallow ? getShallowDescendantIds(of: sectionId) : getDescendantIds(of: sectionId))
+
+        // Find the range boundary (next heading that ends this zoom scope; for a § section, also the next break)
+        let endSortOrder = zoomEndSortOrder(
+            after: headingBlock, headingLevel: headingLevel, mode: mode, in: sorted, endsAtNextBreak: breakRoot)
 
         // The blocks in the range (the heading included), Bibliography and Notes (managed sections) excluded
         let zoomedBlocks = sorted.filter { block in
@@ -165,8 +177,12 @@ extension EditorViewState {
     /// Find the sortOrder of the first heading that ends a zoom scope.
     /// - Full zoom: stops at the next heading with level <= the zoomed heading's level
     /// - Shallow zoom: stops at the very next heading of any level
-    func zoomEndSortOrder(after headingBlock: Block, headingLevel: Int, mode: ZoomMode, in sorted: [Block]) -> Double? {
+    /// - `endsAtNextBreak` (a § section, t-1a8f1b2b): also stops at the next section break
+    func zoomEndSortOrder(
+        after headingBlock: Block, headingLevel: Int, mode: ZoomMode, in sorted: [Block], endsAtNextBreak: Bool = false
+    ) -> Double? {
         for block in sorted where block.sortOrder > headingBlock.sortOrder {
+            if endsAtNextBreak && block.isPseudoSection { return block.sortOrder }
             if block.blockType == .heading {
                 if mode == .shallow {
                     return block.sortOrder
@@ -176,5 +192,12 @@ extension EditorViewState {
             }
         }
         return nil
+    }
+
+    /// The level of the heading a section break sits under (the nearest body heading before it), 1 when there is none: the level a
+    /// § section's zoom uses (t-1a8f1b2b).
+    static func levelOfHeading(before breakBlock: Block, in sorted: [Block]) -> Int {
+        sorted.last { $0.sortOrder < breakBlock.sortOrder && $0.blockType == .heading && !$0.isNotes && !$0.isBibliography }?
+            .headingLevel ?? 1
     }
 }

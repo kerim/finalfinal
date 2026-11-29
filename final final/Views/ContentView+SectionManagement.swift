@@ -24,12 +24,16 @@ extension ContentView {
         markdownScrollOffset(forSectionId: sectionId, inSourceText: sourceContent) ?? rowsOffset()
     }
 
-    func scrollToSection(_ sectionId: String) {
+    func scrollToSection(_ cardId: String) {
         if editorState.editorMode == .wysiwyg {
             // Milkdown: use block-ID-based scrolling (character offsets are wrong
-            // when atom nodes like figures are present — nodeSize=1 vs markdown length)
-            editorState.scrollToBlockId = sectionId
-        } else if let offset = Self.markdownScrollTarget(
+            // when atom nodes like figures are present — nodeSize=1 vs markdown length).
+            // Feedback round 3, item B: through the one Outline card lookup (a stale § card is found again).
+            editorState.scrollToOutlineCard(cardId)
+            return
+        }
+        let sectionId = editorState.resolveOutlineCardId(cardId) ?? cardId
+        if let offset = Self.markdownScrollTarget(
             forSectionId: sectionId, sourceContent: editorState.sourceContent,
             rowsOffset: { rowsBasedMarkdownScrollOffset(for: sectionId) }
         ) {

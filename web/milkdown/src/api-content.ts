@@ -14,6 +14,7 @@ import {
   applyPendingConfirmations,
   clearBlockIds,
   confirmBlockIds as confirmBlockIdsPlugin,
+  generateBlockId,
   getAllBlockIds,
   getBlockIdAtPos,
   getBlockIdZoomMode,
@@ -27,6 +28,7 @@ import {
   setBlockIdsForTopLevel,
   setBlockIdZoomMode,
   setManagedBlockIds,
+  zoomNotesBoundary,
 } from './block-id-plugin';
 import {
   type BlockChanges,
@@ -37,11 +39,18 @@ import {
   flushPendingBlockChanges as flushPendingBlockChangesPlugin,
   getBlockChanges as getBlockChangesPlugin,
   hasPendingUpdateForId,
+  holdBaselineForConfirmations,
   isSyncPaused,
+  noteRetagCarry,
   reconcilePendingQueueAfterManagedRebuild,
+  recordWholeWriteRead,
+  releaseHeldBaseline,
+  reportedTempIds,
+  requeueRefusedInserts,
   resetAndSnapshot,
   setSyncPaused,
   snapshotBlocks,
+  takeWholeWriteRead,
   updateSnapshotIds,
 } from './block-sync-plugin';
 import { resetCAYWState } from './cayw';
@@ -67,6 +76,8 @@ import {
   endReportCover,
   flushReportsNow,
   holdReportsForSave,
+  noteWholeWriteRead,
+  outboxEntries,
   outboxSince,
   pruneOutbox,
   releaseReportHold,
@@ -502,7 +513,11 @@ function deferredSnapshotAndUnpause(
   baseline?: Map<string, BlockSnapshot>,
   keepPending = false
 ): void {
+  // coder-cedar (V1): Swift's acknowledgement of a report can land before this frame; the held baseline is re-keyed by it, so a block
+  // whose temp id was just confirmed is not reported deleted (block-sync-plugin.ts `holdBaselineForConfirmations`).
+  if (baseline) holdBaselineForConfirmations(baseline);
   requestAnimationFrame(() => {
+    if (baseline) releaseHeldBaseline(baseline);
     const inst = getEditorInstance();
     if (inst) {
       const v = inst.ctx.get(editorViewCtx);
@@ -1370,9 +1385,11 @@ export interface MergeManagedBlocksResult {
  * `isOldManaged(id)` classifies an OLD top-level (id-bearing) node as managed or user content —
  * built by the caller from the "old-side rule": an old node counts as managed when either (1)
  * its id is in the current managed set or in `newManaged`, or (2) it carries a real (non-`temp-`)
- * id that is absent from `newIds` entirely (deleted from the db — only a rebuild could have
- * deleted it, since the forced flush immediately before every rebuild already sent every user
- * delete). Every OTHER top-level node — outside block-id-plugin's `BLOCK_TYPES` allowlist, i.e.
+ * id that is absent from `newIds` entirely AND the page positively knows it was Notes/Bibliography
+ * content (`unnamedIdsKnownManaged`, t-c51215b8: a definition paragraph, or a block between two
+ * known-managed neighbours). An unnamed real id the page cannot place in Notes/Bibliography is
+ * kept: the rows can lack a block the page holds (a new paragraph saved empty, which assembly
+ * leaves out, with its typing still in flight). Every OTHER top-level node — outside block-id-plugin's `BLOCK_TYPES` allowlist, i.e.
  * carrying no id at all — is unconditionally treated as managed: in a full, non-zoomed document
  * (the only shape this push handles — see `setContentWithBlockIds`'s `preserveUserBlocks`
  * branch) the only such nodes are the bibliography/Notes marker atoms
@@ -1464,6 +1481,111 @@ function structurallyManagedOldOffsets(
   }
 
   return managed;
+}
+
+/** A Notes definition as the page holds it: a paragraph that starts with a `footnote_def` atom (`[^1]: …`). The app has no
+ * `footnote_definition` block node (derived-equivalence.ts `isDefinitionParagraph` reads it the same way). */
+function isFootnoteDefinitionParagraph(node: ProsemirrorNode): boolean {
+  return node.type.name === 'paragraph' && node.firstChild?.type.name === 'footnote_def';
+}
+
+/**
+ * t-c51215b8 (B1, plan-v2-addendum-FB; judge M2/M3): which OLD real ids that a `preserveUserBlocks` push does not name, and that
+ * are not in the current managed set, the page positively knows to be Notes/Bibliography content (dropped by the merge), and which
+ * it keeps as the user's content. Only ids that are real (not `temp-`), absent from `newIdSet` and absent from `currentManaged` are
+ * classified; every other id keeps the rule `isOldManaged` already applies to it.
+ *
+ * An unnamed id is managed when either
+ *  (ii) its node is a footnote definition paragraph, or
+ *  (iii) it sits inside a Notes/Bibliography run: the maximal run of consecutive unnamed, not-known blocks it belongs to has a
+ *        known-managed entry directly before AND directly after it. Known managed: a marker atom (only the rebuild emits those,
+ *        e.g. the auto-bibliography end marker), an entry inside the structural Notes/Bibliography span, an id the push names as
+ *        managed, an id in the current managed set, or a definition paragraph. A missing neighbour does NOT count as managed
+ *        (judge M2), with one exception (review #28/#6): a run that ENDS the document right after a known-managed BLOCK (the last
+ *        Bibliography entries of a book with no end marker; a footnote's continuation paragraph when Notes ends the book) is
+ *        managed. A run that starts the document, or ends it after a marker atom (a paragraph after the last Bibliography entry and
+ *        its end marker), is kept.
+ * When unsure, the page keeps the block: a kept block the rows lack is written by the close's whole-document save.
+ */
+export function unnamedIdsKnownManaged(
+  oldDoc: ProsemirrorNode,
+  oldIds: Map<number, string>,
+  newIdSet: ReadonlySet<string>,
+  newManaged: ReadonlySet<string>,
+  currentManaged: ReadonlySet<string>
+): { managed: Set<string>; kept: string[] } {
+  const structural = structurallyManagedOldOffsets(oldDoc, oldIds, currentManaged);
+  const entries: Array<{ node: ProsemirrorNode; id: string | undefined; known: boolean }> = [];
+  oldDoc.forEach((node, offset) => {
+    if (!isBlockType(node)) {
+      entries.push({ node, id: undefined, known: true });
+      return;
+    }
+    const id = oldIds.get(offset);
+    let known: boolean;
+    if (structural.has(offset)) known = true;
+    else if (id === undefined) known = false;
+    else if (newIdSet.has(id)) known = newManaged.has(id);
+    else known = currentManaged.has(id) || isFootnoteDefinitionParagraph(node); // the definition term is check (ii)
+    entries.push({ node, id, known });
+  });
+
+  const isUnnamedCandidate = (entry: { id: string | undefined }): entry is { id: string } =>
+    entry.id !== undefined && !entry.id.startsWith('temp-') && !newIdSet.has(entry.id) && !currentManaged.has(entry.id);
+
+  /** Whether the known-managed blocks right before `runStart`, back to their heading, hold a footnote definition (the run follows
+   * Notes, not the Bibliography). */
+  const followsNotesDefinitions = (runStart: number): boolean => {
+    for (let k = runStart - 1; k >= 0 && entries[k].known; k--) {
+      if (entries[k].node.type.name === 'heading') return false;
+      if (isFootnoteDefinitionParagraph(entries[k].node)) return true;
+    }
+    return false;
+  };
+
+  const managed = new Set<string>();
+  const kept: string[] = [];
+  let index = 0;
+  while (index < entries.length) {
+    const entry = entries[index];
+    if (!isUnnamedCandidate(entry)) {
+      index++;
+      continue;
+    }
+    if (entry.known) {
+      // (ii) a definition paragraph, or an entry inside the structural Notes/Bibliography span (which mergeManagedBlocks drops anyway).
+      managed.add(entry.id);
+      index++;
+      continue;
+    }
+    // (iii): the maximal run of unnamed, not-known blocks starting here.
+    const runStart = index;
+    while (index < entries.length && isUnnamedCandidate(entries[index]) && !entries[index].known) {
+      index++;
+    }
+    const run = entries.slice(runStart, index).map((e) => e.id as string);
+    // Review #28: a run that ENDS the document counts as inside when the entry before it is a known-managed BLOCK of the
+    // Bibliography (its last entries with no end marker). It is the user's, and kept (judge M2), after a marker atom (the
+    // auto-bibliography end marker) and after Notes (final acceptance, item 1: a paragraph typed after the last footnote of a book
+    // that ends with Notes). A Notes continuation paragraph with a stale managed set (#6) is dropped by the managed-set refresh
+    // (`syncBlockIds`' `managedBlockIds`), not here.
+    const before = entries[runStart - 1];
+    const after = entries[index];
+    const endsTheBibliography = before !== undefined && isBlockType(before.node) && !followsNotesDefinitions(runStart);
+    const insideRun = (before?.known ?? false) && (after !== undefined ? after.known : endsTheBibliography);
+    for (const id of run) {
+      if (insideRun) managed.add(id);
+      else kept.push(id);
+    }
+  }
+  return { managed, kept };
+}
+
+/** A diagnostic line Swift writes to the persisted log whatever the enabled categories (`DebugLog.alwaysPersisted`, via the
+ * `errorHandler` message's `persisted` type, MilkdownCoordinator+MessageDispatch.swift `logJSDiagnostic`). */
+function reportPersisted(message: string): void {
+  console.warn(`[Milkdown] ${message}`);
+  (window as any).webkit?.messageHandlers?.errorHandler?.postMessage({ type: 'persisted', message });
 }
 
 export function mergeManagedBlocks(
@@ -1566,6 +1688,28 @@ export function mergeManagedBlocks(
   // in the old doc — walking further back if the immediately preceding one isn't (a genuinely
   // new user block the db doesn't know about yet), or anchoring at the very start if none is.
   const insertsAfter = new Map<string | null, MergeEntry[]>();
+  // t-c51215b8 (e2e V1): a run goes after the page's user blocks that directly follow its anchor and that this push does not name:
+  // blocks the page has and the rows read for the push did not have under these ids (a paragraph or a section break just typed
+  // before Notes, still under its temp id). They stood before the managed run on the page; anchored at the named block before
+  // them, the run landed between that block and them, so the page showed them AFTER Notes until the next push.
+  const newIdSet = new Set(newIds);
+  const oldIndexById = new Map<string, number>();
+  oldEntries.forEach((e, k) => {
+    if (e.id !== undefined) oldIndexById.set(e.id, k);
+  });
+  const pastUnnamedFollowers = (anchor: string | null): string | null => {
+    let extended = anchor;
+    for (
+      let k = anchor === null ? 0 : (oldIndexById.get(anchor) ?? oldEntries.length) + 1;
+      k < oldEntries.length;
+      k++
+    ) {
+      const follower = oldEntries[k];
+      if (follower.managed || follower.id === undefined || newIdSet.has(follower.id)) break;
+      extended = follower.id;
+    }
+    return extended;
+  };
   let i = 0;
   while (i < newEntries.length) {
     if (!newEntries[i].managed) {
@@ -1586,6 +1730,7 @@ export function mergeManagedBlocks(
       }
       // Preceding new-side user id isn't (yet) present in the old doc — keep walking back.
     }
+    anchor = pastUnnamedFollowers(anchor);
     const bucket = insertsAfter.get(anchor) ?? [];
     bucket.push(...run);
     insertsAfter.set(anchor, bucket);
@@ -1716,6 +1861,18 @@ function pushPreservingUserBlocks(
   // NOT be discarded: treat it as user content for this one push, and its pending update is
   // therefore never in `managedIdsThisPush` for `reconcilePendingQueueAfterManagedRebuild` to
   // strip.
+  //
+  // t-c51215b8 (B1): a real id the push does not name is NOT, by itself, proof that the rebuild deleted the block. Swift's
+  // assembly leaves out a row whose fragment is empty (a new paragraph saved empty, with the typing in it still in flight), and a
+  // block can hold an id the rows no longer have. So an unnamed real id counts as managed (dropped) only when the page positively
+  // knows it belonged to Notes or Bibliography (`unnamedIdsKnownManaged`: in the current managed set, a footnote definition
+  // paragraph, or inside a Notes/Bibliography run); every other unnamed real id is kept as the user's content.
+  const unnamed = unnamedIdsKnownManaged(oldDoc, oldBlockIds, newIdSet, newManagedSet, currentManaged);
+  if (unnamed.kept.length > 0) {
+    reportPersisted(
+      `[Rebuild] kept ${unnamed.kept.length} user blocks the push did not name: ${unnamed.kept.slice(0, 10).join(',')}`
+    );
+  }
   const isOldManaged = (id: string): boolean => {
     let managed: boolean;
     if (newIdSet.has(id)) {
@@ -1723,7 +1880,7 @@ function pushPreservingUserBlocks(
     } else if (currentManaged.has(id)) {
       managed = true;
     } else {
-      managed = !id.startsWith('temp-'); // real id absent from newIds -> deleted from db by this rebuild
+      managed = unnamed.managed.has(id); // B1: dropped only when known to be Notes/Bibliography; temp ids are never in the set
     }
     if (managed && newIdSet.has(id) && hasPendingUpdateForId(id)) {
       managed = false;
@@ -2369,9 +2526,23 @@ export function ackReportsApi(payload: {
   session: string;
   through: number;
   idMapping?: Record<string, string>;
+  /** Round 4c (fix C): set when Swift refused some of these reports whole for a stale write epoch; `refusedReports` names them. */
+  refused?: boolean;
+  refusedReports?: number[];
 }): number {
   if (!payload || payload.session !== reportSession()) return 0;
   if (payload.idMapping && Object.keys(payload.idMapping).length > 0) confirmBlockIdsApi(payload.idMapping);
+  // Round 4c (fix C; fb4b-verdict.md, second follow-up ruling): the inserts of a refused report were never written. Taken from the
+  // outbox before it drops the report, they go back in the maps when their block still carries the temp id (`requeueRefusedInserts`).
+  // Only Swift's flag counts: an unacknowledged report may have been applied, so the page never guesses (that doubled the text).
+  if (payload.refused === true && payload.refusedReports && payload.refusedReports.length > 0) {
+    const refused = new Set(payload.refusedReports);
+    const tempIds = outboxEntries()
+      .filter((entry) => refused.has(entry.es))
+      .flatMap((entry) => entry.changes.inserts.map((insert) => insert.tempId));
+    const putBack = requeueRefusedInserts(tempIds);
+    if (putBack > 0) reportPersisted(`[Retag] ${putBack} insert(s) of a refused report put back for the next report`);
+  }
   return pruneOutbox(payload.session, payload.through);
 }
 
@@ -2422,7 +2593,173 @@ export function confirmBlockIdsApi(mapping: Record<string, string>): void {
   }
 }
 
-export function syncBlockIds(orderedIds: string[], zoomMode: boolean, expected?: ExpectedBlockMeta[]): void {
+/**
+ * Review fixes 1-3 (t-c51215b8; review-verdict.md): what Swift sends with an id push. `wholeDocumentWrite` is set ONLY by the push
+ * that follows a whole-document write (`flushLiveContentToDatabase`: the idle backup, Save Version, export), and since feedback round
+ * 4b (t-d75f855f) also by that push when it is ranged (a zoomed live save, which rewrote the zoom range's rows); every other
+ * caller (a slow undo's settle, a Duplicate settle, a lifecycle abort) keeps the ids as before R1. `readToken` names the read that
+ * write made (`getContentForWholeWrite`). `managedBlockIds` refreshes the page's Notes/Bibliography set, whose rows the write gave new
+ * ids too.
+ */
+export interface SyncBlockIdsOptions {
+  wholeDocumentWrite?: boolean;
+  readToken?: number;
+  managedBlockIds?: string[];
+}
+
+/**
+ * The read a whole-document write makes (Swift's `fetchContentForWholeWrite`): the text, as `getContent`, and a token for the
+ * document it came from, which the page keeps (with every change made after it) so the re-tag that follows can align the new ids
+ * against exactly what the rows were written from (review fix 2).
+ *
+ * Feedback round 3 (the doubled book): the read also says what it is: `zoomed` (this page holds a zoomed section, not the whole book)
+ * and `mode` (always 'richtext': this is the Rich Text page). Swift writes a read over a zoom range only when it is marked zoomed and of
+ * the current mode (`EditorViewState.flushLiveContentToDatabase`); a whole-book read, or one from this page while the editor is in
+ * Markdown, is never written there.
+ */
+export function getContentForWholeWrite(): {
+  markdown: string;
+  token: number;
+  zoomed: boolean;
+  mode: 'richtext';
+  reportSession: string;
+  reportThrough: number;
+  reportsHeld: boolean;
+} {
+  const editorInstance = getEditorInstance();
+  // Round 4d (the third follow-up ruling, fb4b-verdict.md): in this same page turn, before the text is read, the pending detection runs
+  // and what it found is posted (`flushReportsNow`, as `flushAndAck` does), and the answer names the outbox's last number. Every report
+  // numbered up to `reportThrough` then holds only changes this read holds, and Swift covers them before its write (they are dropped,
+  // never applied under the write's new epoch): a Return whose report used to leave after the read and reach Swift after the write was
+  // applied again over the row the write had already made from the read (a doubled paragraph). `reportsHeld`: the page was holding its
+  // typing back (a waiting Cmd-Z), so what is pending was not posted and stays in the maps for the push's re-tag.
+  noteWholeWriteRead(); // the E5 seam only (tests): from here, posted reports reach Swift later
+  flushPendingBlockChangesPlugin();
+  const posted = flushReportsNow();
+  const markdown = getContent();
+  const zoomed = getBlockIdZoomMode();
+  const reports = { reportSession: posted.session, reportThrough: posted.through, reportsHeld: posted.held };
+  if (!editorInstance) return { markdown, token: 0, zoomed, mode: 'richtext', ...reports };
+  return {
+    markdown,
+    token: recordWholeWriteRead(editorInstance.ctx.get(editorViewCtx).state.doc),
+    zoomed,
+    mode: 'richtext',
+    ...reports,
+  };
+}
+
+/**
+ * t-c51215b8 (R1; review fixes 1 and 2): the re-tag after a whole-document write. The rows were written from the document the
+ * write READ, so the pushed ids are aligned against that recorded document (it matches the rows by construction) and each of its
+ * blocks is carried to the page as it is now through the mapping of every change since. Then:
+ *   - a block of the read that the page still has takes its new id, whatever was added or removed around it;
+ *   - a block the page added since the read keeps its own temp id (guard a: never re-tagged) and goes out as an ordinary insert,
+ *     unless its insert was already reported;
+ *   - a block of the read the page no longer has is reported deleted, never an id the page still holds (guard b);
+ *   - a page block holding a real id the rows no longer have (it could not be carried) takes a temp id and goes out as an insert.
+ * The edits made since the read are reported against the read under the new ids, in ONE numbered report through the ordinary
+ * outbox. Nothing is aligned by position on the live page, and there is no delete for pushed ids past its last block (guard d).
+ * With no recorded read for this push, a page replaced since, or a read whose blocks do not line up with the push (count or
+ * alignment), nothing is deleted or re-sent: the ids are kept as before R1 and "PARITY MISMATCH" is logged (guard c).
+ */
+function retagAfterWholeDocumentWrite(
+  doc: ProsemirrorNode,
+  orderedIds: string[],
+  expected: ExpectedBlockMeta[] | undefined,
+  readToken: number | undefined,
+  zoomMode: boolean
+): void {
+  const keepIds = (why: string): void => {
+    setBlockIdsForTopLevel(orderedIds, doc, expected);
+    resetAndSnapshot(doc);
+    reportPersisted(`[Retag] PARITY MISMATCH: ${why}; ids kept, nothing deleted or re-sent`);
+  };
+  const read = takeWholeWriteRead(readToken, doc);
+  if (!read) {
+    keepIds('no recorded read for this push, or the page was replaced since');
+    return;
+  }
+  // Feedback round 4b (t-d75f855f): a zoomed live save writes the zoom range's rows from the zoomed read. The page holds the zoomed
+  // section and, from the zoom-notes marker on, its mini-Notes, which have no rows in the range and carry no ids. Both the read and
+  // the page are cut at that marker, so the pushed range ids line up with the section's blocks and the mini-Notes stay id-less.
+  const readEnd = zoomMode ? zoomNotesBoundary(read.doc) : Infinity;
+  const pageEnd = zoomMode ? zoomNotesBoundary(doc) : Infinity;
+  const recorded: Array<{ offset: number; node: ProsemirrorNode }> = [];
+  read.doc.forEach((node, offset) => {
+    if (isBlockType(node) && offset < readEnd) recorded.push({ offset, node });
+  });
+  const alignment = alignTopLevelIds(orderedIds, read.doc, expected);
+  if (recorded.length !== orderedIds.length || alignment.mismatches.length > 0) {
+    keepIds(
+      `the read has ${recorded.length} blocks, the push ${orderedIds.length} ids, ${alignment.mismatches.length} mismatch(es)`
+    );
+    return;
+  }
+
+  const pageIds = getAllBlockIds();
+  const current: Array<{ offset: number; node: ProsemirrorNode; id: string | undefined }> = [];
+  doc.forEach((node, offset) => {
+    if (isBlockType(node) && offset < pageEnd) current.push({ offset, node, id: pageIds.get(offset) });
+  });
+  const indexByOffset = new Map(current.map((block, index) => [block.offset, index] as const));
+  const assigned: Array<string | undefined> = current.map(() => undefined);
+  const readIds = new Map<number, string>();
+  const gone: string[] = [];
+  recorded.forEach((block, i) => {
+    const id = orderedIds[i];
+    readIds.set(block.offset, id);
+    const mapped = read.mapping.mapResult(block.offset, 1);
+    const index = indexByOffset.get(mapped.pos);
+    if (
+      !mapped.deleted &&
+      index !== undefined &&
+      assigned[index] === undefined &&
+      current[index].node.type === block.node.type
+    ) {
+      assigned[index] = id;
+    } else {
+      gone.push(id);
+    }
+  });
+
+  const alreadyReported = reportedTempIds();
+  const reTagged: string[] = [];
+  const finalIds = current.map((block, index) => {
+    const id = assigned[index];
+    if (id !== undefined) return id;
+    if (block.id?.startsWith('temp-')) return block.id; // guard (a)
+    const tempId = `temp-${generateBlockId()}`;
+    reTagged.push(tempId);
+    return tempId;
+  });
+  const held = new Set(finalIds);
+  const deletes = gone.filter((id) => !held.has(id)); // guard (b)
+  replaceTopLevelIds(finalIds, doc);
+
+  const baseline = snapshotBlocks(read.doc, readIds);
+  const now = snapshotBlocks(doc);
+  for (const id of finalIds) {
+    // A block added since the read whose insert is already in a report is not sent again.
+    if (alreadyReported.has(id) && now.has(id)) baseline.set(id, now.get(id) as BlockSnapshot);
+  }
+  detectPausedEditsAndSnapshot(doc, baseline);
+  const newInserts = finalIds.filter((id) => id.startsWith('temp-') && !alreadyReported.has(id));
+  noteRetagCarry(newInserts, deletes);
+  if (reTagged.length > 0 || deletes.length > 0) {
+    reportPersisted(
+      `[Retag] whole-document re-tag: ${reTagged.length} block(s) re-sent as new, ${deletes.length} removed since the read ` +
+        `sent as deleted: ${deletes.slice(0, 10).join(',')}`
+    );
+  }
+}
+
+export function syncBlockIds(
+  orderedIds: string[],
+  zoomMode: boolean,
+  expected?: ExpectedBlockMeta[],
+  options?: SyncBlockIdsOptions
+): void {
   const editorInstance = getEditorInstance();
   if (!editorInstance) return;
   const view = editorInstance.ctx.get(editorViewCtx);
@@ -2436,8 +2773,18 @@ export function syncBlockIds(orderedIds: string[], zoomMode: boolean, expected?:
     );
   }
   setBlockIdZoomMode(zoomMode); // Set zoom mode based on caller context
-  setBlockIdsForTopLevel(orderedIds, view.state.doc, expected);
-  resetAndSnapshot(view.state.doc);
+  // Review fix 3: the rows' Notes/Bibliography ids (a whole-document write gave them new ids too), so the page never names one as
+  // an insert's following neighbour.
+  if (options?.managedBlockIds) setManagedBlockIds(options.managedBlockIds);
+  // Feedback round 4b (t-d75f855f): the zoomed live save's ranged push re-tags too (it was `!zoomMode &&`, which reset the baseline
+  // over the typing made since the read).
+  if (options?.wholeDocumentWrite === true) {
+    retagAfterWholeDocumentWrite(view.state.doc, orderedIds, expected, options.readToken, zoomMode);
+  } else {
+    // Review fix 1: every other id push keeps the ids as before R1 (a withheld slot keeps the id it had).
+    setBlockIdsForTopLevel(orderedIds, view.state.doc, expected);
+    resetAndSnapshot(view.state.doc);
+  }
   // `data-block-id` is painted from the plugin state of the state on screen. After a checkpoint swap (`performStructuralSwap`, whose
   // `view.updateState(savedState)` brings back that state's own plugin state) it still names the ids map the state had when it was
   // saved, so the repaint below would show the pre-operation ids while the live map holds these. Point it at the live map first

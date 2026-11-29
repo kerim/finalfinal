@@ -76,11 +76,14 @@ interface ReportConfig {
   /** Re-post unacknowledged reports (off only with `FF_UI_TESTING_PUSH_REPOST_OFF=1`). */
   repost: boolean;
   repostAfterMs: number;
+  /** UI-test seam (round 4d, e2e E5; `FF_UI_TESTING_REPORTS_WAIT_FOR_READ_MS=<n>`): no `changes` report leaves until the first whole-write
+   * read of this page (`noteWholeWriteRead`) and then `n` ms more. Null in every normal launch. */
+  waitForReadMs: number | null;
 }
 
 declare global {
   interface Window {
-    __FF_REPORTS__?: { enabled?: boolean; intervalMs?: number; repost?: boolean };
+    __FF_REPORTS__?: { enabled?: boolean; intervalMs?: number; repost?: boolean; waitForReadMs?: number };
   }
 }
 
@@ -94,7 +97,50 @@ function readConfig(): ReportConfig {
     intervalMs: typeof interval === 'number' && interval >= 0 ? interval : DEFAULT_REPORT_INTERVAL_MS,
     repost: raw?.repost !== false,
     repostAfterMs: REPOST_AFTER_MS,
+    waitForReadMs: typeof raw?.waitForReadMs === 'number' && raw.waitForReadMs >= 0 ? raw.waitForReadMs : null,
   };
+}
+
+/** The E5 seam's state: whether the first whole-write read has happened, and until when a posted report's delivery to Swift waits. */
+let readSeamReadSeen = false;
+let readSeamDeliverAfter = 0;
+
+/** True while the E5 seam keeps `changes` reports in the maps: until the page's first whole-write read (never in a normal launch). */
+function readSeamHolds(): boolean {
+  return cfg().waitForReadMs != null && !readSeamReadSeen;
+}
+
+/**
+ * Round 4d (e2e E5): a whole-write read is being made (`getContentForWholeWrite`, called before it posts anything). From now on, for
+ * `waitForReadMs`, a posted report goes into the outbox at once but reaches Swift only that much later, so Swift takes it after the live
+ * save's write. What the seam kept in the maps is posted on the next page task, which runs before the write's id push reaches the page:
+ * a report of a change the read holds, posted after the read and arriving after the write (the doubled paragraph), whether or not the
+ * read posts what is pending itself.
+ */
+export function noteWholeWriteRead(): void {
+  const wait = cfg().waitForReadMs;
+  if (wait == null || readSeamReadSeen) return;
+  readSeamReadSeen = true;
+  readSeamDeliverAfter = Date.now() + wait;
+  setTimeout(() => {
+    if (!mapsAreEmpty(realMapsProbe()) && !isHeld()) postPending('changes');
+  }, 0);
+}
+
+/** Sends a report body to Swift, or (E5 seam only) later. */
+function deliver(body: Record<string, unknown>): void {
+  const wait = readSeamDeliverAfter - Date.now();
+  if (wait > 0) {
+    setTimeout(() => {
+      try {
+        poster(body);
+      } catch (e) {
+        console.error('[report-outbox] delayed post failed', e);
+      }
+    }, wait);
+    return;
+  }
+  poster(body);
 }
 
 let config: ReportConfig | null = null;
@@ -222,7 +268,9 @@ function reanchorInsertsAfter(maps: PendingMaps, cancelled: BlockInsert): void {
       ...insert,
       afterBlockId: cancelled.afterBlockId,
       atDocumentStart: cancelled.atDocumentStart,
-      beforeBlockId: cancelled.beforeBlockId,
+      // Review fix 5: the kept insert's own following neighbour (plan v2 F1) is as fresh as the cancelled one's; it is kept, and the
+      // cancelled one's taken only when the kept insert has none (the zoomed-front chain of t-ef12ff75).
+      beforeBlockId: insert.beforeBlockId ?? cancelled.beforeBlockId,
     });
   }
 }
@@ -290,7 +338,7 @@ function post(kind: ReportKind, changes: BlockChanges, detectedAt: number): numb
   }
   lastPostAt = now;
   try {
-    poster({ es: report.es, session, kind, json: JSON.stringify(changes), detectedAt, postedAt: now });
+    deliver({ es: report.es, session, kind, json: JSON.stringify(changes), detectedAt, postedAt: now });
   } catch (e) {
     // The report stays in the outbox: Swift's gap fetch or its re-post takes it from there.
     console.error('[report-outbox] post failed', e);
@@ -378,6 +426,14 @@ export function noteSettled(): void {
 
 function schedulePost(): void {
   if (postTimer !== null || mapsAreEmpty(realMapsProbe())) return;
+  if (readSeamHolds()) {
+    // The E5 seam (tests only): try again a little later; `flushReportsNow` (the read's own post) is not held by it.
+    postTimer = setTimeout(() => {
+      postTimer = null;
+      schedulePost();
+    }, 50);
+    return;
+  }
   const wait = lastPostAt + cfg().intervalMs - Date.now();
   if (wait <= 0 && !isHeld()) {
     postPending('changes');
@@ -398,7 +454,7 @@ function schedulePost(): void {
  */
 export function flushReportsNow(): { session: string; through: number; held: boolean } {
   if (!cfg().enabled) return { session, through: 0, held: false };
-  const held = isHeld();
+  const held = isHeld() || readSeamHolds(); // the E5 seam (tests only) holds every post until the first whole-write read
   if (!held) {
     cancelTimer();
     postPending('flush');
@@ -514,13 +570,17 @@ export function __resetReportOutboxForTest(options?: {
   intervalMs?: number;
   repost?: boolean;
   repostAfterMs?: number;
+  waitForReadMs?: number;
 }): void {
   startNewReportSession();
   warnedLongOutbox = false;
   holdProbe = () => false;
+  readSeamReadSeen = false;
+  readSeamDeliverAfter = 0;
   config = {
     enabled: options?.enabled ?? true,
     intervalMs: options?.intervalMs ?? DEFAULT_REPORT_INTERVAL_MS,
+    waitForReadMs: options?.waitForReadMs ?? null,
     repost: options?.repost ?? true,
     repostAfterMs: options?.repostAfterMs ?? REPOST_AFTER_MS,
   };

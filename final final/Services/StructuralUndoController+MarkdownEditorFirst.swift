@@ -142,6 +142,9 @@ extension StructuralUndoController {
         editorState.pendingEditorFirstJobs += 1
         run.countRaised = true
 
+        // UI-test seam FF_UI_TESTING_AUTOBACKUP_IDLE_SECONDS, armed at the click as in `runEditorFirstStructuralClick` (round 4d,
+        // fb4d-diag-V9d.md: the Markdown click never armed it). A no-op outside a UI test.
+        TestMode.armAutoBackupIdleSeamAfterStructuralClick()
         // Steps 3 and 4: the pending re-parse is cancelled, and the boundary hygiene the old body does.
         await prepareMarkdownPageForStructuralCommand()
 

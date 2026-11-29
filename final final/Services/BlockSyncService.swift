@@ -10,6 +10,13 @@ import Foundation
 import GRDB
 import WebKit
 
+/// Feedback round 3: what a whole-write read says it is (`getContentForWholeWrite`): from a page that holds a zoomed section, and from
+/// the Rich Text page (the only page that answers it).
+struct WholeWriteReadMarks: Equatable {
+    let zoomed: Bool
+    let richText: Bool
+}
+
 /// Service to sync editor block changes with the database. Phase 5 jobs B3/B4: the Rich Text editor reports each settled batch
 /// itself (`ReportApplier`, BlockSyncService+Reports.swift); there is no poll.
 @MainActor
@@ -77,6 +84,59 @@ class BlockSyncService {
     /// weak one. The lifecycle sequence captures the editor's WebView strongly at the start and
     /// hands it to every later step, so a view swap or teardown during the sequence cannot make
     /// the fetch silently ask a different (or no) view. Nil, the default, is today's behaviour.
+    /// Review fix 2 (t-c51215b8): the token of the page's read for the whole-document write in progress
+    /// (`fetchContentForWholeWrite`), handed back with that write's id push (`pushBlockIds(wholeDocumentWrite: true)`) and cleared
+    /// there. Nil: no such read (a caller that read with `fetchContentFromWebView`): the page then keeps its ids.
+    var lastWholeWriteReadToken: Int?
+
+    /// Feedback round 3 (the doubled book): what the page said its last whole-write read is (`getContentForWholeWrite`'s `zoomed` and
+    /// `mode`). Nil: the read was not marked (no page, a page without the marks, the plain `fetchContentFromWebView` fallback).
+    /// `EditorViewState.flushLiveContentToDatabase` takes it once per read and writes a read over a zoom range only when it is marked
+    /// zoomed and Rich Text.
+    var lastWholeWriteReadMarks: WholeWriteReadMarks?
+
+    /// Takes the marks of the last whole-write read (once).
+    func takeWholeWriteReadMarks() -> WholeWriteReadMarks? {
+        defer { lastWholeWriteReadMarks = nil }
+        return lastWholeWriteReadMarks
+    }
+
+    /// Round 4d (fb4b-verdict.md, third follow-up ruling): the reports the last whole-write read holds. The page posted what was pending
+    /// in the read's own page turn and named its outbox's last number (`getContentForWholeWrite`'s `reportSession` / `reportThrough`).
+    /// Nil: the read did not say (no page, the plain-read fallback).
+    var lastWholeWriteReportCover: WholeWriteReportCover?
+
+    /// Takes the report cover of the last whole-write read (once).
+    func takeWholeWriteReportCover() -> WholeWriteReportCover? {
+        defer { lastWholeWriteReportCover = nil }
+        return lastWholeWriteReportCover
+    }
+
+    /// Review fix 2: the read a whole-document write makes (`flushLiveContentToDatabase`'s production callers). The same text as
+    /// `fetchContentFromWebView` on the Rich Text page (`getContent()`), plus a token for the document it came from, which the page
+    /// keeps so the re-tag after the write aligns the new ids against exactly what the rows were written from. A page that does not
+    /// answer the new call falls back to `fetchContentFromWebView` with no token.
+    func fetchContentForWholeWrite(timeout: Duration = .seconds(2)) async -> String? {
+        lastWholeWriteReadToken = nil
+        lastWholeWriteReadMarks = nil
+        lastWholeWriteReportCover = nil
+        guard let webView else { return nil }
+        let outcome = await raceAgainstTimeout(timeout) {
+            (try? await self.evaluateJS(
+                "typeof window.FinalFinal.getContentForWholeWrite === 'function' ? window.FinalFinal.getContentForWholeWrite() : null",
+                in: webView)) as? [String: Any]
+        }
+        guard case .finished(let reply) = outcome, let reply, let markdown = reply["markdown"] as? String else {
+            return await fetchContentFromWebView(timeout: timeout)
+        }
+        lastWholeWriteReadToken = (reply["token"] as? NSNumber)?.intValue
+        if let zoomed = reply["zoomed"] as? Bool, let mode = reply["mode"] as? String {
+            lastWholeWriteReadMarks = WholeWriteReadMarks(zoomed: zoomed, richText: mode == "richtext")
+        }
+        lastWholeWriteReportCover = WholeWriteReportCover(reply: reply)
+        return markdown.contiguousUTF8Copy
+    }
+
     func fetchContentFromWebView(timeout: Duration = .seconds(2), webView explicitWebView: WKWebView? = nil) async -> String? {
         guard let webView = explicitWebView ?? self.webView else { return nil }
         let outcome = await raceAgainstTimeout(timeout) {
@@ -331,6 +391,10 @@ class BlockSyncService {
     /// returns (the real call has no timeout). No cost in release builds (property doesn't exist).
     var testPushBlockIdsHook: (([String]) async -> Void)?
 
+    /// Test-only (feedback round 4b, t-d75f855f): handed the options object `pushBlockIds(for:wholeDocumentWrite:)` sends with its ids
+    /// (`wholeDocumentWrite`, `readToken`, `managedBlockIds`), just before `testPushBlockIdsHook`. No cost in release builds.
+    var testPushBlockIdsOptionsHook: (([String: Any]) -> Void)?
+
     /// Test-only (t-94369a83 Phase 4b slice 2a): replaces `setContentWithBlockIds`'s whole JavaScript push. Receives the markdown,
     /// the block ids, the managed block ids and `preserveUserBlocks`, and returns what the push would return (the merged markdown
     /// under `preserveUserBlocks`, else nil). No cost in release builds (property doesn't exist).
@@ -361,7 +425,8 @@ class BlockSyncService {
         database: ProjectDatabase, projectId: String,
         abandonAfterTurn: () -> Bool = { false },
         abandonOutcome: NonApplyOutcome = .discarded(.generationChanged("postTurnWait")),
-        onApplied: (@MainActor ([String: String]) async -> Void)? = nil
+        onApplied: (@MainActor ([String: String]) async -> Void)? = nil,
+        onStaleEpochRefusal: (@MainActor () -> Void)? = nil
     ) async {
         // The empty check reads no rows: an empty batch still settles at once, without waiting for its turn.
         guard !changes.isEmpty else {
@@ -389,7 +454,7 @@ class BlockSyncService {
             return
         }
 
-        await applyAndConfirm(ticket, changes, webView: webView, stamp: stamp, onApplied: onApplied)
+        await applyAndConfirm(ticket, changes, webView: webView, stamp: stamp, onApplied: onApplied, onStaleEpochRefusal: onStaleEpochRefusal)
     }
 
     // MARK: - Editor-first section delete: the click's one JavaScript call (t-94369a83 Phase 4b slice 2a)
@@ -498,7 +563,27 @@ extension BlockSyncService {
     /// Push block IDs from DB to JS editor (aligns temp IDs with real UUIDs)
     /// - Parameter range: Optional sort order range to filter blocks (for zoom state).
     ///   When nil, pushes all block IDs.
-    func pushBlockIds(for range: (start: Double, end: Double?)? = nil) async {
+    ///
+    /// Review fixes 1-3 (t-c51215b8): `wholeDocumentWrite` is true ONLY for the push that follows a whole-document write
+    /// (`flushLiveContentToDatabase`); only then does the page finish the re-tag (R1), against the read whose token
+    /// `fetchContentForWholeWrite` kept. Every other caller keeps the ids as before R1. An unranged push also carries the rows'
+    /// Notes/Bibliography ids, so the page's managed set follows ids a whole-document write renewed.
+    /// The options object an id push hands `syncBlockIds`. Feedback round 4b (t-d75f855f): a ranged push that follows a zoomed live save
+    /// carries the re-tag too (`wholeDocumentWrite`, the read token; the page cuts its read and its blocks at the mini-Notes marker); the
+    /// managed set stays unranged-only.
+    private static func pushOptions(ranged: Bool, wholeDocumentWrite: Bool, readToken: Int?, blocks: [Block]) -> [String: Any] {
+        var options: [String: Any] = [:]
+        if !ranged { options["managedBlockIds"] = blocks.filter { $0.isNotes || $0.isBibliography }.map(\.id) }
+        if wholeDocumentWrite {
+            options["wholeDocumentWrite"] = true
+            if let readToken { options["readToken"] = readToken }
+        }
+        return options
+    }
+
+    func pushBlockIds(for range: (start: Double, end: Double?)? = nil, wholeDocumentWrite: Bool = false) async {
+        let readToken = wholeDocumentWrite ? lastWholeWriteReadToken : nil
+        if wholeDocumentWrite { lastWholeWriteReadToken = nil }
         guard let database = projectDatabase, let projectId, let webView else { return }
 
         do {
@@ -513,7 +598,8 @@ extension BlockSyncService {
             } else {
                 filtered = blocks
             }
-            let pairs = BlockParser.alignmentPairs(filtered.sorted { $0.sortOrder < $1.sortOrder })
+            // Review #32: the order a load and a content push use (heading first on a tied position), so a tie can never shift ids.
+            let pairs = BlockParser.alignmentPairs(BlockParser.assemblySorted(filtered))
             let orderedIds = pairs.map { $0.id }
             let expectedBlocks = pairs.map { $0.meta }
 
@@ -522,7 +608,11 @@ extension BlockSyncService {
                     "(range start=\(range.start), end=\(String(describing: range.end)))")
             }
 
+            let zoomMode = range != nil ? "true" : "false"
+            let options = Self.pushOptions(ranged: range != nil, wholeDocumentWrite: wholeDocumentWrite, readToken: readToken, blocks: blocks)
+
             #if DEBUG
+            testPushBlockIdsOptionsHook?(options)
             if let testPushBlockIdsHook {
                 await testPushBlockIdsHook(orderedIds)
                 return
@@ -545,9 +635,14 @@ extension BlockSyncService {
                 .replacingOccurrences(of: "`", with: "\\`")
                 .replacingOccurrences(of: "${", with: "\\${")
 
-            let zoomMode = range != nil ? "true" : "false"
+            let optionsJSON = (try? JSONSerialization.data(withJSONObject: options)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let escapedOptions = optionsJSON
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "`", with: "\\`")
+                .replacingOccurrences(of: "${", with: "\\${")
             _ = try? await webView.evaluateJavaScript(
-                "window.FinalFinal.syncBlockIds(JSON.parse(`\(escaped)`), \(zoomMode), JSON.parse(`\(escapedExpected)`)); true"
+                "window.FinalFinal.syncBlockIds(JSON.parse(`\(escaped)`), \(zoomMode), JSON.parse(`\(escapedExpected)`), "
+                    + "JSON.parse(`\(escapedOptions)`)); true"
             )
 
             DebugLog.log(.sync, "[BlockSyncService] Pushed \(orderedIds.count) block IDs to editor")
@@ -917,14 +1012,22 @@ extension BlockSyncService {
     /// pass, not silently accepted.
     private func applyAndConfirm(
         _ ticket: WriterTicket, _ changes: BlockChanges, webView: WKWebView, stamp: BlockWriteStamp,
-        onApplied: (@MainActor ([String: String]) async -> Void)? = nil
+        onApplied: (@MainActor ([String: String]) async -> Void)? = nil,
+        onStaleEpochRefusal: (@MainActor () -> Void)? = nil
     ) async {
         // `renumberSortOrdersIfCrowded: true` (t-75d20927): every Rich Text batch keeps the room between two saved positions, so
         // a long paste or a run of Enters in one spot cannot tie or reverse its own rows. Same call the Markdown writer makes.
-        let outcome = await ticket.writer.applyEditorBatch(ticket.seq, changes, stamp: stamp, renumberSortOrdersIfCrowded: true)
+        // Plan v2 F1: the Rich Text page's inserts whose anchor has no row are placed by their neighbour or the Notes-safe fallback,
+        // inside the zoomed range the batch was taken in (Markdown's apply passes none and keeps its rules).
+        let placement = ProjectDatabase.UnanchoredInsertPlacement(zoomRange: editorState?.zoomedBlockRange)
+        let outcome = await ticket.writer.applyEditorBatch(
+            ticket.seq, changes, stamp: stamp, renumberSortOrdersIfCrowded: true, unanchoredPlacement: placement)
         editorState?.widenZoomedBlockRange(afterWrite: outcome, changes: changes, database: projectDatabase)   // t-ef12ff75, before the ack
         switch outcome {
         case .applied(let result) where onApplied != nil:
+            // Round 4c (fix C): a report refused whole for a stale epoch is told so before it is acknowledged, so the acknowledgement
+            // can say it (`ReportApplier.noteRefused`) and the page can put the report's inserts back.
+            if result.rejectedWholeBatchForStaleEpoch { onStaleEpochRefusal?() }
             // Phase 5 job B3: a report's ids are confirmed by its acknowledgement (one call, `ReportApplier.acknowledge`).
             await onApplied?(result.idMapping)
         case .applied(let result):

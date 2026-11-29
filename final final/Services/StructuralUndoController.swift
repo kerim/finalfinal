@@ -1048,10 +1048,12 @@ final class StructuralUndoController {
     /// the database follows as a queued job. Everything else (Markdown mode, zoomed, no writer, the UI-test legacy flag) runs
     /// today's whole sequence below, unchanged. Both run under the structural gate, so the choice is made with the gate held.
     @discardableResult
-    func performSectionDelete(rootId: String) async -> StructuralOpOutcome {
+    func performSectionDelete(rootId cardId: String) async -> StructuralOpOutcome {
+        // Feedback round 3, item B: the one Outline card lookup (a § card pressed while stale acts on the § now at its place).
+        let rootId = editorState?.resolveOutlineCardId(cardId) ?? cardId
         // F7: the editor-first click does not wait for running rebuilds at entry (see `runStructuralCommand`); the old whole-document
         // sequence it falls back to does, below, exactly as every other command that reads and rewrites the whole document.
-        await runStructuralCommand(label: "sectionDelete", waitsForRebuilds: false, cancelled: StructuralOpOutcome.refused) {
+        return await runStructuralCommand(label: "sectionDelete", waitsForRebuilds: false, cancelled: StructuralOpOutcome.refused) {
             if let outcome = await performEditorFirstDelete(rootId: rootId) { return outcome }
             if let outcome = await performMarkdownEditorFirstDelete(rootId: rootId) { return outcome }   // t-4a8fd8af: nil while the switch is off
             await editorState?.awaitNoRunningRebuilds(label: "before sectionDelete (old path)")
@@ -1090,8 +1092,9 @@ final class StructuralUndoController {
     /// with its own bumps of the out-of-queue counters. Like Delete, the click takes the gate without
     /// the rebuild wait (the rebuild stamp protects the editor instead), and the old path waits for the running rebuilds itself.
     @discardableResult
-    func performSectionDuplicate(rootId: String) async -> StructuralOpOutcome {
-        await runStructuralCommand(label: "sectionDuplicate", waitsForRebuilds: false, cancelled: StructuralOpOutcome.refused) {
+    func performSectionDuplicate(rootId cardId: String) async -> StructuralOpOutcome {
+        let rootId = editorState?.resolveOutlineCardId(cardId) ?? cardId   // feedback round 3, item B: the one Outline card lookup
+        return await runStructuralCommand(label: "sectionDuplicate", waitsForRebuilds: false, cancelled: StructuralOpOutcome.refused) {
             if let outcome = await performEditorFirstDuplicate(rootId: rootId) { return outcome }
             if let outcome = await performMarkdownEditorFirstDuplicate(rootId: rootId) { return outcome }   // t-4a8fd8af: nil while the switch is off
             await editorState?.awaitNoRunningRebuilds(label: "before sectionDuplicate (old path)")
@@ -1490,6 +1493,13 @@ final class StructuralUndoController {
         let heldTheZoom = editorState?.zoomedSectionId != nil
         if heldTheZoom { zoomedPressHolds?.zoomedUndoPresses += 1 }
         defer { if heldTheZoom { zoomedPressHolds?.zoomedUndoPresses -= 1 } }
+        // t-1a8f1b2b (hold-zoom verdict): EVERY press, zoomed or not, quick or slow route, holds a zoom pressed meanwhile until it has
+        // answered (`EditorViewState.structuralPressPending`); the press itself never waits on that zoom. Raised synchronously, with no
+        // `await` before it; lowered after `sendOutcome`, when the page's latch has let go. The page's own "latched" report, made before
+        // this request arrived, is superseded by this count.
+        zoomedPressHolds?.structuralPresses += 1
+        zoomedPressHolds?.pageLatchedPressSeenAt = nil
+        defer { zoomedPressHolds?.structuralPresses -= 1 }
         // t-94369a83 Phase 4b slice 2a (plan D1.1, addendum A3): Cmd-Z / Cmd-Shift-Z go through the structural gate, so a press
         // while another command runs is held and runs in turn. A press the lifecycle cancels (a close, quit or project switch has
         // started) still gets its reply, so the editor's undo latch is never left waiting. That reply is `cancelled`, NOT `fallback`:
@@ -2391,8 +2401,8 @@ final class StructuralUndoController {
     private func modeAwareFlush() async {
         guard let editorState else { return }
         if editorState.editorMode == .wysiwyg {
-            await editorState.flushLiveContentToDatabase { [weak self] in
-                await self?.blockSyncService?.fetchContentFromWebView()
+            await editorState.flushLiveContentToDatabase(caller: .structuralFlush) { [weak self] in
+                await self?.blockSyncService?.fetchContentForWholeWrite()
             }
         } else {
             // Does not wait for a pending section-delete job (plan D7): Markdown mode only, where no editor-first delete can be

@@ -148,13 +148,23 @@ final class ToastCenter {
     func show(_ toast: Toast, now: Date = Date()) {
         switch toast.style {
         case .warning:
+            if toast.fadeDelayOverride != nil, let current, current.style == .warning, current.fadeDelayOverride == nil {
+                // Review fix 8: a notice-only warning (it fades) does not take the slot from a STANDING warning for good: the
+                // standing one is kept and comes back when the notice goes (`dismissCurrent`).
+                displacedWarning = current
+            } else if toast.fadeDelayOverride == nil {
+                displacedWarning = nil   // the newest standing warning is the one standing warning
+            }
             place(toast, removing: .replaced)
-            displacedWarning = nil   // the newest warning is the one standing warning
             announceAccessibility(for: toast)
         case .progress:
             if let current, current.style == .warning { displacedWarning = current }
             place(toast, removing: .replaced)
             announceAccessibility(for: toast)
+        case .info where current?.style == .progress || displacedWarning != nil:
+            // Review fix 8: an info toast (an explanation, a by-design refusal) never replaces a running progress toast nor brings a
+            // displaced warning back over it: it waits behind them in the pending slot.
+            pending = (toast, now)
         case .success, .info:
             if let current, current.style == .warning {
                 pending = (toast, now)
@@ -186,7 +196,8 @@ final class ToastCenter {
         place(nil, removing: reason)
         // A dismissed progress toast hands the slot back to the warning it displaced (A5); whatever was
         // queued in `pending` stays queued behind that warning, as it was before the progress toast.
-        if dismissed?.style == .progress, let warning = displacedWarning {
+        let noticeOnlyWarning = dismissed?.style == .warning && dismissed?.fadeDelayOverride != nil
+        if dismissed?.style == .progress || noticeOnlyWarning, let warning = displacedWarning {
             displacedWarning = nil
             place(warning, removing: reason)
             announceAccessibility(for: warning)
@@ -476,14 +487,36 @@ enum ToastFactory {
     // MARK: Zoom Cancelled (Phase 5 job A7)
 
     /// A zoom in or out gave up because the save queue did not finish an earlier change within its bound (a stuck writer: a fault, not
-    /// everyday use). The editor stays as it was and the typing done meanwhile is saved as usual. No UX-contract 4.3 row covers a zoom yet;
-    /// this is the cancelled-command shape of the rows above (design a7-a10-design.md, section 0 (b), proposes it).
+    /// everyday use). The editor stays as it was and the typing done meanwhile is saved as usual. UX contract 4.3 has the row (proposed,
+    /// break-zoom-notes): every path that gives up on a zoom shows this one text.
     static func zoomCancelledBehindEarlierChange() -> Toast {
         Toast(
             style: .warning,
-            message: "Couldn't zoom while an earlier change was still finishing.",
+            // Review fix 9 (proposed for the user's approval): one text for every path that gives up on a zoom in or out (the held
+            // press's 15-second limit, `barrierTimedOut` in EditorViewState+ZoomTransition.swift, the Markdown zoom's cancelled toast).
+            message: "Couldn't change the zoom because an earlier change is still finishing.",
             fadeDelayOverride: .seconds(9)
         )
+    }
+
+    /// F-C2 (break-zoom-notes; review fixes 8 and 9, wording proposed for the user's approval): a zoom asked of the Notes or Bibliography
+    /// section (a double-click on its Outline card, a Cmd-click on its heading) is refused: the app builds those sections, and a zoom into
+    /// one would destroy it. A refusal by design is not a problem, so it is a fading INFO toast (UX contract 4.1, proposed row), never a
+    /// warning: it cannot evict a standing warning or a progress toast. `bibliographyHeading` is the user's own heading name
+    /// (`ExportSettings.effectiveBibliographyHeaderName`).
+    static func zoomRefusedManagedSection(isNotes: Bool, bibliographyHeading: String) -> Toast {
+        let message = isNotes
+            ? "You can't zoom into Notes because it's built from your footnotes."
+            : "You can't zoom into \(bibliographyHeading) because it's built from your citations."
+        return Toast(style: .info, message: message, fadeDelayOverride: .seconds(9))
+    }
+
+    /// t-1a8f1b2b (final acceptance; wording proposed for the user's approval): a zoom whose section was not found when it ran (its row is
+    /// gone, or the Outline no longer lists it; on the fallback zoom path the whole-document save before it gives a § row a new id) used
+    /// to stop silently, which is the "zoom does nothing" the user reported. Same family as the refusal above: a fading info toast (UX
+    /// contract 4.3, proposed row).
+    static func zoomSectionNotFound() -> Toast {
+        Toast(style: .info, message: "Couldn't zoom into this section because it could not be found.", fadeDelayOverride: .seconds(9))
     }
 
     /// Phase 5 job A9/A10: a switch between Rich Text and Markdown abandoned because the writer did not settle (a stuck writer, a fault).

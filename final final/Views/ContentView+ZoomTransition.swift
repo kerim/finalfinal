@@ -66,9 +66,21 @@ extension ContentView {
     @MainActor
     func runCarriedZoomIn(_ sectionId: String, mode: ZoomMode, started: Date) {
         Task {
+            // Feedback round 3, item 2: one working sign for the whole zoom in, the fallback included (the inner zooms add none).
+            await editorState.withZoomWorkingSign { await runCarriedZoomInBody(sectionId, mode: mode, started: started) }
+        }
+    }
+
+    @MainActor
+    private func runCarriedZoomInBody(_ sectionId: String, mode: ZoomMode, started: Date) async {
+        do {
             if await editorState.zoomToSectionCarried(sectionId, mode: mode) {
                 // The zoom is already back to `.idle` (and a rebuild may have started since): the state is not touched here.
                 await annotationSyncService.syncNow(editorState.content)
+            } else if editorState.structuralPressPending {
+                // t-1a8f1b2b (hold-zoom verdict): the page refused the begin because a Cmd-Z or Cmd-Shift-Z is latched there. The zoom is
+                // held behind that press and decided again from the top when it has answered, never taken down the fallback beside it.
+                performUserZoomIn(sectionId, mode: mode, reason: "user zoomed in")
             } else {
                 editorState.contentState = .zoomTransition
                 await editorState.zoomToSection(sectionId, mode: mode)

@@ -14,8 +14,12 @@ enum HeadingZoomClickAction: Equatable {
     case zoomOut
     case drop(reason: String)
     /// Phase 5 job A7: a switch between Rich Text and Markdown or a zoom is running; the click is held and decided again afterwards
-    /// (`EditorViewState.holdZoomUntilTransitionEnds`), never dropped.
+    /// (`EditorViewState.holdZoomUntilTransitionEnds`), never dropped. F-C2: also while the editor is in one of
+    /// `EditorViewState.zoomBusyStates` (a Notes/Bibliography rebuild, a heading-level fix, an annotation edit, a structural undo).
     case hold(reason: String)
+    /// F-C2: the heading is the Notes or Bibliography section's. The zoom is refused with a notice
+    /// (`EditorViewState.showZoomRefusedForManagedSection`), not silently: a zoom into a managed section would destroy it.
+    case refuseManaged(isNotes: Bool)
 }
 
 /// Minimal per-section metadata `decide` needs -- deliberately NOT `SectionViewModel`
@@ -49,6 +53,11 @@ enum HeadingZoomClickRouter {
         if transitionRunning || contentState == .editorTransition || contentState == .zoomTransition {
             return .hold(reason: "a switch or a zoom is running (content state \(contentState))")
         }
+        // F-C2 (break-zoom-notes): a rebuild, a heading-level fix, an annotation edit or a structural undo is running. The click used
+        // to be dropped here with nothing on screen; it is held and decided again once the state is idle.
+        if EditorViewState.zoomBusyStates.contains(contentState) {
+            return .hold(reason: "an earlier change is still finishing (content state \(contentState))")
+        }
         if contentState != .idle {
             return .drop(reason: "content state is \(contentState), not idle")
         }
@@ -65,7 +74,7 @@ enum HeadingZoomClickRouter {
             return .drop(reason: "no outline section for block id")
         }
         if section.isBibliography || section.isNotes {
-            return .drop(reason: "managed section — zoom would destroy it")
+            return .refuseManaged(isNotes: section.isNotes)   // F-C2: refused with a notice (managed section — a zoom would destroy it)
         }
         return .zoomIn(id: blockId, mode: .full)
     }

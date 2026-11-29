@@ -143,6 +143,10 @@ struct ContentSyncObserverHost<Content: View>: View {
             scheduleSourceModeReparse(newValue: newValue, editorState: editorState, services: services)
         }
 
+        // Trigger auto-backup timer on content change. Feedback round 4b (t-d75f855f): before the zoomed return below, so typing in a
+        // zoom counts as activity and the idle backup no longer fires 60 s after the last whole-book edit in the middle of zoomed typing.
+        MdSpeed.timed("contentChange.autoBackup") { services.autoBackup.contentDidChange() }
+
         // Skip bibliography sync when zoomed - we don't have full document context
         // Bibliography will be synced when user zooms out and full content is rebuilt
         guard editorState.zoomedSectionId == nil else {
@@ -164,9 +168,6 @@ struct ContentSyncObserverHost<Content: View>: View {
         MdSpeed.timed("contentChange.syncCitationsAndFootnotes") {
             syncCitationsAndFootnotes(newValue: newValue, services: services, checkFootnotes: checkFootnotes)
         }
-
-        // Trigger auto-backup timer on content change
-        MdSpeed.timed("contentChange.autoBackup") { services.autoBackup.contentDidChange() }
     }
 
     /// Dispatches the source-mode block re-parse to the zoomed or non-zoomed path.
