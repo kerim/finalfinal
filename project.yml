@@ -122,6 +122,7 @@ targets:
       - path: final final
         excludes:
           - "**/.DS_Store"
+          - "**/.claude"
           - "**/.ruff_cache"
           - "Resources/Export"
           - "Resources/editor"
@@ -359,6 +360,7 @@ targets:
       - path: QuickLook Extension
         excludes:
           - "**/.DS_Store"
+          - "**/.claude"
           - "**/.ruff_cache"
     settings:
       base:
@@ -419,6 +421,7 @@ targets:
       - path: final finalTests
         excludes:
           - "**/.DS_Store"
+          - "**/.claude"
           - "**/.ruff_cache"
           - "**/*.sqlite-wal"
           - "**/*.sqlite-shm"
