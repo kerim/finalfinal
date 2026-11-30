@@ -95,11 +95,11 @@ describe('smart quotes InputRule wiring', () => {
   });
 
   it('re-curls a multi-character replacement when processed one character at a time', () => {
-    // Mirrors main.ts's beforeinput interceptor: a native WebKit substitution can arrive
+    // Mirrors replacement-input.ts's beforeinput interceptor: a native WebKit substitution can arrive
     // as a multi-character replacement (isNativeQuoteSubstitution permits these), but
     // every smartQuotes regex only ever matches a single trailing character, so the
     // interceptor must process the plain-equivalent text one character at a time (see
-    // main.ts) rather than in a single dispatcher call over the whole string — a single
+    // replacement-input.ts) rather than in a single dispatcher call over the whole string — a single
     // call would always fail the length check and silently fall back to inserting the
     // text straight, even with the toggle on. typeString already loops char-by-char, so
     // this asserts that loop produces curly output throughout, never a straight
