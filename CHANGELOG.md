@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Equations now have a Delete option in their popup, like images and other inserts.** It is one step to undo and asks no question.
+- **Double-clicking a section break's card (§) in the Outline now zooms into that section**, up to the next section break or heading. Before, it did nothing in either editor. Double-clicking the Notes or Bibliography card now shows a short notice instead.
+
+### Changed
+
+- **In Rich Text, zooming from one section straight into another no longer shows the whole book in between.**
+- **Dragging a section in the Outline while zoomed in now keeps you zoomed in**, keeps the Notes, and renumbers the footnotes when you leave the zoom. Dropping a section above the first card you can see now puts it just before the zoomed chapter, not at the start of the book. ⌘Z and ⌘⇧Z of such a drag keep you zoomed without jumping the page, and leaving the zoom now keeps that last undo and redo step instead of wiping it.
+- **The Version History preview is quicker on long sections.**
+- **With diagnostic logging switched on, the log now also leaves out image file names, and the pieces of your text that could still appear in error messages, export errors and custom footnote labels.**
+
+### Fixed
+
+- **In Rich Text, the paragraph right after a section break could be lost** — fixed.
+- **A section break could appear in the wrong place in the Outline, after Notes** — fixed.
+- **In Rich Text, typing while zoomed into a section could be lost if the automatic backup, Save Version or an export ran at that moment** — fixed; what you type is now kept exactly once, zoomed or not.
+- **In Rich Text, the gray word suggestion macOS shows while you type in the middle of a word could end up in your text, and typing next to an autocorrection could move text to the wrong place** — fixed; a suggestion only enters the text when you accept it.
+- **Delete Section could blank one footnote and lose another footnote's text** — fixed.
+- **Dragging a section and then deleting one straight away could leave the footnote numbers wrong; a drag could also leave the numbers out of order until the next change** — fixed.
+- **While zoomed in, pressing Return at the start of the chapter's heading, or pasting above it, could store the new paragraph in the wrong place, and in Markdown a later save could duplicate it** — fixed.
+- **In Rich Text, ⌘Z pressed right after Delete Section, Duplicate Section, a drag in the Outline or a Version History restore could undo earlier typing, or beep, instead of undoing that command** — fixed.
+- **In Markdown, changing a section's status or tags, or ticking an annotation, while a Delete, Duplicate or drag was still finishing could make the next ⌘Z say it could not be carried out** — fixed.
+- **In Rich Text, a ⌘⇧Z of a Delete, Duplicate or Version History restore that failed at the moment of a zoom or mode switch did so silently and left the Edit menu out of date** — it now shows the usual notice and the menu is refreshed.
+- **In Markdown, if a Delete Section or a drag in the Outline could not be carried out, the words you had typed just before it were not saved until your next keystroke** — fixed.
+- **In Markdown, a Delete Section or Duplicate Section pressed just as a zoom, a close or a switch to Rich Text was starting could work from the zoomed chapter's text instead of the whole book** — fixed.
+- **In Rich Text, right after undoing a section command, ⌘-clicking a heading could try to zoom into a section that no longer existed** — fixed.
+- **A new, empty project could open showing a lone section-break symbol instead of an empty page** — fixed.
+- **Switching between Rich Text and Markdown could move the cursor to another copy of a paragraph that appears more than once** — fixed.
+- **Clicking in the blank space below your text now puts the cursor at the end of the text**, instead of dropping it or selecting an object.
+- **The Annotations panel could freeze the app** — fixed.
+- **In Markdown, renaming a heading inside a zoomed chapter could reset its status, tags and word goal** — fixed.
+- **In Markdown, a line typed straight under a heading, with no blank line between, was saved as part of the heading** — fixed; the heading keeps its status, tags and word goal.
+- **In Markdown, a heading typed straight after a paragraph, with no blank line between, got no card in the Outline, and Delete, Duplicate and drag did not work on it** — fixed.
+- **In Markdown, changing a horizontal rule from --- to ***, ___ or ----- could turn it into an ordinary paragraph** — fixed.
+- **A second drag in the Outline that ended at exactly the same spot as an earlier one was ignored** — fixed.
+- **The Version History preview could show a section that repeats the same paragraph, image or code block wrongly** — fixed.
+- **After editing near annotations, clicking a task's checkbox could do nothing, or clicking a comment could mark it completed** — fixed.
+
 ## [0.2.139] - 2026-11-20
 
 ### Changed
