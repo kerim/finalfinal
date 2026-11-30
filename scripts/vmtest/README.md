@@ -9,7 +9,7 @@ with this directory as `VMTEST_PROJECT_DIR`.
 **Two suites, since the test-tiers-ship plan (2026-09-04):** `vmtest run
 --suite smoke` (a handful of golden-path classes, the merge gate, under 5
 min) and `vmtest run --suite full` (the whole scheme, sharded across two
-VM clones, the release gate — driven by the `ship` skill, not run ad hoc).
+VM clones, the release gate — driven by the `ff-ship` skill, not run ad hoc).
 A bare `vmtest run` or a bare-target `--scope` is a hard error now; name
 `--suite` or a `Target/Class[/method]` scope.
 

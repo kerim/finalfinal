@@ -124,7 +124,7 @@ VMTEST_TIMEOUT_SCOPED=600
 VMTEST_TIMEOUT_GUEST_AGENT=120
 
 # --suite smoke|full (test-tiers-ship plan, 2026-09-04). The merge gate runs
-# --suite smoke; the full UI suite moves to release time via `/ship`, sharded
+# --suite smoke; the full UI suite moves to release time via `/ff-ship`, sharded
 # across VMTEST_MAX_SLOTS clones, balanced by a per-class duration ledger
 # the engine rebuilds from every previous full-suite run's shard logs.
 VMTEST_SMOKE_SCOPES=(

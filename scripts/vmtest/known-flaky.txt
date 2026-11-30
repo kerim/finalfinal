@@ -142,7 +142,7 @@ final finalUITests/EscapeLadderE2ETests/testFindBarFieldFocusedEscClosesFindBarR
 final finalUITests/ShortcutTooltipE2ETests/testHoveringReplaceToggleShowsCustomTooltip
 
 # Added 2026-11-11 (Phase 7 of the write-queue redesign, run record docs/architecture/write-queue-plan/phase7/README.md section 10), so the
-# release-time full suite (`vmtest run --suite full`, /ship) is not held red by tests that fail on and off for reasons outside what a
+# release-time full suite (`vmtest run --suite full`, /ff-ship) is not held red by tests that fail on and off for reasons outside what a
 # release changes. Each entry below has a diagnosis on file and a board task; remove the line when its task is closed.
 
 # A paste test. The VM shares its clipboard with the host (tart run has clipboard sharing on by default), and in a failing run the guest

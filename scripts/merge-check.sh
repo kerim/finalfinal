@@ -9,7 +9,7 @@
 # disposable VM, not on this screen (see scripts/vmtest/README.md). Since
 # 2026-09-04 (test-tiers-ship plan) this is a small golden-path smoke set
 # under 5 minutes, not the whole scheme — the full UI suite runs at release
-# time instead, driven by `/ship` (`scripts/vmtest/vmtest run --suite full`).
+# time instead, driven by `/ff-ship` (`scripts/vmtest/vmtest run --suite full`).
 # This script itself detaches the smoke run and polls it in bounded slices
 # via `vmtest wait --timeout`, so the script is safe to invoke directly from
 # Claude too, not just from your own terminal — no separate --detach dance

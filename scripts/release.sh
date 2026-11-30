@@ -6,7 +6,7 @@
 #
 # Release-only — see CLAUDE.md §Release-Artifact Guardrails and
 # .claude/hooks/deny-build-sh.sh, which denies this to Claude everywhere
-# except one run /ship has just authorized via build/.ship-authorized.
+# except one run /ff-ship has just authorized via build/.ship-authorized.
 #
 # Flags:
 #   --no-verify        Skip the Build-v-commit / tested-commit check below.
