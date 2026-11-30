@@ -36,9 +36,12 @@
 //        `editorState.content`), and, from StructuralTraceRunLoop.swift, `wake-work took=<n>ms` and `ui-update took=<n>ms` (a
 //        main run-loop phase that took more than 50 ms). A delete started by the UI-test trigger (UITestingDeleteTrigger.swift)
 //        also writes `[UITEST-TRIGGER] t=<ms>ms deleteSection received title=<title>` just before its `click-start type=none` line.
-//    [TYPING-TRACE] key t=<ms> editor=<true|false>   (plus ` code=<keyCode>` after `t=` ONLY with FF_DEV_LOG_KEYS_AND_TEXT=1)
+//    [TYPING-TRACE] key t=<ms> editor=<true|false> kind=<kind> [mods=<mods>]
+//                                                    (plus ` code=<keyCode>` after `t=` ONLY with FF_DEV_LOG_KEYS_AND_TEXT=1)
 //        One per key-down anywhere in the app, from ONE local event monitor (never a web-view subclass). `editor` is true when
-//        the key window's first responder is a WKWebView or inside one. The key code is left out of the user's log on purpose
+//        the key window's first responder is a WKWebView or inside one. `kind` is char|backspace|delete|return|tab|escape|arrow|
+//        other (`keyKind`: a space is `char`, so the kinds do not show where words end); `mods` is the held cmd/opt/ctrl/shift
+//        joined by `+`, left out when none is held (`modifierTag`). The key code is left out of the user's log on purpose
 //        (t-561c4083: a sequence of key codes reads back what was typed); the developer-only environment switch brings it
 //        back (`DebugLog.developerDetailOn`), and the UI-test harness that times Cmd-Z and Cmd-/ by code sets it.
 //    [TYPING-TRACE] echo t=<ms> n=<edits>
@@ -253,17 +256,49 @@ enum StructuralTrace {
         return names[type] ?? "other\(type.rawValue)"
     }
 
-    /// `[TYPING-TRACE] key t=<ms> code=<keyCode> editor=<bool>`; the `code=` part is left out when `code` is nil (t-561c4083).
-    static func keyLine(t: Int, code: UInt16?, inEditor: Bool) -> String {
+    /// `[TYPING-TRACE] key t=<ms> code=<keyCode> editor=<bool> kind=<kind> mods=<mods>`; the `code=` part is left out when
+    /// `code` is nil (t-561c4083), `kind=` when `kind` is nil, and `mods=` when `mods` is nil.
+    static func keyLine(t: Int, code: UInt16?, inEditor: Bool, kind: String? = nil, mods: String? = nil) -> String {
         "[TYPING-TRACE] key t=\(t)\(code.map { " code=\($0)" } ?? "") editor=\(inEditor)"
+            + "\(kind.map { " kind=\($0)" } ?? "")\(mods.map { " mods=\($0)" } ?? "")"
     }
 
     /// The key monitor's line: the key code (which would let anyone read back what was typed) is written only while the
-    /// developer-only switch is on (`DebugLog.developerDetailOn`, `FF_DEV_LOG_KEYS_AND_TEXT=1`).
+    /// developer-only switch is on (`DebugLog.developerDetailOn`, `FF_DEV_LOG_KEYS_AND_TEXT=1`). `kind` and `mods` (from
+    /// `keyKind` and `modifierTag`) say what sort of key it was without saying which character it typed.
     static func keyPressLine(
-        t: Int, code: UInt16, inEditor: Bool, developerDetail: Bool = DebugLog.developerDetailOn
+        t: Int, code: UInt16, inEditor: Bool, kind: String? = nil, mods: String? = nil,
+        developerDetail: Bool = DebugLog.developerDetailOn
     ) -> String {
-        keyLine(t: t, code: developerDetail ? code : nil, inEditor: inEditor)
+        keyLine(t: t, code: developerDetail ? code : nil, inEditor: inEditor, kind: kind, mods: mods)
+    }
+
+    /// The kind of key for the key line (t-717a0bc5 diagnostics: was the key before an autocorrection bubble a letter or a
+    /// Backspace?): `backspace`, `delete` (forward delete), `return`, `tab`, `escape` and `arrow` by key code; any other key is
+    /// `char` when it types one printable character (a space included, so the kinds do not show where words end) and `other`
+    /// when it types none (function keys, Home, Page Up, a dead key). Never the character itself (t-561c4083).
+    static func keyKind(keyCode: UInt16, characters: String?) -> String {
+        switch keyCode {
+        case 51: return "backspace"             // kVK_Delete
+        case 117: return "delete"               // kVK_ForwardDelete
+        case 36, 76: return "return"            // kVK_Return, kVK_ANSI_KeypadEnter
+        case 48: return "tab"                   // kVK_Tab
+        case 53: return "escape"                // kVK_Escape
+        case 123, 124, 125, 126: return "arrow" // kVK_LeftArrow, kVK_RightArrow, kVK_DownArrow, kVK_UpArrow
+        default: break
+        }
+        guard let characters, characters.count == 1, let scalar = characters.unicodeScalars.first else { return "other" }
+        // AppKit gives function keys (F1, Home, Page Up ...) as private-use characters U+F700-U+F8FF.
+        if (0xF700...0xF8FF).contains(scalar.value) || scalar.properties.generalCategory == .control { return "other" }
+        return "char"
+    }
+
+    /// The held modifiers as `cmd+opt+ctrl+shift` (those that are held, in that order), or nil when none of the four is held.
+    /// Caps Lock, Fn and the numeric-pad flag (which AppKit sets on every arrow key) are left out.
+    static func modifierTag(_ flags: NSEvent.ModifierFlags) -> String? {
+        let names: [(NSEvent.ModifierFlags, String)] = [(.command, "cmd"), (.option, "opt"), (.control, "ctrl"), (.shift, "shift")]
+        let held = names.filter { flags.contains($0.0) }.map(\.1)
+        return held.isEmpty ? nil : held.joined(separator: "+")
     }
 
     /// `[TYPING-TRACE] echo t=<ms> n=<edits covered>`; the `n=` part is left out when the message did not carry a count.
@@ -375,7 +410,9 @@ enum StructuralTrace {
                     .undo,
                     keyPressLine(
                         t: ms(ofEventTimestamp: event.timestamp), code: event.keyCode,
-                        inEditor: isInsideWebView(NSApp.keyWindow?.firstResponder))
+                        inEditor: isInsideWebView(NSApp.keyWindow?.firstResponder),
+                        kind: keyKind(keyCode: event.keyCode, characters: event.characters),
+                        mods: modifierTag(event.modifierFlags))
                 )
             }
             return event

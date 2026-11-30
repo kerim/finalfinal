@@ -107,7 +107,8 @@ import {
   setFocusMode,
   setTheme,
 } from './api-modes';
-import { logReplacementResult, logReplacementTarget, logUnusualInput } from './autocorrect-diag';
+import { logAfterTabInput, logTabKeydown, logUnusualInput } from './autocorrect-diag';
+import { installAutocorrectWatch, noteWatchedTransaction, noteWatchedTransactionApplied } from './autocorrect-watch';
 import { autolinkPlugin } from './autolink-plugin';
 import { bibliographyEndMarkerPlugin } from './bibliography-end-marker-plugin';
 import { bibliographyPlugin } from './bibliography-plugin';
@@ -204,6 +205,7 @@ import { mathPlugin } from './math-plugin';
 import { minimalEscapePlugin } from './minimal-escape-plugin';
 import { orderedListOrderPlugin } from './ordered-list-order-plugin';
 import { noteTransactionForEditSpanTracking } from './recent-edit-span';
+import { handleReplacementBeforeInput, installReplacementCompositionEnd } from './replacement-input';
 import { searchPlugin } from './search-plugin';
 import { sectionBreakPlugin } from './section-break-plugin';
 import { selectionStatsPlugin } from './selection-stats-plugin';
@@ -212,10 +214,7 @@ import { configureSlash, dismissSlashMenu, isSlashMenuOpen, slash } from './slas
 import {
   disableSmartQuotes as disableSmartQuotesImpl,
   enableSmartQuotes as enableSmartQuotesImpl,
-  isNativeQuoteSubstitution,
   isSmartQuotesEnabled,
-  plainEquivalentOf,
-  runSmartQuoteInputRules,
   smartQuotesPlugin,
 } from './smart-quotes-plugin';
 import { isSourceModeEnabled, sourceModePlugin } from './source-mode-plugin';
@@ -450,7 +449,10 @@ async function initEditor() {
     // and wrongly invalidate the redo entry. The main content pushes in api-content.ts do set that
     // meta (not re-audited exhaustively when this note was corrected); any programmatic path must
     // set it too, or this check should move below the getIsSettingContent() guard.
+    // t-717a0bc5 diagnostics (typing trace on, within 600 ms of a key only): the transaction and its spellcheck decoration change.
+    const watchedBefore = noteWatchedTransaction(view, tr);
     runUndoTrackedDispatch(view, tr, originalDispatch);
+    if (watchedBefore) noteWatchedTransactionApplied(view, watchedBefore, tr);
     // P3 WYSIWYG (4a mirror, undo-mode-switch-focus second timing gap): tracks the span
     // the user last actually typed in, so updateHeadingLevels (api-content.ts) can tell
     // whether an incoming derived correction overlaps it.
@@ -521,106 +523,20 @@ async function initEditor() {
   // can ever be outstanding on a given Coordinator -- reason-based resolution is unambiguous.
   signalPaintComplete(view.dom, { reason: 'mount' });
 
-  // Handle auto-correct: intercept replacement text input to prevent heading corruption
-  // macOS auto-correct uses DOM manipulation that can confuse ProseMirror's node structure,
-  // causing headings to lose their content. By handling it manually through ProseMirror's
-  // transaction system, we preserve the document structure.
+  // macOS text replacements (autocorrect, spelling menu, a pick from the completion list, inline word prediction) go through
+  // replacement-input.ts. t-717a0bc5: an inline prediction arrives as insertReplacementText of the partial word plus
+  // an empty compositionend in the same task, and must stay out of the document.
+  // Diagnostics only (trace switch on): what the page does around the caret after each key (autocorrect-watch.ts). Installed
+  // first, so its beforeinput line comes before the transactions the handler below makes.
+  installAutocorrectWatch(view);
   view.dom.addEventListener('beforeinput', (e: InputEvent) => {
     logUnusualInput(view, e);
-    if (e.inputType === 'insertReplacementText') {
-      e.preventDefault();
-
-      // Get the replacement text from the event
-      const replacement = e.dataTransfer?.getData('text/plain') || e.data || '';
-      if (!replacement) return;
-
-      if (isNativeQuoteSubstitution(replacement)) {
-        // WebKit's own quote-curling attempt (see smart-quotes-fix plan). Our own
-        // smartQuotesPlugin already owns quote-curling; WebKit's attempt is discarded
-        // unconditionally here — whether the toggle is on (its own InputRule already
-        // produced the correct result via the ordinary typing path, so WebKit's
-        // replacement is redundant/stale) or off (WebKit's attempt must simply be
-        // thrown away for "off" to mean anything, since there's no public WKWebView
-        // API to disable the native substitution at the source).
-        //
-        // The exact event sequence this relies on — an ordinary `insertText` landing
-        // first via the normal InputRule pipeline, then this async
-        // `insertReplacementText` — could not be empirically confirmed (this
-        // environment's build/test host had its screen locked, so no real OS-level
-        // keystroke synthesis into a running build was possible; see the smart-quotes-fix
-        // plan's Step 0a). Handling both possible sequences defensively rather than
-        // assuming one:
-        const quoteRanges = e.getTargetRanges();
-        let startPos: number;
-        let endPos: number;
-        if (quoteRanges.length > 0) {
-          const range = quoteRanges[0];
-          startPos = view.posAtDOM(range.startContainer, range.startOffset);
-          endPos = view.posAtDOM(range.endContainer, range.endOffset);
-        } else {
-          ({ from: startPos, to: endPos } = view.state.selection);
-        }
-
-        if (startPos !== endPos) {
-          // Non-collapsed range: a character already occupies this range, meaning an
-          // ordinary insertText already landed here via the normal path (two-event
-          // model) — either smartQuotesPlugin already curled it (toggle on) or it's
-          // still the plain character (toggle off). Either way this native replacement
-          // is redundant/stale — discard it outright, changing nothing.
-          return;
-        }
-
-        // Collapsed range: nothing was inserted here by an ordinary path first —
-        // evidence of a single-event model for this keystroke. A discard-only
-        // interceptor would leave the keystroke dead (no character inserted at all), so
-        // drive the insertion ourselves: run it through the same InputRule resolution
-        // real typing would use (toggle on, so curling can still happen from context),
-        // or insert it plainly (toggle off).
-        //
-        // Processed one character at a time — exactly as real keystrokes would arrive
-        // — rather than as a single dispatcher call over the whole plain string. Each
-        // smartQuotes InputRule only ever matches a single trailing character, so if
-        // `replacement` is multi-character (isNativeQuoteSubstitution permits this),
-        // one call with the whole string would always fail the length check inside
-        // runSmartQuoteInputRules and silently fall back to inserting it straight —
-        // even with the toggle on. Looping re-derives the current cursor position from
-        // view.state after each dispatch, so each character sees the real, up-to-date
-        // document (including whatever curly quote the previous character produced).
-        const plain = plainEquivalentOf(replacement);
-        const smartQuotesEnabled = isSmartQuotesEnabled();
-        let pos = startPos;
-        for (const ch of plain) {
-          const inputRuleTr = smartQuotesEnabled ? runSmartQuoteInputRules(view.state, pos, pos, ch) : null;
-          view.dispatch(inputRuleTr ?? view.state.tr.insertText(ch, pos, pos));
-          pos = view.state.selection.to;
-        }
-        return;
-      }
-
-      // Get the range being replaced from getTargetRanges()
-      const ranges = e.getTargetRanges();
-      if (ranges.length === 0) {
-        // Fallback: use current selection
-        const { from, to } = view.state.selection;
-        logReplacementTarget(view, 'selection', from, to, replacement);
-        const tr = view.state.tr.replaceWith(from, to, view.state.schema.text(replacement));
-        view.dispatch(tr);
-        logReplacementResult(view, from, replacement);
-        return;
-      }
-
-      // Convert DOM range to ProseMirror positions
-      const range = ranges[0];
-      const startPos = view.posAtDOM(range.startContainer, range.startOffset);
-      const endPos = view.posAtDOM(range.endContainer, range.endOffset);
-
-      // Perform the replacement through ProseMirror
-      logReplacementTarget(view, 'targetRange', startPos, endPos, replacement);
-      const tr = view.state.tr.replaceWith(startPos, endPos, view.state.schema.text(replacement));
-      view.dispatch(tr);
-      logReplacementResult(view, startPos, replacement);
-    }
+    logAfterTabInput(view, e);
+    if (e.inputType === 'insertReplacementText') handleReplacementBeforeInput(view, e);
   });
+  installReplacementCompositionEnd(view);
+  // Diagnostics only (trace switch on): the Tab key accepts a gray word prediction, so the events around it are logged.
+  view.dom.addEventListener('keydown', (e: KeyboardEvent) => logTabKeydown(view, e));
 
   // NOTE: Cmd+Shift+K citation insertion is handled by the macOS menu command
   // (EditorCommands.swift), which posts .insertCitation — observed by both editors

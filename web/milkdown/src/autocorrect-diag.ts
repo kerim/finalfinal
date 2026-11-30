@@ -12,9 +12,11 @@
 // text, even with the trace on: only positions, lengths and the kind of text (word, space, mixed).
 
 import type { EditorView } from '@milkdown/kit/prose/view';
+import type { ReplacementInputLike } from '../../shared/text-prediction';
 import { isTraceTypingOn } from './typing-trace';
 
-const diagLog = (msg: string) => {
+/** Post one `[AUTOCORRECT-DIAG]` line to the diagnostic log (Swift's errorHandler), or to the console outside the app. */
+export const diagLog = (msg: string) => {
   const line = `[AUTOCORRECT-DIAG] ${msg}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handler = (window as any).webkit?.messageHandlers?.errorHandler;
@@ -23,7 +25,7 @@ const diagLog = (msg: string) => {
 };
 
 /** What kind of text `text` is, without saying what it is: empty, a single word, only whitespace, or mixed. */
-function kindOf(text: string): 'empty' | 'word' | 'space' | 'mixed' {
+export function kindOf(text: string): 'empty' | 'word' | 'space' | 'mixed' {
   if (text.length === 0) return 'empty';
   if (/^[\p{L}\p{M}\p{N}'’-]+$/u.test(text)) return 'word';
   if (/^\s+$/u.test(text)) return 'space';
@@ -66,7 +68,7 @@ export function logUnusualInput(view: EditorView, e: InputEvent): void {
     .join(' | ');
   const { from, to } = view.state.selection;
   diagLog(
-    `input type=${e.inputType} dataLen=${data.length} dataNewlines=${data.split('\n').length - 1} ranges=[${rangeText}] ` +
+    `input type=${e.inputType} dataLen=${data.length} dataKind=${kindOf(data)} dataNewlines=${data.split('\n').length - 1} ranges=[${rangeText}] ` +
       `selection=${from}-${to} around=${describeSpan(view, from, to)}`
   );
 }
@@ -91,4 +93,93 @@ export function logReplacementTarget(
 export function logReplacementResult(view: EditorView, startPos: number, replacement: string): void {
   if (!isTraceTypingOn()) return;
   diagLog(`replaced result=${describeSpan(view, startPos, startPos + replacement.length)}`);
+}
+
+/** What the replacement handler (replacement-input.ts) decided about one `insertReplacementText`. */
+export type ReplacementDecision =
+  | 'prediction-pending'
+  | 'prediction-dropped'
+  | 'completion-applied'
+  | 'completion-stale'
+  | 'range-mismatch';
+
+/** Log the replacement handler's decision, with the replaced span (positions and kind only) and the caret. */
+export function logReplacementDecision(view: EditorView, kind: ReplacementDecision, from?: number, to?: number): void {
+  if (!isTraceTypingOn()) return;
+  const { from: selFrom, to: selTo } = view.state.selection;
+  const span = from === undefined || to === undefined ? 'none' : describeSpan(view, from, to);
+  diagLog(`decision kind=${kind} span=${span} selection=${selFrom}-${selTo}${afterTabSuffix()}`);
+}
+
+/** Log a `compositionend`: how long its text is and whether a word prediction was waiting for it. */
+export function logCompositionEnd(view: EditorView, dataLen: number, predictionWaiting: boolean): void {
+  if (!isTraceTypingOn()) return;
+  const { from, to } = view.state.selection;
+  diagLog(
+    `compositionend dataLen=${dataLen} predictionWaiting=${predictionWaiting} composing=${view.composing} ` +
+      `selection=${from}-${to} sinceKey=${sinceKeyText()}${afterTabSuffix()}`
+  );
+}
+
+// The time of the last keydown on the page (autocorrect-watch.ts notes it): the compositionend line and every watch line say how
+// long after it they came, in whole milliseconds, or `none` before the first key.
+let lastKeyAt: number | null = null;
+
+/** autocorrect-watch.ts: a keydown reached the page at `now` (performance.now()). */
+export function noteKeydownTime(now: number): void {
+  lastKeyAt = now;
+}
+
+/** Milliseconds from the last keydown to `now`, or `none`. */
+export function sinceKeyText(now: number = performance.now()): string {
+  return lastKeyAt === null ? 'none' : String(Math.round(now - lastKeyAt));
+}
+
+// The events around a Tab keydown (t-717a0bc5). Tab is how the user accepts a gray word prediction; if accepting one does
+// nothing, these lines show what WebKit sent after the key: the input types, the lengths of their text, their target ranges as
+// document positions, and whether a compositionend came. Lines up to AFTER_TAB_WINDOW_MS after the Tab are marked "after-tab".
+const AFTER_TAB_WINDOW_MS = 1000;
+let lastTabAt = Number.NEGATIVE_INFINITY;
+
+function afterTabSuffix(): string {
+  const ms = performance.now() - lastTabAt;
+  return ms <= AFTER_TAB_WINDOW_MS ? ` after-tab=+${Math.round(ms)}ms` : '';
+}
+
+/** A DOM point as a document position, or why it has none (outside the editor, or not resolvable). Never throws. */
+export function positionOf(view: EditorView, node: Node, offset: number): string {
+  if (!view.dom.contains(node)) return 'detached';
+  try {
+    return String(view.posAtDOM(node, offset));
+  } catch {
+    return 'unresolved';
+  }
+}
+
+/** Log a Tab keydown: whether something already handled it, and the caret. Other keys are not looked at beyond their name. */
+export function logTabKeydown(view: EditorView, e: KeyboardEvent): void {
+  if (!isTraceTypingOn()) return;
+  if (e.key !== 'Tab') return;
+  lastTabAt = performance.now();
+  const { from, to } = view.state.selection;
+  diagLog(
+    `tab keydown defaultPrevented=${e.defaultPrevented} shift=${e.shiftKey} composing=${view.composing} selection=${from}-${to}`
+  );
+}
+
+/**
+ * Log every `beforeinput` that comes within a second of a Tab keydown, whatever its type (plain one-letter keys included, which
+ * `logUnusualInput` skips): the length of its text and its target range as document positions.
+ */
+export function logAfterTabInput(view: EditorView, e: ReplacementInputLike): void {
+  if (!isTraceTypingOn()) return;
+  const suffix = afterTabSuffix();
+  if (!suffix) return;
+  const data = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+  const ranges = e
+    .getTargetRanges()
+    .map((r) => `${positionOf(view, r.startContainer, r.startOffset)}-${positionOf(view, r.endContainer, r.endOffset)}`)
+    .join(' | ');
+  const { from, to } = view.state.selection;
+  diagLog(`input type=${e.inputType} dataLen=${data.length} ranges=[${ranges}] selection=${from}-${to}${suffix}`);
 }

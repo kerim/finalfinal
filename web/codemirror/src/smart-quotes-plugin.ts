@@ -142,7 +142,7 @@ export function handleBeforeInput(event: InputEvent, view: EditorView): boolean 
   }
 
   // Collapsed: nothing landed via the ordinary path first — drive insertion
-  // ourselves, one character at a time (mirrors main.ts's Milkdown interceptor: each
+  // ourselves, one character at a time (mirrors milkdown/src/replacement-input.ts's interceptor: each
   // rule only matches a single trailing character). Re-reads the cursor position from
   // view.state.selection after each dispatch, rather than trusting `insert.length`
   // arithmetic — this matches the proven pattern already used by Milkdown's
