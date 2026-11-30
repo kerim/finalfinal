@@ -1,6 +1,6 @@
 {
   "name": "final-final-web",
-  "version": "0.2.139",
+  "version": "0.2.140",
   "private": true,
   "scripts": {
     "build": "pnpm -r build",
