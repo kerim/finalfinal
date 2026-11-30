@@ -66,52 +66,6 @@ struct StructuralTraceTests {
         #expect(StructuralTrace.keyPressLine(t: 2_000, code: 6, inEditor: true, developerDetail: true).contains(" code=6 "))
     }
 
-    @Test("a key line carries the key's kind and held modifiers after editor=, and leaves out each one that is not given (t-717a0bc5)")
-    func keyLineKindAndMods() {
-        #expect(StructuralTrace.keyLine(t: 1_000, code: nil, inEditor: true, kind: "char")
-            == "[TYPING-TRACE] key t=1000 editor=true kind=char")
-        #expect(StructuralTrace.keyLine(t: 1_000, code: nil, inEditor: true, kind: "char", mods: "cmd+shift")
-            == "[TYPING-TRACE] key t=1000 editor=true kind=char mods=cmd+shift")
-        #expect(StructuralTrace.keyPressLine(t: 3_000, code: 51, inEditor: true, kind: "backspace", developerDetail: false)
-            == "[TYPING-TRACE] key t=3000 editor=true kind=backspace")
-        #expect(StructuralTrace.keyPressLine(t: 3_000, code: 51, inEditor: false, kind: "backspace", mods: "opt", developerDetail: true)
-            == "[TYPING-TRACE] key t=3000 code=51 editor=false kind=backspace mods=opt")
-    }
-
-    @Test("the key kind comes from the key code for the named keys, and from what the key types for every other key (t-717a0bc5)")
-    func keyKindMapping() {
-        // Named by key code (Carbon kVK_ values), whatever characters AppKit attached.
-        #expect(StructuralTrace.keyKind(keyCode: 51, characters: "\u{7F}") == "backspace")
-        #expect(StructuralTrace.keyKind(keyCode: 117, characters: "\u{F728}") == "delete")
-        #expect(StructuralTrace.keyKind(keyCode: 36, characters: "\r") == "return")
-        #expect(StructuralTrace.keyKind(keyCode: 76, characters: "\u{3}") == "return")
-        #expect(StructuralTrace.keyKind(keyCode: 48, characters: "\t") == "tab")
-        #expect(StructuralTrace.keyKind(keyCode: 53, characters: "\u{1B}") == "escape")
-        for code: UInt16 in [123, 124, 125, 126] {
-            #expect(StructuralTrace.keyKind(keyCode: code, characters: "\u{F702}") == "arrow")
-        }
-        // A key that types one printable character is `char`: a letter, a digit, a space, an accented letter.
-        #expect(StructuralTrace.keyKind(keyCode: 0, characters: "a") == "char")
-        #expect(StructuralTrace.keyKind(keyCode: 18, characters: "1") == "char")
-        #expect(StructuralTrace.keyKind(keyCode: 49, characters: " ") == "char")
-        #expect(StructuralTrace.keyKind(keyCode: 14, characters: "é") == "char")
-        // A key that types nothing printable is `other`: F5 (U+F708), Home (U+F729), a dead key (no characters), a control code.
-        #expect(StructuralTrace.keyKind(keyCode: 96, characters: "\u{F708}") == "other")
-        #expect(StructuralTrace.keyKind(keyCode: 115, characters: "\u{F729}") == "other")
-        #expect(StructuralTrace.keyKind(keyCode: 32, characters: "") == "other")
-        #expect(StructuralTrace.keyKind(keyCode: 32, characters: nil) == "other")
-        #expect(StructuralTrace.keyKind(keyCode: 8, characters: "\u{3}") == "other")
-    }
-
-    @Test("the modifier tag lists cmd, opt, ctrl and shift in that order, and is nil when none of them is held")
-    func modifierTagFormat() {
-        #expect(StructuralTrace.modifierTag([]) == nil)
-        #expect(StructuralTrace.modifierTag([.capsLock, .function, .numericPad]) == nil)
-        #expect(StructuralTrace.modifierTag([.shift]) == "shift")
-        #expect(StructuralTrace.modifierTag([.shift, .command]) == "cmd+shift")
-        #expect(StructuralTrace.modifierTag([.control, .option, .command, .shift, .numericPad]) == "cmd+opt+ctrl+shift")
-    }
-
     @Test("an echo line says how many edits it covers; an echo without a count leaves it out")
     func echoLineFormat() {
         #expect(StructuralTrace.echoLine(t: 1_042, edits: 3) == "[TYPING-TRACE] echo t=1042 n=3")

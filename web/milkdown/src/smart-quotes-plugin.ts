@@ -31,7 +31,7 @@ export function disableSmartQuotes(): void {
   enabled = false;
 }
 
-/** Exposed for the `beforeinput`/`insertReplacementText` interceptor in replacement-input.ts,
+/** Exposed for the `beforeinput`/`insertReplacementText` interceptor in main.ts,
  *  which needs to know the current toggle state to decide whether a WebKit-native
  *  quote substitution that arrives as the *only* event for a keystroke (see Step 0a
  *  in the smart-quotes-fix plan) should be let through to the InputRule pipeline
@@ -84,7 +84,7 @@ interface GatedSmartQuoteRule {
   handler: (state: EditorState, match: RegExpMatchArray, start: number, end: number) => Transaction | null;
 }
 
-// Exported so both tests and replacement-input.ts's beforeinput interceptor can resolve open-vs-close
+// Exported so both tests and main.ts's beforeinput interceptor can resolve open-vs-close
 // from real document context without needing the full Milkdown ctx or plugin machinery.
 export const smartQuoteRules: readonly GatedSmartQuoteRule[] = [
   { match: openDoubleQuoteRule.match, handler: openDoubleQuoteHandler },
@@ -102,7 +102,7 @@ export const smartQuoteRules: readonly GatedSmartQuoteRule[] = [
  *  Exported for two consumers:
  *  - Tests, so a `"hello"` sequence can be typed char-by-char and resolved to the
  *    correct open/close curly quote from context, exactly as real typing would be.
- *  - replacement-input.ts's beforeinput interceptor, for the (unconfirmed — see Step 0a) case where
+ *  - main.ts's beforeinput interceptor, for the (unconfirmed — see Step 0a) case where
  *    WebKit's native substitution is the *only* event for a keystroke, so nothing has
  *    reached the ordinary InputRule pipeline yet and this needs to be driven manually. */
 export function runSmartQuoteInputRules(
@@ -150,7 +150,7 @@ const smartQuotesProsePlugin = $prose(() => {
 
 export const smartQuotesPlugin: MilkdownPlugin[] = [smartQuotesProsePlugin].flat();
 
-// --- beforeinput/insertReplacementText interceptor support (used by replacement-input.ts) ---
+// --- beforeinput/insertReplacementText interceptor support (used by main.ts) ---
 //
 // Exported from here rather than defined inline in main.ts because main.ts has heavy
 // side effects at module load (it constructs the whole Milkdown editor instance), so
@@ -161,6 +161,6 @@ export const smartQuotesPlugin: MilkdownPlugin[] = [smartQuotesProsePlugin].flat
 // Moved to web/shared/smart-quotes.ts (byte-for-byte, no behavior change) so
 // CodeMirror's own smart-quotes-plugin.ts can reuse the exact same, already-verified
 // logic instead of duplicating it — see the smart-quotes-fix plan's "CodeMirror
-// parity" addendum. Re-exported here so replacement-input.ts's imports and this file's
+// parity" addendum. Re-exported here so main.ts's existing imports and this file's
 // own test suite (__tests__/smart-quotes-plugin.test.ts) keep working unchanged.
 export { isNativeQuoteSubstitution, plainEquivalentOf } from '../../shared/smart-quotes';
