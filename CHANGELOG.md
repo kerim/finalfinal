@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.141] - 2026-12-08
+
 ### A note about what's next
 
 This update changes nothing in the app. It is here to tell you about my plans.
