@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### A note about what's next
+
+This update changes nothing in the app. It is here to tell you about my plans.
+
+FINAL|FINAL is a bit of a Frankenstein's monster under the hood: two different web editors hacked together inside a native macOS shell. I've been testing the open-source Swift Markdown Engine (SME), from the makers of the Nodes app, and it works: I've decided to rebuild the app from the ground up around it. Development of the current version is on hold for a while. I just fixed a number of bugs and I'm still using it for my own writing, but I won't be adding new features for now. The new version should go fairly quickly, but it will still take a few months, and like FINAL|FINAL and SME it will be open source. [Read the full note.](https://github.com/kerim/finalfinal#the-future-of-finalfinal)
+
 ## [0.2.140] - 2026-11-30
 
 ### Added

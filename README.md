@@ -14,6 +14,16 @@ I built [FINAL|FINAL](https://finalfinalapp.cc/) out of years of frustration wit
 
 FINAL|FINAL was built for academics, but it should be just as useful for longform fiction projects, screenplays, or technical documentation, any project where you need to keep track of your context while you focus on what you write.
 
+# The future of FINAL|FINAL
+
+I've been closely following the development of the Nodes app and its open-source [Swift Markdown Engine](https://github.com/nodes-app/swift-markdown-engine) (SME).
+
+Under the hood, FINAL|FINAL is a bit of a Frankenstein's monster: two different web editors hacked together inside a native macOS shell. Switching to SME could greatly simplify development. I recently spent two weeks testing whether that would work, and the answer is a resounding "yes"!
+
+So what does this mean for the future of FINAL|FINAL? I've decided to rebuild the app from the ground up around SME. That means development of the current version will be on hold for a while. I just fixed a number of bugs, and I'm still using it for my own writing, but I won't be adding new features for now. Instead, I'll focus on the new SME-based version. SME simplifies things so much that this should go fairly quickly, but it will still take a few months.
+
+Along the way I found some bugs in SME, and I'm submitting PRs to give back to the project. I'll also maintain my own fork with some FINAL|FINAL-specific changes. Like FINAL|FINAL and SME, all of this will be open source.
+
 # Installation
 
 FINAL|FINAL requires **macOS 15 (Sequoia) or later**.

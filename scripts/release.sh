@@ -290,6 +290,12 @@ trap 'rm -f "$PROJECT_DIR/build/.ship-authorized"; rm -rf "$APPCAST_TMP"' EXIT
 
 cp "$RELEASES_DIR/FINAL-FINAL-v${VERSION}.zip" "$APPCAST_TMP/"
 
+# This version's changelog entry, named like the zip, so generate_appcast puts
+# it into the update's description and Sparkle's update window shows it.
+# Copied before NOTES_LINE (test provenance) is appended to TMPFILE below, so
+# users see only the changelog.
+cp "$TMPFILE" "$APPCAST_TMP/FINAL-FINAL-v${VERSION}.md"
+
 # Fetch the EdDSA private key via `security` and pipe to generate_appcast.
 # This bypasses the keychain ACL, which breaks whenever Sparkle's adhoc-signed
 # generate_appcast is rebuilt with a fresh code-signature hash.
@@ -298,6 +304,7 @@ echo "$ED_KEY" | "$GENERATE_APPCAST" \
     --ed-key-file - \
     --download-url-prefix "https://github.com/kerim/finalfinal/releases/download/v${VERSION}/" \
     --maximum-deltas 0 \
+    --embed-release-notes \
     "$APPCAST_TMP/"
 unset ED_KEY
 
